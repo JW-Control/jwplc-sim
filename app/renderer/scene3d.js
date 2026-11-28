@@ -2899,6 +2899,32 @@ function buildPanel(spec, { bench = false } = {}) {
       g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.011, 8), new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 })));
     }
   }
+  // Torres de señalización (jwsim/stack-light) sobre el techo del tablero:
+  // base negra, rojo arriba, ámbar y verde abajo; tapa con zumbador.
+  const towers = of("stack-light");
+  towers.forEach((d, i) => {
+    const tw = new THREE.Group();
+    tw.position.set((i - (towers.length - 1) / 2) * Math.min(0.16, (W - 0.1) / Math.max(1, towers.length)), y0 + H + (bench ? 0.02 : 0.08), bench ? -D / 2 + 0.03 : 0);
+    const foot = cyl(0.034, 0.03, PM.black, 24);
+    foot.position.y = 0.015;
+    const pole = cyl(0.009, 0.08, mat(0x8b929b, { metalness: 0.6, roughness: 0.3 }), 12);
+    pole.position.y = 0.07;
+    tw.add(foot, pole);
+    ["green", "amber", "red"].forEach((key, k) => {
+      const hex = LAMP_HEX[{ green: "verde", amber: "amarillo", red: "rojo" }[key]];
+      const off = new THREE.Color(hex).multiplyScalar(0.2).getHex(); // apagada: bien oscura para que se note el destello
+      const lens = cyl(0.032, 0.065, mat(off, { emissive: 0x000000, transparent: true, opacity: 0.92, roughness: 0.25 }), 24);
+      lens.position.y = 0.11 + 0.0325 + k * 0.068;
+      const ring = cyl(0.033, 0.004, PM.black, 24);
+      ring.position.y = 0.11 + k * 0.068;
+      tw.add(lens, ring);
+      lamps.push({ id: d.id, key, lens, hex, off });
+    });
+    const cap = cyl(0.033, 0.035, PM.black, 24);
+    cap.position.y = 0.11 + 3 * 0.068 + 0.0175;
+    tw.add(cap);
+    g.add(tw);
+  });
   const glandX = (k, n) => -W / 2 + 0.12 + (k * (W - 0.24)) / Math.max(1, n - 1);
   bakeStatic(g, [...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh])]);
   return { group: g, W, D, H, legH, vfds, plcs, contactors, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio };
@@ -3828,9 +3854,10 @@ function frame(now) {
       v.led.material.emissive.setHex(o.running ? 0x1f8a46 : 0x000000);
     }
     for (const l of V.panel.lamps) {
-      const lit = !!outOf(l.id).lit;
+      const o = outOf(l.id);
+      const lit = !!(l.key ? o[l.key] : o.lit);
       l.lens.material.emissive.setHex(lit ? l.hex : 0x000000);
-      l.lens.material.color.setHex(lit ? l.hex : dimHex(l.hex));
+      l.lens.material.color.setHex(lit ? l.hex : (l.off ?? dimHex(l.hex)));
     }
     for (const k of V.panel.contactors ?? []) {
       const on = !!outOf(k.id).closed;
