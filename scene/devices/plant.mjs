@@ -13,16 +13,20 @@ const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 /** Instante (ns) dentro de `sec` segundos, al menos 1 ns después de t. */
 const after = (t, sec) => (sec === undefined || !Number.isFinite(sec) || sec < 0 ? undefined : t + BigInt(Math.max(1, Math.ceil(sec * 1e9))));
+/** Salida que entrega piezas: «C1» = C1.salidas; «C1.desviadas» tal cual. */
+const fromOut = (d) => (String(d).includes(".") ? String(d) : `${String(d)}.salidas`);
+/** Tope o desviador accionado: verdadero o posición del cilindro sobre la mitad. */
+const raised = (v) => v === true || num(v, 0) > 0.5;
 const RAMP_STEP_S = 0.02; // con la velocidad cambiando, la planta se reevalúa cada 20 ms
 
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const conveyor = {
   type: "jwsim/conveyor",
-  version: "1.2.0",
+  version: "1.3.0",
   name: "Cinta transportadora",
   category: "Planta",
   description:
-    "Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se ponen con «Poner pieza» o solas cada cierto tiempo, avanzan con la cinta y caen al final. Dos puntos de detección (A y B) accionan los sensores con source C1.sensorA / C1.sensorB (Desde 1, Hasta 1). Cuenta las piezas que salen. Con «Recibe de» (otra cinta, p. ej. C1) las piezas que caen al final de esa cinta entran por el inicio de esta, como dos tramos de una línea; también recibe de un alimentador (F1). Si el inicio está ocupado, la pieza que llega espera (salida «espera») y entra en cuanto hay lugar.",
+    "Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se ponen con «Poner pieza» o solas cada cierto tiempo, avanzan con la cinta y caen al final. Dos puntos de detección (A y B) accionan los sensores con source C1.sensorA / C1.sensorB (Desde 1, Hasta 1). Cuenta las piezas que salen. Con «Recibe de» (otra cinta, p. ej. C1) las piezas que caen al final de esa cinta entran por el inicio de esta, como dos tramos de una línea; también recibe de un alimentador (F1). Si el inicio está ocupado, la pieza que llega espera (salida «espera») y entra en cuanto hay lugar. Tope (p. ej. Y1.position de un cilindro): mientras está arriba las piezas se detienen en el punto del tope y se acumulan detrás. Desviador (p. ej. Y2.position): mientras está afuera empuja fuera de la cinta la pieza que pasa por su punto y la cuenta en C1.desviadas (otra cinta o una caja la recibe con «Recibe de» = C1.desviadas).",
   parameters: [
     { id: "motor", label: "Motor", type: "string", default: "", hint: "dispositivo.salida de -1 a 1, p. ej. M1.speed" },
     { id: "largo", label: "Largo", type: "number", default: 2, unit: "m" },
@@ -31,17 +35,26 @@ export const conveyor = {
     { id: "sensorA", label: "Punto A (desde el inicio)", type: "number", default: 0.4, unit: "m" },
     { id: "sensorB", label: "Punto B (desde el inicio)", type: "number", default: 1.7, unit: "m" },
     { id: "cada", label: "Pieza nueva cada", type: "number", default: 0, unit: "s", hint: "0 = solo a mano" },
-    { id: "desde", label: "Recibe de", type: "string", default: "", hint: "otra cinta o un alimentador (p. ej. C1, F1): sus piezas pasan a esta; en Planta 3D se pone solo al juntarlos" },
+    { id: "desde", label: "Recibe de", type: "string", default: "", hint: "otra cinta o un alimentador (p. ej. C1, F1, o C1.desviadas para lo que desvía C1): sus piezas pasan a esta; en Planta 3D se pone solo al juntarlos" },
+    { id: "tope", label: "Tope", type: "string", default: "", hint: "dispositivo.salida que sube el tope (p. ej. Y1.position); vacío = sin tope" },
+    { id: "puntoTope", label: "Punto del tope (desde el inicio)", type: "number", default: 1, unit: "m" },
+    { id: "desvio", label: "Desviador", type: "string", default: "", hint: "dispositivo.salida que empuja la pieza fuera (p. ej. Y2.position); vacío = sin desviador" },
+    { id: "puntoDesvio", label: "Punto del desviador (desde el inicio)", type: "number", default: 1.4, unit: "m" },
   ],
   terminals: [],
   actions: [{ id: "poner", label: "Poner pieza", kind: "momentary" }],
   reads: (p) => [
     ...(p.motor ? [{ id: "motor", source: String(p.motor) }] : []),
-    ...(p.desde ? [{ id: "entrada", source: `${String(p.desde).split(".")[0]}.salidas` }] : []),
+    ...(p.desde ? [{ id: "entrada", source: fromOut(p.desde) }] : []),
+    ...(p.tope ? [{ id: "tope", source: String(p.tope) }] : []),
+    ...(p.desvio ? [{ id: "desvio", source: String(p.desvio) }] : []),
   ],
   create(ctx) {
     const p = ctx.params;
     const L = Math.max(0.2, num(p.largo, 2));
+    const xT = num(p.puntoTope, 1);
+    const xD = num(p.puntoDesvio, 1.4);
+    let desviadas = 0;
     const vNom = num(p.velocidad, 0.25);
     const len = Math.max(0.02, num(p.pieza, 0.2));
     const sA = num(p.sensorA, 0.4);
@@ -59,18 +72,38 @@ export const conveyor = {
     /** @type {number | null} piezas que había entregado la cinta anterior */
     let lastIn = null;
     let pend = 0; // piezas que llegaron con el inicio ocupado
+    let lastTope = false;
     const covers = (s) => pieces.some((x) => Math.abs(x - s) <= len / 2 + 1e-9);
     return {
       update(t, inp) {
         const speed = Math.max(-1, Math.min(1, num(inp.values.motor, 0)));
         const v = speed * vNom;
         // Avance desde la última evaluación (trapecio: exacto en una rampa lineal).
+        const topeUp = !!p.tope && raised(inp.values.tope);
+        const desvOut = !!p.desvio && raised(inp.values.desvio);
         if (lastT !== null && t > lastT) {
           const dx = ((lastV + v) / 2) * (Number(t - lastT) / 1e9);
-          pieces = pieces.map((x) => x + dx);
+          // Con el tope arriba, la primera pieza antes del tope se para en él
+          // y las de atrás se acumulan a su paso (de adelante hacia atrás).
+          const sorted = [...pieces].sort((a, b) => b - a);
+          let limit = Infinity;
+          pieces = sorted.map((x) => {
+            let nx = x + dx;
+            if (dx > 0 && lastTope && x + len / 2 <= xT + 1e-9) nx = Math.min(nx, xT - len / 2);
+            if (dx > 0 && nx > limit) nx = Math.max(x, limit);
+            limit = nx - len * 1.05;
+            return nx;
+          });
         }
+        lastTope = topeUp;
         lastT = t;
         lastV = v;
+        // Desviador afuera: saca la pieza que está en su punto.
+        if (desvOut) {
+          const n0 = pieces.length;
+          pieces = pieces.filter((x) => Math.abs(x - xD) > len / 2 + 1e-9);
+          desviadas += n0 - pieces.length;
+        }
         // Caen al pasar el final; las que retroceden más allá del inicio también se quitan.
         const before = pieces.length;
         pieces = pieces.filter((x) => x - len / 2 < L);
@@ -101,23 +134,43 @@ export const conveyor = {
         if (v !== 0) {
           for (const x of pieces) {
             const gate = pend > 0 ? [len * 1.55 + 1e-6] : [];
-            for (const target of [sA - len / 2, sA + len / 2, sB - len / 2, sB + len / 2, L + len / 2, ...gate]) {
+            const stop = topeUp ? [xT - len / 2] : [];
+            const push = desvOut ? [xD - len / 2 + 1e-6] : [];
+            for (const target of [sA - len / 2, sA + len / 2, sB - len / 2, sB + len / 2, L + len / 2, ...gate, ...stop, ...push]) {
               const s = (target - x) / v;
               if (s > 1e-9 && (dt === undefined || s < dt)) dt = s;
             }
           }
         }
+        // Detenidas por el tope (o por la de adelante): velocidad 0 en la vista.
+        const held = [];
+        if (topeUp && v > 0) {
+          let lim = Infinity;
+          for (const x of [...pieces].sort((a, b) => b - a)) {
+            const atStop = x + len / 2 <= xT + 1e-6 && x + len / 2 >= xT - 1e-6;
+            if (atStop || x >= lim - 1e-6) {
+              held.push(x);
+              lim = x - len * 1.05;
+            } else if (x + len / 2 < xT) lim = Math.min(lim, x - len * 1.05);
+          }
+        }
+        // Mientras alguna se acerca a la cola, se reevalúa seguido.
+        const queueing = held.length > 0 && pieces.some((x) => x + len / 2 < xT - 1e-6 && !held.includes(x));
         return {
           outputs: {
             sensorA: covers(sA),
             sensorB: covers(sB),
             piezas: pieces.map((x) => Math.round(x * 1000) / 1000),
+            velPiezas: pieces.map((x) => (held.includes(x) ? 0 : Math.round(v * 1000) / 1000)),
             avance: Math.round(v * 1000) / 1000,
             salidas,
+            desviadas,
             enCinta: pieces.length,
             espera: pend,
+            topeArriba: topeUp,
+            desviadorAfuera: desvOut,
           },
-          nextEventNs: earliest(after(t, dt), nextAuto ?? undefined, speed !== 0 && Math.abs(speed) < 1 ? after(t, RAMP_STEP_S) : undefined),
+          nextEventNs: earliest(after(t, dt), nextAuto ?? undefined, speed !== 0 && Math.abs(speed) < 1 ? after(t, RAMP_STEP_S) : undefined, queueing ? after(t, 0.05) : undefined),
         };
       },
     };
@@ -201,7 +254,7 @@ export const bin = {
   ],
   terminals: [],
   actions: [{ id: "vaciar", label: "Vaciar", kind: "momentary" }],
-  reads: (p) => (p.desde ? [{ id: "entrada", source: `${String(p.desde).split(".")[0]}.salidas` }] : []),
+  reads: (p) => (p.desde ? [{ id: "entrada", source: fromOut(p.desde) }] : []),
   create(ctx) {
     const cap = Math.max(0, Math.round(num(ctx.params.capacidad, 10)));
     let piezas = 0;

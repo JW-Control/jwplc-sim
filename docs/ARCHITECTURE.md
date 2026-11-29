@@ -818,6 +818,19 @@ que llega espera (`C1.espera`). Prueba: criterio FLUJO de
 `app/tests/e2e-3d-sensores.mjs` y «alimentador → cinta → caja» en
 `scene/tests/plant.test.mjs`.
 
+**Tope y desviador sobre la cinta** (cinta 1.3.0, como el blade stop y el
+diverter de OIP). Con `tope` (p. ej. `Y1.position`) arriba, la primera pieza
+antes de `puntoTope` se para con su frente en el tope y las de atrás se
+acumulan a 1,05 × su largo (`velPiezas` = 0 para la vista). Con `desvio`
+(p. ej. `Y2.position`) afuera, la pieza que pasa por `puntoDesvio` sale de la
+cinta y se cuenta en `desviadas`. Una caja o cinta la recibe con «Recibe de»
+= `C1.desviadas`. En Armar («Tope neumático» y «Desviador neumático», en
+Transporte) se sueltan sobre la cinta en su punto y crean el cilindro (válvula
+5/2 monoestable, sin cablear), que se dibuja en la cinta y no aparte. Una caja
+puesta al costado del desviador (lado +Z) se engancha sola a
+`C1.desviadas`. Pruebas: «tope y desviador» en `scene/tests/plant.test.mjs` y
+el criterio CLASIFICAR de `app/tests/e2e-3d-sensores.mjs`.
+
 **Tubería con bomba de tanque a tanque** (herramienta de Armar, en Fluidos).
 Primero se hace clic en el tanque de origen y después en el de destino. La
 herramienta deja:

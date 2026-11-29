@@ -176,7 +176,39 @@ function buildConveyor(p) {
   }
   const pieces = new THREE.Group();
   g.add(pieces);
-  return { group: g, belt: tex, rollers, pieces, L, W, len: Number(p.pieza ?? 0.2), sA: Number(p.sensorA ?? 0.4), sB: Number(p.sensorB ?? 1.7), size: [L, W] };
+  // Tope: lámina que sube entre los rodillos en su punto (cilindro debajo).
+  let blade = null;
+  if (p.tope) {
+    const xT = Number(p.puntoTope ?? 1);
+    blade = box(0.02, 0.14, W - 0.04, mat(0xf2b705, { metalness: 0.3 }));
+    blade.position.set(xT + 0.01, 0.62, 0);
+    const body = cyl(0.035, 0.32, mat(COL.rod, { metalness: 0.6 }), 16);
+    body.position.set(xT + 0.01, 0.4, 0);
+    g.add(blade, body);
+  }
+  // Desviador: cilindro al costado (-Z) con una paleta que barre la banda hacia +Z.
+  let paddle = null;
+  if (p.desvio) {
+    const xD = Number(p.puntoDesvio ?? 1.4);
+    const body = cyl(0.04, 0.42, mat(COL.rod, { metalness: 0.6 }), 16);
+    body.rotation.x = Math.PI / 2;
+    body.position.set(xD, 0.85, -W / 2 - 0.3);
+    const bracket = box(0.08, 0.2, 0.06, mat(COL.frame));
+    bracket.position.set(xD, 0.76, -W / 2 - 0.1);
+    paddle = new THREE.Group();
+    const plate = box(Number(p.pieza ?? 0.2) * 1.3, 0.12, 0.02, mat(0xf2b705, { metalness: 0.3 }));
+    const rod = cyl(0.012, 0.5, mat(0xdfe3e8, { metalness: 0.8 }), 10);
+    rod.rotation.x = Math.PI / 2;
+    rod.position.z = -0.25;
+    paddle.add(plate, rod);
+    paddle.position.set(xD, 0.81, -W / 2 + 0.02);
+    // Rampa de salida al otro lado (+Z), hacia lo que recibe las desviadas.
+    const ramp = box(Number(p.pieza ?? 0.2) * 1.5, 0.02, 0.32, mat(COL.roller, { metalness: 0.5 }));
+    ramp.position.set(xD, 0.62, W / 2 + 0.18);
+    ramp.rotation.x = 0.45;
+    g.add(body, bracket, paddle, ramp);
+  }
+  return { group: g, belt: tex, rollers, pieces, blade, paddle, L, W, len: Number(p.pieza ?? 0.2), sA: Number(p.sensorA ?? 0.4), sB: Number(p.sensorB ?? 1.7), size: [L, W] };
 }
 
 // ---- Alimentador y caja de llegada (como el generador y el retiro de cajas
@@ -1307,7 +1339,11 @@ function rebuild(spec) {
   const onRoof = new Set(
     spec.devices.filter((d) => d.type === "jwsim/building-water").map((d) => String(d.params?.cisterna ?? "").split(".")[0]),
   );
-  const plant = spec.devices.filter((d) => PLANT.has(d.type) && !(d.type === "jwsim/tank" && onRoof.has(d.id))).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
+  // El cilindro de un tope o desviador va dibujado en su cinta.
+  const onBelt = new Set(
+    spec.devices.filter((d) => CONVEYORS.has(d.type)).flatMap((d) => [d.params?.tope, d.params?.desvio]).filter(Boolean).map((r) => String(r).split(".")[0]),
+  );
+  const plant = spec.devices.filter((d) => PLANT.has(d.type) && !(d.type === "jwsim/tank" && onRoof.has(d.id)) && !(CYLINDERS.has(d.type) && onBelt.has(d.id))).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
   let x = 0;
   const huds = [];
   V.panel = null;
@@ -4574,6 +4610,8 @@ function frame(now) {
       while (m.pieces.children.length < xs.length) m.pieces.add(m.makePiece ? m.makePiece() : box(m.len, m.len * 0.8, m.len, mat(COL.piece)));
       while (m.pieces.children.length > xs.length) m.pieces.remove(m.pieces.children.at(-1));
       xs.forEach((px, i) => m.pieces.children[i].position.set(px, m.pieceY ?? 0.74 + (m.len * 0.8) / 2, 0));
+      if (m.blade) m.blade.position.y = out.topeArriba ? 0.8 : 0.62;
+      if (m.paddle) m.paddle.position.z = out.desviadorAfuera ? m.W / 2 - 0.02 : -m.W / 2 + 0.02;
     } else if (FLOW.has(o.type)) {
       m.update(out);
     } else if (o.type === "jwsim/tank") {

@@ -76,7 +76,7 @@ export const PIECES = {
  * el esquema). piece: pieza de ambiente. soon: llega en la fase 3.
  */
 export const CATALOG = [
-  { cat: "Transporte", items: [{ name: "Cinta transportadora", type: "jwsim/conveyor" }, { name: "Alimentador de piezas", type: "jwsim/feeder" }, { name: "Caja de llegada", type: "jwsim/bin" }, { name: "Montacargas", type: "jwsim/lift" }, { name: "Puerta automática", type: "jwsim/door" }] },
+  { cat: "Transporte", items: [{ name: "Cinta transportadora", type: "jwsim/conveyor" }, { name: "Alimentador de piezas", type: "jwsim/feeder" }, { name: "Caja de llegada", type: "jwsim/bin" }, { name: "Tope neumático (sobre la cinta)", mount: "tope" }, { name: "Desviador neumático (sobre la cinta)", mount: "desvio" }, { name: "Montacargas", type: "jwsim/lift" }, { name: "Puerta automática", type: "jwsim/door" }] },
   { cat: "Fluidos", items: [{ name: "Tanque", type: "jwsim/tank" }, { name: "Tubería con bomba (tanque a tanque)", tool: "pipe" }, { name: "Filtro de arena", type: "jwsim/sand-filter" }, { name: "Dosificador de cloro", type: "jwsim/chlorinator" }, { name: "Electroválvula de agua", type: "jwsim/water-valve" }, { name: "Fermentador", type: "jwsim/fermentador" }] },
   { cat: "Neumática", items: [{ name: "Cilindro con válvula 5/2 biestable", type: "jwsim/solenoid-valve-2" }, { name: "Cilindro con válvula 5/2 monoestable", type: "jwsim/solenoid-valve" }, { name: "Compresor", type: "jwsim/compressor" }, { name: "Unidad de mantenimiento FR", type: "jwsim/service-unit" }] },
   { cat: "Motores y avisos", items: [{ name: "Motor trifásico", type: "jwsim/motor-3ph" }, { name: "Motor monofásico", type: "jwsim/motor-1ph" }, { name: "Motor de 2 velocidades", type: "jwsim/motor-2v" }, { name: "Sirena", type: "jwsim/buzzer" }] },
@@ -249,10 +249,10 @@ export function setupArmar(ctx) {
       html += `<div class="vb-cat-name">${esc(c.cat)}</div>`;
       for (const it of items) {
         n++;
-        const key = it.type ? `type:${it.type}` : it.piece ? `piece:${it.piece}` : it.sensor ? `sensor:${it.sensor}` : it.tool ? `tool:${it.tool}` : "";
+        const key = it.type ? `type:${it.type}` : it.piece ? `piece:${it.piece}` : it.sensor ? `sensor:${it.sensor}` : it.tool ? `tool:${it.tool}` : it.mount ? `mount:${it.mount}` : "";
         html += it.soon
           ? `<div class="vb-item soon" title="Llega con los anclajes de sensores">${esc(it.name)}<span>Pronto</span></div>`
-          : `<div class="vb-item${A.armed === key ? " armed" : ""}" draggable="true" data-key="${esc(key)}" title="${it.sensor ? `Suéltelo sobre ${SENSOR_HOSTS[it.sensor]}` : it.tool ? "Clic aquí, luego clic en el tanque de origen y en el de destino" : "Arrastre a la planta, o clic y luego clic en el piso"}">${esc(it.name)}${it.type || it.sensor || it.tool ? `<span class="vb-io">E/S</span>` : ""}</div>`;
+          : `<div class="vb-item${A.armed === key ? " armed" : ""}" draggable="true" data-key="${esc(key)}" title="${it.sensor ? `Suéltelo sobre ${SENSOR_HOSTS[it.sensor]}` : it.mount ? "Suéltelo sobre una cinta, en el punto donde va" : it.tool ? "Clic aquí, luego clic en el tanque de origen y en el de destino" : "Arrastre a la planta, o clic y luego clic en el piso"}">${esc(it.name)}${it.type || it.sensor || it.tool || it.mount ? `<span class="vb-io">E/S</span>` : ""}</div>`;
       }
     }
     $("vb-list").innerHTML = html || `<div class="vb-empty">Nada con ese nombre.</div>`;
@@ -373,9 +373,13 @@ export function setupArmar(ctx) {
    */
   function joinFlow() {
     const spec = Sc().specForView();
+    // Salidas: [x, z, salida]; la del desviador sale por el costado +Z.
     const PORTS = {
-      "jwsim/conveyor": (m) => ({ in: [0, 0], out: [Number(m.L ?? 2), 0] }),
-      "jwsim/feeder": () => ({ out: [0.5, 0] }),
+      "jwsim/conveyor": (m, d) => ({
+        in: [0, 0],
+        outs: [[Number(m.L ?? 2), 0, ""], ...(d.params?.desvio ? [[Number(d.params?.puntoDesvio ?? 1.4), Number(m.W ?? 0.5) / 2 + 0.3, ".desviadas"]] : [])],
+      }),
+      "jwsim/feeder": () => ({ outs: [[0.5, 0, ""]] }),
       "jwsim/bin": () => ({ in: [0.25, 0] }),
     };
     const ends = spec.devices.filter((d) => PORTS[d.type]).map((d) => {
@@ -383,29 +387,31 @@ export function setupArmar(ctx) {
       if (!m?.group) return null;
       m.group.updateMatrixWorld(true);
       const w = (q) => q && m.group.localToWorld(new THREE.Vector3(q[0], 0, q[1]));
-      const pr = PORTS[d.type](m);
-      return { d, a: w(pr.in), b: w(pr.out) };
+      const pr = PORTS[d.type](m, d);
+      return { d, a: w(pr.in), outs: (pr.outs ?? []).map((q) => ({ at: w(q), ref: `${d.id}${q[2]}` })) };
     }).filter(Boolean);
     // Entre cintas, 0,35 m; el alimentador y la caja (huella de una celda)
     // enganchan hasta 0,6 m: con rejilla de 0,5 m la celda vecina siempre une.
     const reach = (c, o) => (c.d.type === "jwsim/conveyor" && o.d.type === "jwsim/conveyor" ? JOIN : JOIN_FLOW);
-    const near = (c, o) => Math.hypot(c.a.x - o.b.x, c.a.z - o.b.z) <= reach(c, o);
+    const dist = (c, b) => Math.hypot(c.a.x - b.x, c.a.z - b.z);
     for (const c of ends) {
       if (!c.a) continue;
-      const prev = ends.filter((o) => o !== c && o.b && near(c, o)).sort((x, y) => c.a.distanceTo(x.b) - c.a.distanceTo(y.b))[0];
-      const want = prev ? prev.d.id : "";
+      const cands = ends.filter((o) => o !== c).flatMap((o) => o.outs.map((q) => ({ o, ...q }))).filter((q) => dist(c, q.at) <= reach(c, q.o));
+      const best = cands.sort((x, y) => dist(c, x.at) - dist(c, y.at))[0];
+      const prev = best ? { ...best.o, b: best.at } : null;
+      const want = best ? best.ref : "";
       const now = String(c.d.params?.desde ?? "");
       if (want !== now) Sc().setDeviceParam(c.d.id, "desde", want || undefined);
       // Al engancharse, el alimentador o la caja se acomoda a la boca de la
       // cinta (mismo giro y su boca sobre la de la cinta).
       if (prev && want !== now) {
         if (prev.d.type === "jwsim/feeder" && c.d.type === "jwsim/conveyor") dock(prev, c.a, 0.5);
-        if (c.d.type === "jwsim/bin" && prev.d.type === "jwsim/conveyor") dock(c, prev.b, 0.25);
+        if (c.d.type === "jwsim/bin" && prev.d.type === "jwsim/conveyor") dock(c, prev.b, 0.25, prev.d.id);
       }
     }
     /** Pone el equipo `e` con su boca (x local = px) sobre el punto `at`, girado como la cinta. */
-    function dock(e, at, px) {
-      const cv = e.d.type === "jwsim/bin" ? ends.find((o) => o.b === at) : ends.find((o) => o.a === at);
+    function dock(e, at, px, cvId) {
+      const cv = cvId ? ends.find((o) => o.d.id === cvId) : ends.find((o) => o.a === at);
       const rot = V.objects?.get(cv?.d.id)?.model?.group?.rotation.y ?? 0;
       const g = V.objects?.get(e.d.id)?.model?.group;
       if (!g) return;
@@ -565,11 +571,44 @@ export function setupArmar(ctx) {
     select({ kind: "dev", id });
   }
 
+  /**
+   * Tope o desviador neumático soltado sobre una cinta: crea el cilindro
+   * (válvula 5/2 monoestable, sin cablear) y lo deja en ese punto de la cinta
+   * (C1.tope = Y.position, C1.puntoTope = x; o desvio / puntoDesvio).
+   */
+  async function anchorMount(what, e) {
+    A.msg = "";
+    const host = e ? pickArm(e) : null;
+    const hid = host?.userData.arm.kind === "dev" ? host.userData.arm.id : null;
+    const hd = hid ? Sc().specForView().devices.find((d) => d.id === hid) : null;
+    A.host = hid;
+    if (hd?.type !== "jwsim/conveyor") return (A.msg = "Suéltelo sobre una cinta, en el punto donde va."), null;
+    if (hd.params?.[what]) return (A.msg = `La cinta ${hid} ya tiene ${what === "tope" ? "tope" : "desviador"} (${hd.params[what]}).`), null;
+    setPtr(e);
+    const hit = ray.intersectObject(host, true).find((h) => !h.object.userData?.isLabel);
+    const L = Number(V.objects?.get(hid)?.model?.L ?? 2);
+    const lx = hit ? host.worldToLocal(hit.point.clone()).x : L / 2;
+    const at = Math.round(Math.max(0.3, Math.min(L - 0.3, lx)) * 100) / 100;
+    const id = await Sc().addPlant("jwsim/solenoid-valve");
+    if (!id) return null;
+    Sc().setDeviceParam(hid, what, `${id}.position`);
+    Sc().setDeviceParam(hid, what === "tope" ? "puntoTope" : "puntoDesvio", at);
+    return id;
+  }
+
   /** Crea lo del catálogo en (x, z): un equipo (también en el esquema) o una pieza de ambiente. */
   async function create(key, x, z, e) {
     if (running() || !key) return;
     const [kind, what] = key.split(":");
     if (kind === "tool") return pipeTool(key, e);
+    if (kind === "mount") {
+      const id = await anchorMount(what, e);
+      ctx.refresh();
+      if (!id) return void paintProps();
+      A.msg = `${id} (cilindro del ${what === "tope" ? "tope" : "desviador"}) quedó en ${A.host}. Cablee su bobina en Esquema eléctrico.`;
+      select({ kind: "dev", id: A.host });
+      return;
+    }
     if (kind === "sensor") {
       const id = await anchorSensor(what, e);
       ctx.refresh();

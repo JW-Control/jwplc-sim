@@ -188,3 +188,33 @@ test("tanque a tanque: la bomba pasa agua de T1 a T2 y se queda sin caudal con T
   assert.equal(s.output("T2", "caudalEntrada"), 0);
   assert.ok(Math.abs(s.output("T2", "volumenL") - 10) < 0.6, `T2 = ${s.output("T2", "volumenL")}`);
 });
+
+test("cinta: el tope detiene y acumula piezas; el desviador las saca a una caja", () => {
+  const s = scene(
+    ["N:power-230vac", "S:pushbutton-no", "M1:motor", "ST:pushbutton-no", "SD:pushbutton-no",
+      { id: "C1", type: "jwsim/conveyor", params: { motor: "M1.speed", largo: 3, tope: "ST.pressed", puntoTope: 1, desvio: "SD.pressed", puntoDesvio: 2 } },
+      { id: "CJ1", type: "jwsim/bin", params: { desde: "C1.desviadas", capacidad: 0 } }],
+    ["N.L - S.13", "S.14 - M1.U1", "N.N - M1.U2"],
+  );
+  assert.ok(s.output("ST", "pressed") !== undefined, "el pulsador publica pressed");
+  s.act("ST", "press", true, ms(0));
+  s.act("C1", "poner", true, ms(0));
+  s.act("C1", "poner", false, ms(10));
+  s.act("S", "press", true, ms(20));
+  s.act("C1", "poner", true, ms(2000));
+  s.act("C1", "poner", false, ms(2010));
+  // La primera se para con su frente en el tope (centro 0,9 m); la segunda,
+  // detrás a 1,05 × su largo.
+  s.advanceTo(ms(8000));
+  const [a, b] = s.output("C1", "piezas");
+  assert.ok(Math.abs(b - 0.9) < 0.01, `primera en ${b}`);
+  assert.ok(Math.abs(a - (0.9 - 0.21)) < 0.03, `segunda en ${a}`);
+  assert.deepEqual(s.output("C1", "velPiezas"), [0, 0]);
+  // Baja el tope y sale el desviador: las dos van a la caja.
+  s.act("ST", "press", false, ms(8000));
+  s.act("SD", "press", true, ms(8000));
+  s.advanceTo(ms(16000));
+  assert.equal(s.output("C1", "desviadas"), 2);
+  assert.equal(s.output("C1", "salidas"), 0);
+  assert.equal(s.output("CJ1", "piezas"), 2);
+});

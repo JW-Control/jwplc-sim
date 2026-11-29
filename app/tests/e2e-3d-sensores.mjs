@@ -14,6 +14,8 @@
 //             en la caja detecta «caja llena»
 //   TUBERIA   «Tubería con bomba» de T1 a un tanque nuevo: el destino recibe de
 //             T1 con una bomba nueva y T1 descuenta lo bombeado
+//   CLASIFICAR tope y desviador soltados sobre C1 (lejos del panel lateral) quedan en ese punto con su
+//             cilindro; una caja al costado del desviador recibe C1.desviadas
 //   ENCADENAR una cinta nueva con su inicio en el final de C1 recibe sus
 //             piezas («Recibe de» = C1, sacado de la geometría)
 //   CATALOGO  equipos de campo nuevos del catálogo (fermentador, PC, motor de
@@ -175,6 +177,23 @@ try {
     destino: t2?.id, bomba: mot?.id, t2: t2?.params, t1Extraccion: t1?.params?.extraccion, msg1,
   };
   log(`TUBERIA ${JSON.stringify(criteria.TUBERIA)}`);
+
+  stage = "CLASIFICAR";
+  // Tope y desviador soltados sobre C1; una caja al costado del desviador
+  // recibe las desviadas.
+  await win.keyboard.press("Escape");
+  await sleep(300);
+  const dv = await drop("Desviador neumático", { id: "C1", p: [1.6, 0.72, 0] });
+  const tp = await drop("Tope neumático", { id: "C1", p: [1.0, 0.72, 0] });
+  const c1p = tp.after.devices.find((d) => d.id === "C1")?.params ?? {};
+  const c1o = await t(() => window.Jwsim3D.objectAt("C1"));
+  const side = await putAt("Caja de llegada", c1o[0] + Number(c1p.puntoDesvio ?? 1.6), c1o[2] + 0.55);
+  const sideNow = side.nd && side.a.devices.find((d) => d.id === side.nd.id);
+  criteria.CLASIFICAR = {
+    ok: /^Y\d+\.position$/.test(c1p.tope ?? "") && /^Y\d+\.position$/.test(c1p.desvio ?? "") && Math.abs(Number(c1p.puntoTope) - 1.0) < 0.15 && Math.abs(Number(c1p.puntoDesvio) - 1.6) < 0.15 && sideNow?.params?.desde === "C1.desviadas",
+    tope: c1p.tope, puntoTope: c1p.puntoTope, desvio: c1p.desvio, puntoDesvio: c1p.puntoDesvio, caja: sideNow?.id, cajaDesde: sideNow?.params?.desde, msgs: [tp.msg, dv.msg],
+  };
+  log(`CLASIFICAR ${JSON.stringify(criteria.CLASIFICAR)}`);
 
   stage = "CATALOGO";
   // Equipos de campo nuevos en el catálogo: quedan donde se sueltan.
