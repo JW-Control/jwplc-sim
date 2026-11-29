@@ -9,6 +9,10 @@
 //   CILINDRO  un final de carrera sobre el cilindro Y1 es un sensor magnético
 //             (sensor-cylinder) en el extremo libre
 //   PISO      un sensor soltado en el piso no crea nada y explica dónde va
+//   ENCADENAR una cinta nueva con su inicio en el final de C1 recibe sus
+//             piezas («Recibe de» = C1, sacado de la geometría)
+//   CATALOGO  equipos de campo nuevos del catálogo (fermentador, PC, motor de
+//             2 velocidades, PT100) quedan en 3D donde se sueltan
 //   DIBUJO    los sensores nuevos aparecen en 3D sobre su equipo
 //   SIN_ERRORES ningún error en la consola
 // Capturas en build/gates/3d-sensores/.
@@ -97,6 +101,38 @@ try {
   criteria.PISO = { ok: f.added.length === 0 && /Suelte el sensor|no admite/.test(f.msg), msg: f.msg };
   log(`PISO ${JSON.stringify(criteria.PISO)}`);
 
+  stage = "ENCADENAR";
+  // Una cinta nueva puesta con su inicio en el final de C1 recibe sus piezas.
+  const endC1 = await t((L) => { const [x, y, z] = window.Jwsim3D.objectAt("C1"); return [x + L, z]; }, L);
+  const gs = await t(([x, z]) => window.Jwsim3D.groundScreen(x, z), endC1);
+  const before = await spec();
+  await win.click('#vb-list .vb-item:has-text("Cinta transportadora")');
+  await sleep(150);
+  await win.mouse.click(gs[0], gs[1]);
+  await sleep(1500);
+  const after = await spec();
+  const c2 = newOnes(before, after).find((d) => d.type === "jwsim/conveyor");
+  const c2At = c2 ? await t((id) => window.Jwsim3D.objectAt(id), c2.id) : null;
+  criteria.ENCADENAR = { ok: !!c2 && c2.params?.desde === "C1", c2, finC1: endC1, inicioC2: c2At };
+  log(`ENCADENAR ${JSON.stringify(criteria.ENCADENAR)}`);
+
+  stage = "CATALOGO";
+  // Equipos de campo nuevos en el catálogo: quedan donde se sueltan.
+  const puestos = [];
+  for (const [name, x, z] of [["PC con JW Modbus Tool", 5, 4], ["Motor de 2 velocidades", 8, 4], ["Transmisor PT100 RS-485", 10, 4], ["Fermentador", 12, 4]]) {
+    const b0 = await spec();
+    const xy = await t(([x, z]) => window.Jwsim3D.groundScreen(x, z), [x, z]);
+    await win.click(`#vb-list .vb-item:has-text("${name}")`);
+    await sleep(150);
+    await win.mouse.click(xy[0], xy[1]);
+    await sleep(1200);
+    const nd = newOnes(b0, await spec())[0];
+    const at = nd ? await t((id) => window.Jwsim3D.armAt(`dev:${id}`), nd.id) : null;
+    puestos.push({ name, id: nd?.id, type: nd?.type, p3: nd?.p3, en3d: !!at });
+  }
+  criteria.CATALOGO = { ok: puestos.every((q) => q.id && q.en3d && q.p3), puestos };
+  log(`CATALOGO ${JSON.stringify(criteria.CATALOGO)}`);
+
   stage = "DIBUJO";
   await t(() => window.Jwsim3D.armar(false));
   await sleep(800);
@@ -111,7 +147,7 @@ try {
   log(`SIN_ERRORES ${JSON.stringify(criteria.SIN_ERRORES)}`);
   await app.close().catch(() => {});
 }
-const ok = ["CINTA", "TANQUE", "CILINDRO", "PISO", "DIBUJO", "SIN_ERRORES"].every((k) => criteria[k]?.ok);
+const ok = ["CINTA", "TANQUE", "CILINDRO", "PISO", "ENCADENAR", "CATALOGO", "DIBUJO", "SIN_ERRORES"].every((k) => criteria[k]?.ok);
 writeFileSync(join(ROOT, "build", "gates", "JWSIM_3D_SENSORES_E2E.json"), JSON.stringify({ ok, criteria }, null, 2));
 console.log(`JWSIM_3D_SENSORES_E2E=${ok ? "PASS" : "FAIL"}`);
 process.exit(ok ? 0 : 1);

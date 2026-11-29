@@ -77,10 +77,12 @@ export const PIECES = {
  */
 export const CATALOG = [
   { cat: "Transporte", items: [{ name: "Cinta transportadora", type: "jwsim/conveyor" }, { name: "Montacargas", type: "jwsim/lift" }, { name: "Puerta automática", type: "jwsim/door" }] },
-  { cat: "Fluidos", items: [{ name: "Tanque", type: "jwsim/tank" }, { name: "Filtro de arena", type: "jwsim/sand-filter" }, { name: "Dosificador de cloro", type: "jwsim/chlorinator" }, { name: "Electroválvula de agua", type: "jwsim/water-valve" }] },
+  { cat: "Fluidos", items: [{ name: "Tanque", type: "jwsim/tank" }, { name: "Filtro de arena", type: "jwsim/sand-filter" }, { name: "Dosificador de cloro", type: "jwsim/chlorinator" }, { name: "Electroválvula de agua", type: "jwsim/water-valve" }, { name: "Fermentador", type: "jwsim/fermentador" }] },
   { cat: "Neumática", items: [{ name: "Cilindro con válvula 5/2 biestable", type: "jwsim/solenoid-valve-2" }, { name: "Cilindro con válvula 5/2 monoestable", type: "jwsim/solenoid-valve" }, { name: "Compresor", type: "jwsim/compressor" }, { name: "Unidad de mantenimiento FR", type: "jwsim/service-unit" }] },
-  { cat: "Motores y avisos", items: [{ name: "Motor trifásico", type: "jwsim/motor-3ph" }, { name: "Sirena", type: "jwsim/buzzer" }] },
+  { cat: "Motores y avisos", items: [{ name: "Motor trifásico", type: "jwsim/motor-3ph" }, { name: "Motor monofásico", type: "jwsim/motor-1ph" }, { name: "Motor de 2 velocidades", type: "jwsim/motor-2v" }, { name: "Sirena", type: "jwsim/buzzer" }] },
   { cat: "Sensores", items: [{ name: "Final de carrera", sensor: "limit" }, { name: "Sensor inductivo", sensor: "inductive" }, { name: "Fotocelda", sensor: "photo" }, { name: "Sensor de nivel", sensor: "level" }] },
+  { cat: "Instrumentos", items: [{ name: "Presostato", type: "jwsim/pressure-switch" }, { name: "Termostato", type: "jwsim/thermostat" }, { name: "Transmisor de presión RS-485", type: "jwsim/pressure-rs485" }, { name: "Transmisor PT100 RS-485", type: "jwsim/pt100-rs485" }, { name: "Transmisor de pH RS-485", type: "jwsim/ph-rs485" }, { name: "Analizador de cloro RS-485", type: "jwsim/chlorine-rs485" }, { name: "Interruptor de flotador", type: "jwsim/float-switch" }, { name: "Electrodos de nivel", type: "jwsim/level-electrodes" }] },
+  { cat: "Red y PC", items: [{ name: "PC con JW Modbus Tool", type: "jwsim/pc-modbus-tcp" }, { name: "PC por USB (monitor serie)", type: "jwsim/usb-pc" }] },
   { cat: "Estructura", items: ["plataforma", "escalera", "baranda", "cerco", "poste"].map((k) => ({ name: PIECES[k].name, piece: k })) },
   { cat: "Ambiente", items: ["piso", "franja", "paso", "caja", "pallet"].map((k) => ({ name: PIECES[k].name, piece: k })) },
 ];
@@ -360,10 +362,39 @@ export function setupArmar(ctx) {
   const placeOf = (g) => ({ x: +g.position.x.toFixed(3), z: +g.position.z.toFixed(3), r: (Math.round(THREE.MathUtils.radToDeg(g.rotation.y) / 90) * 90 + 360) % 360 });
   const clean = (p) => ({ x: p.x, z: p.z, ...(p.r ? { r: p.r } : {}) });
 
+  /**
+   * Tramos de cinta encadenados por su lugar (como OIP: la conexión sale de
+   * la geometría, no se guarda aparte). Si el inicio de una cinta queda junto
+   * al final de otra, «Recibe de» apunta a esa; si se separan, se borra.
+   */
+  const JOIN = 0.35;
+  function joinConveyors() {
+    const spec = Sc().specForView();
+    const cs = spec.devices.filter((d) => d.type === "jwsim/conveyor").map((d) => {
+      const m = V.objects?.get(d.id)?.model;
+      if (!m?.group) return null;
+      m.group.updateMatrixWorld(true);
+      const a = m.group.localToWorld(new THREE.Vector3(0, 0, 0));
+      const b = m.group.localToWorld(new THREE.Vector3(Number(m.L ?? 2), 0, 0));
+      return { d, a, b };
+    }).filter(Boolean);
+    const near = (p, q) => Math.hypot(p.x - q.x, p.z - q.z) <= JOIN;
+    for (const c of cs) {
+      const prev = cs.find((o) => o !== c && near(c.a, o.b));
+      const want = prev ? prev.d.id : "";
+      const now = String(c.d.params?.desde ?? "");
+      if (want !== now) Sc().setDeviceParam(c.d.id, "desde", want || undefined);
+    }
+  }
+
   /** Guarda en la escena el lugar de lo seleccionado (deshace con Ctrl+Z). */
   function commit(kind, id, p) {
     const sc = Sc();
-    if (kind === "dev") return sc.place3d(id, clean(p));
+    if (kind === "dev") {
+      const ok = sc.place3d(id, clean(p));
+      if (sc.specForView().devices.find((d) => d.id === id)?.type === "jwsim/conveyor") joinConveyors();
+      return ok;
+    }
     if (kind === "panel") return sc.editPlant3d((pl) => ({ ...pl, panel: clean(p) }));
     return sc.editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).map((q) => (q.id === id ? { ...q, ...clean(p), ...(p.r ? {} : { r: undefined }) } : q)) }));
   }
@@ -466,6 +497,10 @@ export function setupArmar(ctx) {
     if (kind === "type") {
       const id = await Sc().addPlant(what, p);
       if (id) A.pending = { kind: "dev", id };
+      if (id && what === "jwsim/conveyor") {
+        ctx.refresh();
+        joinConveyors();
+      }
     } else {
       const spec = Sc().specForView();
       const used = new Set((spec.plant3d?.pieces ?? []).map((q) => q.id));

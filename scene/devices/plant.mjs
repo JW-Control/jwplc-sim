@@ -18,11 +18,11 @@ const RAMP_STEP_S = 0.02; // con la velocidad cambiando, la planta se reevalúa 
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const conveyor = {
   type: "jwsim/conveyor",
-  version: "1.0.0",
+  version: "1.1.0",
   name: "Cinta transportadora",
   category: "Planta",
   description:
-    "Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se ponen con «Poner pieza» o solas cada cierto tiempo, avanzan con la cinta y caen al final. Dos puntos de detección (A y B) accionan los sensores con source C1.sensorA / C1.sensorB (Desde 1, Hasta 1). Cuenta las piezas que salen.",
+    "Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se ponen con «Poner pieza» o solas cada cierto tiempo, avanzan con la cinta y caen al final. Dos puntos de detección (A y B) accionan los sensores con source C1.sensorA / C1.sensorB (Desde 1, Hasta 1). Cuenta las piezas que salen. Con «Recibe de» (otra cinta, p. ej. C1) las piezas que caen al final de esa cinta entran por el inicio de esta, como dos tramos de una línea.",
   parameters: [
     { id: "motor", label: "Motor", type: "string", default: "", hint: "dispositivo.salida de -1 a 1, p. ej. M1.speed" },
     { id: "largo", label: "Largo", type: "number", default: 2, unit: "m" },
@@ -31,10 +31,14 @@ export const conveyor = {
     { id: "sensorA", label: "Punto A (desde el inicio)", type: "number", default: 0.4, unit: "m" },
     { id: "sensorB", label: "Punto B (desde el inicio)", type: "number", default: 1.7, unit: "m" },
     { id: "cada", label: "Pieza nueva cada", type: "number", default: 0, unit: "s", hint: "0 = solo a mano" },
+    { id: "desde", label: "Recibe de", type: "string", default: "", hint: "otra cinta (p. ej. C1): sus piezas pasan a esta; en Planta 3D se pone solo al juntar los tramos" },
   ],
   terminals: [],
   actions: [{ id: "poner", label: "Poner pieza", kind: "momentary" }],
-  reads: (p) => (p.motor ? [{ id: "motor", source: String(p.motor) }] : []),
+  reads: (p) => [
+    ...(p.motor ? [{ id: "motor", source: String(p.motor) }] : []),
+    ...(p.desde ? [{ id: "entrada", source: `${String(p.desde).split(".")[0]}.salidas` }] : []),
+  ],
   create(ctx) {
     const p = ctx.params;
     const L = Math.max(0.2, num(p.largo, 2));
@@ -52,6 +56,8 @@ export const conveyor = {
     let lastPut = false;
     /** @type {bigint | null} */
     let nextAuto = every > 0 ? 0n : null;
+    /** @type {number | null} piezas que había entregado la cinta anterior */
+    let lastIn = null;
     const covers = (s) => pieces.some((x) => Math.abs(x - s) <= len / 2 + 1e-9);
     return {
       update(t, inp) {
@@ -74,6 +80,10 @@ export const conveyor = {
         const free = !pieces.some((x) => x - len / 2 < len * 1.05);
         if (put && !lastPut && free) pieces.push(len / 2);
         lastPut = put;
+        // Tramo anterior: cada pieza que cae de su final entra por el inicio.
+        const inN = num(inp.values.entrada, 0);
+        if (lastIn !== null && inN > lastIn) for (let k = 0; k < inN - lastIn; k++) pieces.push(len / 2 - k * len * 1.05);
+        lastIn = inN;
         if (nextAuto !== null && t >= nextAuto) {
           if (free) pieces.push(len / 2);
           nextAuto = t + ms(every * 1000);

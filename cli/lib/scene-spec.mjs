@@ -23,6 +23,8 @@ export const REFERENCE_PATH = join(ROOT, "docs", "REFERENCIA_ESCENA.md");
 export const PREFIX_BY_TYPE = {
   "jwplc-basic": "plc",
   "remote-io": "KF",
+  "remote-io-tcp": "KF",
+  "pc-modbus-tcp": "PC",
   "power-24vdc": "PS",
   "power-230vac": "L",
   "power-3ph": "Q",

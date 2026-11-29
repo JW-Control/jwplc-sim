@@ -777,6 +777,15 @@ detectan y se crean en el esquema sin cablear:
 Soltado en el piso o sobre otro equipo no crea nada y el panel dice dónde
 va. Prueba: `app/tests/e2e-3d-sensores.mjs`.
 
+**Cintas encadenadas** (lugar como verdad, igual que en Open Industry
+Project: la unión no se dibuja, se deduce de dónde están). Si el inicio de
+una cinta queda a menos de 0,35 m del final de otra, Armar le pone
+`desde` («Recibe de») y la cinta lee `<desde>.salidas`: cada pieza que sale
+de la primera entra al inicio de la segunda. Al moverla lejos, `desde` se
+borra solo. Prueba: «cinta: dos tramos encadenados» en
+`scene/tests/plant.test.mjs` y el criterio ENCADENAR de
+`app/tests/e2e-3d-sensores.mjs`.
+
 Pruebas: `scene/tests/plant.test.mjs` y `app/tests/e2e-g8-3d.mjs` con el
 proyecto `tests/projects/planta-3d` (cinta con marcha y parada, cilindro al
 llegar la pieza, bomba entre nivel bajo y alto, puerta con fotocelda).

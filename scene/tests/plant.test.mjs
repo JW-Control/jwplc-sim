@@ -100,3 +100,22 @@ test("puerta: el motor de 24 VDC abre (finales de carrera) y con la polaridad in
   s.advanceTo(ms(8100));
   assert.equal(s.output("BF", "detecting"), true);
 });
+
+test("cinta: dos tramos encadenados (Recibe de) pasan la pieza del primero al segundo", () => {
+  const s = scene(
+    ["N:power-230vac", "S:pushbutton-no", "M1:motor", { id: "C1", type: "jwsim/conveyor", params: { motor: "M1.speed", largo: 1 } },
+      { id: "C2", type: "jwsim/conveyor", params: { motor: "M1.speed", largo: 1, desde: "C1" } }],
+    ["N.L - S.13", "S.14 - M1.U1", "N.N - M1.U2"],
+  );
+  s.act("C1", "poner", true, ms(0));
+  s.act("C1", "poner", false, ms(10));
+  s.act("S", "press", true, ms(100));
+  // Cae de C1 (centro en 1,1 m) hacia los 4,5 s: entra por el inicio de C2.
+  s.advanceTo(ms(5000));
+  assert.equal(s.output("C1", "salidas"), 1);
+  assert.equal(s.output("C2", "enCinta"), 1);
+  // Y sale de C2 otro metro después.
+  s.advanceTo(ms(9500));
+  assert.equal(s.output("C2", "salidas"), 1);
+  assert.equal(s.output("C2", "enCinta"), 0);
+});

@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **65** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **67** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -11,6 +11,15 @@ Total de tipos integrados: **65** · Grilla obligatoria: **20 px**.
 |---|---|---|---|---|---|
 | `jwsim/jwplc-basic` | `plc` | 460×540 | `24VDC`, `M0`, `M1`, `I0_0`, `I0_1`, `I0_2`, `I0_3`, `I0_4`, `I0_5`, `I0_6`, `I0_7`, `RS485_GND`, `RS485_A`, `RS485_B`, `RS485_SHIELD`, `USB`, `Q0_0.1`, `Q0_0.2`, `Q0_1.1`, `Q0_1.2`, `Q0_2.1`, `Q0_2.2`, `Q0_3.1`, `Q0_3.2`, `Q0_4.1`, `Q0_4.2`, `Q0_5.1`, `Q0_5.2`, `Q0_6.1`, `Q0_6.2`, `Q0_7.1`, `Q0_7.2` | salidas: powered | Controlador JWPLC Basic: 8 entradas sink de 24 VDC (común M1) y 8 salidas a relé con bornera propia. Corre el firmware del proyecto. |
 | `jwsim/remote-io` | `KF` | 280×360 | `+`, `-`, `A`, `B`, `DC`, `DI1`, `DI2`, `DI3`, `DI4`, `DI5`, `DI6`, `DI7`, `DI8`, `C1`, `DO1`, `DO2`, `DO3`, `DO4`, `C2`, `DO5`, `DO6`, `DO7`, `DO8` | salidas: powered, salidas, entradas, do1, di1, do2… | Módulo de E/S remotas Modbus RTU de riel DIN, 8 entradas de 24 VDC (DI1-DI8, común DC al 0 V) y 8 salidas a relé (DO1-DO4 con el común C1... |
+
+## Comunicación
+
+| Tipo | Prefijo | Tamaño | Bornes | Variantes / Enlaces | Descripción corta |
+|---|---|---|---|---|---|
+| `jwsim/remote-io-tcp` | `KF` | 280×360 | `+`, `-`, `DC`, `DI1`, `DI2`, `DI3`, `DI4`, `DI5`, `DI6`, `DI7`, `DI8`, `C1`, `DO1`, `DO2`, `DO3`, `DO4`, `C2`, `DO5`, `DO6`, `DO7`, `DO8` | salidas: powered, salidas, entradas, do1, di1, do2… | Módulo de E/S remotas con Ethernet, servidor Modbus TCP (puerto 502): 8 entradas de 24 VDC (DI1-DI8, común DC al 0 V) y 8 salidas a relé ... |
+| `jwsim/pc-modbus-tcp` | `PC` | 300×260 | *(sin bornes)* | salidas: connected, estado, ok, errores, ip, plc… | Computadora en la red del tablero con JW Modbus Tool abierto como maestro Modbus TCP: se conecta al JWPLC (servidor, puerto 502) y le pre... |
+| `jwsim/usb-rs485` | `TF` | 120×360 | `A`, `B`, `GND` | salidas: com, eco | Conversor USB a RS-485 tipo ZK-U485 (CH340G + MAX485, semidúplex, alimentado por el USB): une el bus RS-485 del JWPLC con un puerto COM d... |
+| `jwsim/usb-pc` | `XD` | 160×160 | `USB` | salidas: com | Cable USB del puerto USB-C del JWPLC a la PC: el Monitor serie (UART0, Serial) queda en el puerto COM del parámetro, como con la placa re... |
 
 ## Alimentación
 
@@ -121,13 +130,6 @@ Total de tipos integrados: **65** · Grilla obligatoria: **20 px**.
 | `jwsim/ammeter` | `PA` | 120×200 | `1`, `2` | salidas: amps, lcd, texto | Amperímetro digital de 22 mm tipo piloto con transformador de corriente incorporado (AD16-22FSA, 0-100 A): el conductor de la carga pasa ... |
 | `jwsim/energy-meter` | `PM` | 240×360 | `CT1`, `CT2`, `L`, `N`, `A`, `B` | salidas: powered, volts, amps, watts, kwh, alarma… | Medidor de energía monofásico (80-260 VAC, 100 A con TC) con RS-485 Modbus RTU: se alimenta de la tensión que mide (L-N) y la fase de la ... |
 | `jwsim/temp-controller` | `TC` | 200×300 | `11`, `14`, `21`, `24`, `L`, `N`, `A`, `B`, `R1`, `R2`, `R3` | salidas: powered, pv, sv, salida, alarma, pvTxt… | Controlador de temperatura de panel 48 × 48 mm con RS-485 Modbus RTU, entrada PT100 de 3 hilos (R1, R2, R3) y control ON-OFF con histéres... |
-
-## Comunicación
-
-| Tipo | Prefijo | Tamaño | Bornes | Variantes / Enlaces | Descripción corta |
-|---|---|---|---|---|---|
-| `jwsim/usb-rs485` | `TF` | 120×360 | `A`, `B`, `GND` | salidas: com, eco | Conversor USB a RS-485 tipo ZK-U485 (CH340G + MAX485, semidúplex, alimentado por el USB): une el bus RS-485 del JWPLC con un puerto COM d... |
-| `jwsim/usb-pc` | `XD` | 160×160 | `USB` | salidas: com | Cable USB del puerto USB-C del JWPLC a la PC: el Monitor serie (UART0, Serial) queda en el puerto COM del parámetro, como con la placa re... |
 
 ## Proceso
 
