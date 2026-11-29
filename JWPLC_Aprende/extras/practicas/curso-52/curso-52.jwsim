@@ -44,8 +44,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
-        "y": 360
+        "x": 360,
+        "y": 1280
       },
       {
         "id": "PS1",
@@ -53,8 +53,8 @@
         "params": {
           "model": "MDR-60"
         },
-        "x": 0,
-        "y": 360
+        "x": 40,
+        "y": 800
       },
       {
         "id": "S1",
@@ -63,8 +63,8 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 280,
-        "y": 0
+        "x": 360,
+        "y": 920
       },
       {
         "id": "S2",
@@ -73,8 +73,8 @@
           "color": "rojo",
           "label": "Parada"
         },
-        "x": 480,
-        "y": 0
+        "x": 560,
+        "y": 920
       },
       {
         "id": "S3",
@@ -83,20 +83,20 @@
           "color": "azul",
           "label": "Rearme"
         },
-        "x": 680,
-        "y": 0
+        "x": 760,
+        "y": 920
       },
       {
         "id": "ES",
         "type": "jwsim/emergency-stop",
-        "x": 880,
-        "y": 0
+        "x": 960,
+        "y": 920
       },
       {
         "id": "R",
         "type": "jwsim/power-3ph",
-        "x": 840,
-        "y": 660
+        "x": 0,
+        "y": 0
       },
       {
         "id": "Q1",
@@ -106,20 +106,20 @@
           "In": "6",
           "curve": "C"
         },
-        "x": 1280,
-        "y": 660
+        "x": 40,
+        "y": 400
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 280,
-        "y": 1060
+        "x": 360,
+        "y": 1980
       },
       {
         "id": "M1",
         "type": "jwsim/motor-3ph",
-        "x": 240,
-        "y": 1540
+        "x": 920,
+        "y": 2460
       },
       {
         "id": "H1",
@@ -128,8 +128,8 @@
           "color": "rojo",
           "label": "Emergencia"
         },
-        "x": 560,
-        "y": 1060
+        "x": 640,
+        "y": 1980
       }
     ],
     "wiring": [

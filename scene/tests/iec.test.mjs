@@ -12,6 +12,9 @@ import { Scene } from "../scene.mjs";
 const refOf = (s, e) => `${s.n}-${String.fromCharCode(64 + gridRow(s, e.y))}${gridCol(s, e.x)}`;
 
 const montacargas = () =>
+  JSON.parse(readFileSync(new URL("./fixtures/montacargas-mando-24v.json", import.meta.url), "utf8")).scene;
+// Montacargas actual: bobinas de 220 VAC con su termomagnético de mando entre dos fases.
+const montacargas220 = () =>
   JSON.parse(readFileSync(new URL("../../JWPLC_Aprende/extras/arquitecturas/02-montacargas/02-montacargas.jwsim", import.meta.url), "utf8")).scene;
 
 test("iec: NA/NC por la numeración de bornes (IEC 60947)", () => {
@@ -151,4 +154,16 @@ test("iec: marcha con autorretención → contactos en paralelo sobre una sola b
   assert.notEqual(s1.col, ka.col, "lado a lado");
   assert.equal(s.elems.find((e) => e.dev === "H1").text, "En marcha");
   assert.ok(s.elems.find((e) => e.dev === "S0").nc);
+});
+
+test("iec: mando de 220 VAC entre dos fases → hoja de mando propia, no potencia", () => {
+  const m = iecModel(new Scene(montacargas220()), { title: "montacargas" });
+  const pot = m.sheets.find((s) => s.kind === "power");
+  assert.deepEqual(pot.blocks.map((b) => b.dev).sort(), ["F1", "KM1", "KM2", "M1", "Q1", "Q2"]);
+  const ac = m.sheets.find((s) => s.title === "Circuito 220 VAC");
+  assert.ok(ac, "hoja del circuito de 220 VAC");
+  const coils = ac.elems.filter((e) => e.kind === "coil").map((e) => e.dev);
+  assert.deepEqual(coils.sort(), ["KM1", "KM2"]);
+  assert.equal(ac.elems.filter((e) => e.dev === "ES").length, 1, "la emergencia una sola vez");
+  assert.deepEqual(ac.elems.filter((e) => e.act === "plc").map((e) => e.io).sort(), ["Q0.0", "Q0.1"]);
 });

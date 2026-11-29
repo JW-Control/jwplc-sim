@@ -22,8 +22,8 @@
       {
         "id": "PS1",
         "type": "jwsim/power-24vdc",
-        "x": 800,
-        "y": 880,
+        "x": 0,
+        "y": 1200,
         "params": {
           "model": "MDR-60"
         }
@@ -31,14 +31,14 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 1000,
-        "y": 880
+        "x": 280,
+        "y": 1680
       },
       {
         "id": "LSL",
         "type": "jwsim/float-switch",
-        "x": 1520,
-        "y": 880,
+        "x": 280,
+        "y": 1260,
         "params": {
           "source": "T2.nivel",
           "alto": 30,
@@ -48,8 +48,8 @@
       {
         "id": "LSH",
         "type": "jwsim/float-switch",
-        "x": 1720,
-        "y": 880,
+        "x": 480,
+        "y": 1260,
         "params": {
           "source": "T2.nivel",
           "alto": 90,
@@ -59,19 +59,19 @@
       {
         "id": "PDS",
         "type": "jwsim/pressure-switch",
-        "x": 1920,
-        "y": 880,
+        "x": 680,
+        "y": 1260,
         "params": {
           "source": "F1.dp",
-          "corte": 1.0,
+          "corte": 1,
           "dif": 0.2
         }
       },
       {
         "id": "S1",
         "type": "jwsim/selector-2",
-        "x": 2140,
-        "y": 880,
+        "x": 880,
+        "y": 1320,
         "params": {
           "label": "Auto"
         }
@@ -79,8 +79,8 @@
       {
         "id": "AT1",
         "type": "jwsim/chlorine-rs485",
-        "x": 2340,
-        "y": 880,
+        "x": 1080,
+        "y": 1300,
         "params": {
           "address": 4,
           "source": "CL1.cloro"
@@ -89,8 +89,8 @@
       {
         "id": "H1",
         "type": "jwsim/lamp",
-        "x": 2600,
-        "y": 880,
+        "x": 1120,
+        "y": 2380,
         "params": {
           "color": "amarillo",
           "label": "Retrolavado"
@@ -99,8 +99,8 @@
       {
         "id": "H2",
         "type": "jwsim/lamp",
-        "x": 2780,
-        "y": 880,
+        "x": 1320,
+        "y": 2380,
         "params": {
           "color": "rojo",
           "label": "Alarma"
@@ -109,14 +109,14 @@
       {
         "id": "L1",
         "type": "jwsim/power-230vac",
-        "x": 400,
+        "x": 0,
         "y": 0
       },
       {
         "id": "Q1",
         "type": "jwsim/rcd",
-        "x": 400,
-        "y": 440,
+        "x": 0,
+        "y": 400,
         "params": {
           "In": "25",
           "idn": "30"
@@ -125,8 +125,8 @@
       {
         "id": "Q2",
         "type": "jwsim/breaker",
-        "x": 600,
-        "y": 880,
+        "x": 0,
+        "y": 800,
         "params": {
           "poles": "2P",
           "In": "6",
@@ -136,8 +136,8 @@
       {
         "id": "Q3",
         "type": "jwsim/breaker",
-        "x": 400,
-        "y": 880,
+        "x": 1640,
+        "y": 1680,
         "params": {
           "poles": "2P",
           "In": "10",
@@ -147,32 +147,32 @@
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 400,
-        "y": 1320
+        "x": 280,
+        "y": 2380
       },
       {
         "id": "M1",
         "type": "jwsim/motor",
-        "x": 360,
-        "y": 1760
+        "x": 300,
+        "y": 2860
       },
       {
         "id": "Y1",
         "type": "jwsim/water-valve",
-        "x": 1000,
-        "y": 1520
+        "x": 560,
+        "y": 2380
       },
       {
         "id": "Y2",
         "type": "jwsim/water-valve",
-        "x": 1180,
-        "y": 1520
+        "x": 720,
+        "y": 2380
       },
       {
         "id": "CL1",
         "type": "jwsim/chlorinator",
-        "x": 1360,
-        "y": 1520,
+        "x": 880,
+        "y": 2380,
         "params": {
           "agua": "F1.qServicio"
         }
@@ -180,8 +180,8 @@
       {
         "id": "F1",
         "type": "jwsim/sand-filter",
-        "x": 1620,
-        "y": 1520,
+        "x": 1920,
+        "y": 0,
         "params": {
           "bomba": "M1.speed",
           "servicio": "Y1.open",
@@ -195,8 +195,8 @@
       {
         "id": "T2",
         "type": "jwsim/tank",
-        "x": 2000,
-        "y": 1520,
+        "x": 1920,
+        "y": 460,
         "params": {
           "volumen": 1500,
           "alto": 1.5,
@@ -222,7 +222,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "LSL.BK"
+        "to": "LSL.BK",
+        "ref": true
       },
       {
         "from": "LSL.BN",
@@ -230,7 +231,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "LSH.BK"
+        "to": "LSH.BK",
+        "ref": true
       },
       {
         "from": "LSH.BN",
@@ -238,7 +240,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "PDS.1"
+        "to": "PDS.1",
+        "ref": true
       },
       {
         "from": "PDS.4",
@@ -246,7 +249,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S1.13"
+        "to": "S1.13",
+        "ref": true
       },
       {
         "from": "S1.14",
@@ -254,11 +258,13 @@
       },
       {
         "from": "PS1.+V2",
-        "to": "AT1.+"
+        "to": "AT1.+",
+        "ref": true
       },
       {
         "from": "AT1.-",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "plc.RS485_A",
@@ -278,7 +284,8 @@
       },
       {
         "from": "KM1.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -290,7 +297,8 @@
       },
       {
         "from": "Y1.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -302,7 +310,8 @@
       },
       {
         "from": "Y2.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -314,7 +323,8 @@
       },
       {
         "from": "CL1.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -326,7 +336,8 @@
       },
       {
         "from": "H1.X2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -338,7 +349,8 @@
       },
       {
         "from": "H2.X2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "KM1.2",
@@ -362,11 +374,13 @@
       },
       {
         "from": "Q1.2",
-        "to": "Q3.1"
+        "to": "Q3.1",
+        "ref": true
       },
       {
         "from": "Q1.4",
-        "to": "Q3.3"
+        "to": "Q3.3",
+        "ref": true
       },
       {
         "from": "Q2.2",
@@ -378,11 +392,13 @@
       },
       {
         "from": "Q3.2",
-        "to": "KM1.1"
+        "to": "KM1.1",
+        "ref": true
       },
       {
         "from": "M1.U2",
-        "to": "Q3.4"
+        "to": "Q3.4",
+        "ref": true
       }
     ]
   }

@@ -44,8 +44,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 240,
-        "y": 0
+        "x": 280,
+        "y": 1280
       },
       {
         "id": "PS1",
@@ -54,25 +54,25 @@
           "model": "MDR-60"
         },
         "x": 0,
-        "y": 0
+        "y": 800
       },
       {
         "id": "B1",
         "type": "jwsim/limit-switch",
-        "x": 820,
-        "y": 0
+        "x": 420,
+        "y": 920
       },
       {
         "id": "B2",
         "type": "jwsim/limit-switch",
-        "x": 1020,
-        "y": 0
+        "x": 580,
+        "y": 920
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 1300,
-        "y": 0
+        "x": 280,
+        "y": 1980
       },
       {
         "id": "H1",
@@ -81,14 +81,14 @@
           "color": "rojo",
           "label": "Tanque bajo"
         },
-        "x": 1560,
-        "y": 0
+        "x": 560,
+        "y": 1980
       },
       {
         "id": "L1",
         "type": "jwsim/power-230vac",
         "x": 0,
-        "y": 440
+        "y": 0
       },
       {
         "id": "Q1",
@@ -98,14 +98,14 @@
           "In": "6",
           "curve": "C"
         },
-        "x": 200,
-        "y": 740
+        "x": 0,
+        "y": 400
       },
       {
         "id": "M1",
         "type": "jwsim/motor",
-        "x": 1240,
-        "y": 420
+        "x": 300,
+        "y": 2460
       }
     ],
     "wiring": [
@@ -131,7 +131,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "B2.13"
+        "to": "B2.13",
+        "ref": true
       },
       {
         "from": "B2.14",
@@ -147,7 +148,8 @@
       },
       {
         "from": "KM1.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -159,11 +161,13 @@
       },
       {
         "from": "H1.X2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "L1.L",
-        "to": "KM1.1"
+        "to": "KM1.1",
+        "ref": true
       },
       {
         "from": "KM1.2",
@@ -171,7 +175,8 @@
       },
       {
         "from": "M1.U2",
-        "to": "L1.N"
+        "to": "L1.N",
+        "ref": true
       },
       {
         "from": "L1.L",

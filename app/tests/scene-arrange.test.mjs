@@ -10,11 +10,13 @@ import { iecModel } from "../../scene/iec.mjs";
 import { Scene } from "../../scene/scene.mjs";
 
 const { arrange } = createRequire(import.meta.url)("../lib/scene-arrange.cjs");
-const spec = JSON.parse(readFileSync(new URL("../../JWPLC_Aprende/extras/arquitecturas/02-montacargas/02-montacargas.jwsim", import.meta.url), "utf8")).scene;
+// Montacargas con el mando a 24 VDC (antes del mando de 220 VAC): reglas de entradas y salidas.
+const spec = JSON.parse(readFileSync(new URL("../../scene/tests/fixtures/montacargas-mando-24v.json", import.meta.url), "utf8")).scene;
+const spec220 = JSON.parse(readFileSync(new URL("../../JWPLC_Aprende/extras/arquitecturas/02-montacargas/02-montacargas.jwsim", import.meta.url), "utf8")).scene;
 
 // Geometría simplificada: bornes "t" arriba y "b" abajo; los del PLC en orden.
-function geometry() {
-  const sc = new Scene(spec);
+function geometry(sp = spec) {
+  const sc = new Scene(sp);
   return [...sc.devices.values()].map((d) => {
     const ids = [...d.terms];
     const isPlc = d.def.type === "jwsim/jwplc-basic";
@@ -24,7 +26,7 @@ function geometry() {
       const bottom = isPlc ? /^Q/.test(t) : /^(1?4|2?2|1?2|2|4|6|14|22|A2|X2|96|98)$/.test(t);
       terms[t] = [Math.round(((i + 1) / (ids.length + 1)) * w), bottom ? h : 0, bottom ? "b" : "t"];
     });
-    return { id: d.id, type: d.def.type, w, h, mount: spec.devices.find((x) => x.id === d.id).mount, terms };
+    return { id: d.id, type: d.def.type, w, h, mount: sp.devices.find((x) => x.id === d.id).mount, terms };
   });
 }
 
@@ -66,4 +68,15 @@ test("ordenar: entradas arriba del PLC en el orden de I0.x, salidas abajo en el 
   const refs = r.refs.map((i) => `${spec.wiring[i].from} ${spec.wiring[i].to}`);
   assert.ok(refs.some((w) => w.startsWith("PS1.+V1 S")), refs.join(" | "));
   assert.ok(!refs.some((w) => w.includes("plc.")), "nada del PLC");
+});
+
+test("ordenar: red → diferencial → termomagnético → fuente, en columna y sobre el PLC", () => {
+  const devs = geometry(spec220);
+  const r = arrange(iecModel(new Scene(spec220)), devs, spec220.wiring, { mountDy: { "jwsim/overload-relay": 340 } });
+  const P = r.pos;
+  const h = (id) => devs.find((d) => d.id === id).h;
+  const chain = ["R", "Q2", "Q3", "PS1"];
+  for (let i = 1; i < chain.length; i++) assert.ok(P[chain[i]].y >= P[chain[i - 1]].y + h(chain[i - 1]), `${chain[i]} debajo de ${chain[i - 1]}`);
+  assert.ok(P.PS1.y + h("PS1") <= P.plc.y, "la fuente termina sobre el PLC");
+  assert.ok(P.PS1.x < P.plc.x, "a la izquierda del PLC");
 });

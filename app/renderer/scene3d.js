@@ -2113,12 +2113,13 @@ function dinPsu() {
   lb.position.set(0.008, 0.045, 0.1015);
   g.add(led, lb);
   const xs = [-0.027, -0.009, 0.009, 0.027];
-  screwRow(g, xs, 0.08, 0.101, 0.005);
-  screwRow(g, xs.slice(1), -0.08, 0.101, 0.005);
+  // Entrada L/N/PE arriba y salida +V/−V abajo (entradas arriba, salidas abajo).
+  screwRow(g, xs.slice(1), 0.08, 0.101, 0.005);
+  screwRow(g, xs, -0.08, 0.101, 0.005);
   const update = (o) => {
     led.material = o?.on === false ? ledOff : ledOn;
   };
-  return { group: g, w, h: 0.18, top: xs, bottom: xs.slice(1), live: [led], update };
+  return { group: g, w, h: 0.18, top: xs.slice(1), bottom: xs, live: [led], update };
 }
 /** JWPLC Basic: cuerpo negro, borneras verdes arriba y abajo, pantalla y teclado. */
 /** PLC genérico mientras carga el dibujo de la placa. */

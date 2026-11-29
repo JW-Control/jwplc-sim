@@ -22,8 +22,8 @@
       {
         "id": "PS1",
         "type": "jwsim/power-24vdc",
-        "x": 1160,
-        "y": 880,
+        "x": 80,
+        "y": 1200,
         "params": {
           "model": "MDR-60"
         }
@@ -31,14 +31,14 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 1360,
-        "y": 880
+        "x": 400,
+        "y": 1680
       },
       {
         "id": "SQ0",
         "type": "jwsim/limit-switch",
-        "x": 1880,
-        "y": 880,
+        "x": 400,
+        "y": 1320,
         "params": {
           "source": "CAB1.altura",
           "min": -0.02,
@@ -48,8 +48,8 @@
       {
         "id": "SQ1",
         "type": "jwsim/limit-switch",
-        "x": 2040,
-        "y": 880,
+        "x": 560,
+        "y": 1320,
         "params": {
           "source": "CAB1.altura",
           "min": 2.98,
@@ -59,8 +59,8 @@
       {
         "id": "SQ2",
         "type": "jwsim/limit-switch",
-        "x": 2200,
-        "y": 880,
+        "x": 720,
+        "y": 1320,
         "params": {
           "source": "CAB1.altura",
           "min": 5.98,
@@ -70,8 +70,8 @@
       {
         "id": "SB0",
         "type": "jwsim/pushbutton-no",
-        "x": 2360,
-        "y": 880,
+        "x": 880,
+        "y": 1320,
         "params": {
           "label": "Llamar PB",
           "color": "azul"
@@ -80,8 +80,8 @@
       {
         "id": "SB1",
         "type": "jwsim/pushbutton-no",
-        "x": 2540,
-        "y": 880,
+        "x": 1080,
+        "y": 1320,
         "params": {
           "label": "Llamar P1",
           "color": "azul"
@@ -90,8 +90,8 @@
       {
         "id": "SB2",
         "type": "jwsim/pushbutton-no",
-        "x": 2720,
-        "y": 880,
+        "x": 1280,
+        "y": 1320,
         "params": {
           "label": "Llamar P2",
           "color": "azul"
@@ -100,8 +100,8 @@
       {
         "id": "SP0",
         "type": "jwsim/limit-switch",
-        "x": 2900,
-        "y": 880,
+        "x": 1480,
+        "y": 840,
         "params": {
           "model": "compacto",
           "source": "CAB1.puerta0",
@@ -112,8 +112,8 @@
       {
         "id": "SP1",
         "type": "jwsim/limit-switch",
-        "x": 3060,
-        "y": 880,
+        "x": 1480,
+        "y": 1080,
         "params": {
           "model": "compacto",
           "source": "CAB1.puerta1",
@@ -124,8 +124,8 @@
       {
         "id": "SP2",
         "type": "jwsim/limit-switch",
-        "x": 3220,
-        "y": 880,
+        "x": 1480,
+        "y": 1360,
         "params": {
           "model": "compacto",
           "source": "CAB1.puerta2",
@@ -136,8 +136,8 @@
       {
         "id": "BW",
         "type": "jwsim/limit-switch",
-        "x": 3380,
-        "y": 880,
+        "x": 1640,
+        "y": 1360,
         "params": {
           "model": "compacto",
           "source": "CAB1.sobrecarga",
@@ -148,8 +148,8 @@
       {
         "id": "H1",
         "type": "jwsim/lamp",
-        "x": 3540,
-        "y": 880,
+        "x": 960,
+        "y": 2660,
         "params": {
           "color": "amarillo",
           "label": "En movimiento"
@@ -158,8 +158,8 @@
       {
         "id": "H2",
         "type": "jwsim/lamp",
-        "x": 3720,
-        "y": 880,
+        "x": 1160,
+        "y": 2660,
         "params": {
           "color": "rojo",
           "label": "Falla"
@@ -168,14 +168,14 @@
       {
         "id": "ES",
         "type": "jwsim/emergency-stop",
-        "x": 1360,
-        "y": 1520
+        "x": 200,
+        "y": 2380
       },
       {
         "id": "SQS",
         "type": "jwsim/limit-switch",
-        "x": 1560,
-        "y": 1520,
+        "x": 460,
+        "y": 2380,
         "params": {
           "source": "CAB1.altura",
           "min": 6.15,
@@ -185,8 +185,8 @@
       {
         "id": "SQI",
         "type": "jwsim/limit-switch",
-        "x": 1720,
-        "y": 1520,
+        "x": 740,
+        "y": 2380,
         "params": {
           "source": "CAB1.altura",
           "min": -99,
@@ -197,31 +197,33 @@
         "id": "KM1",
         "type": "jwsim/contactor",
         "x": 400,
-        "y": 880,
+        "y": 2660,
         "params": {
-          "aux": "01"
+          "aux": "01",
+          "coil": "230VAC"
         }
       },
       {
         "id": "KM2",
         "type": "jwsim/contactor",
-        "x": 660,
-        "y": 880,
+        "x": 680,
+        "y": 2660,
         "params": {
-          "aux": "01"
+          "aux": "01",
+          "coil": "230VAC"
         }
       },
       {
         "id": "R",
         "type": "jwsim/power-3ph",
-        "x": 400,
+        "x": 40,
         "y": 0
       },
       {
         "id": "Q1",
         "type": "jwsim/breaker",
-        "x": 400,
-        "y": 440,
+        "x": 1440,
+        "y": 3420,
         "params": {
           "poles": "3P",
           "In": "10",
@@ -231,8 +233,8 @@
       {
         "id": "Q2",
         "type": "jwsim/rcd",
-        "x": 960,
-        "y": 440,
+        "x": 80,
+        "y": 400,
         "params": {
           "In": "25",
           "idn": "30"
@@ -241,8 +243,8 @@
       {
         "id": "Q3",
         "type": "jwsim/breaker",
-        "x": 960,
-        "y": 880,
+        "x": 80,
+        "y": 800,
         "params": {
           "poles": "2P",
           "In": "6",
@@ -250,17 +252,28 @@
         }
       },
       {
+        "id": "Q4",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 0,
+        "y": 2380
+      },
+      {
         "id": "F1",
         "type": "jwsim/overload-relay",
         "x": 400,
-        "y": 1220,
+        "y": 3000,
         "mount": "KM1"
       },
       {
         "id": "M1",
         "type": "jwsim/motor-3ph",
-        "x": 340,
-        "y": 1660,
+        "x": 360,
+        "y": 3420,
         "params": {
           "accelMs": 400,
           "stopMs": 80
@@ -269,12 +282,12 @@
       {
         "id": "CAB1",
         "type": "jwsim/lift",
-        "x": 1960,
-        "y": 1520,
+        "x": 1880,
+        "y": 0,
         "params": {
           "motor": "M1.speed",
           "pisos": 3,
-          "entrePisos": 3.0,
+          "entrePisos": 3,
           "velocidad": 0.3,
           "altura0": 0
         }
@@ -303,7 +316,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "SB0.13"
+        "to": "SB0.13",
+        "ref": true
       },
       {
         "from": "SB0.14",
@@ -319,7 +333,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "SB1.13"
+        "to": "SB1.13",
+        "ref": true
       },
       {
         "from": "SB1.14",
@@ -327,7 +342,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "SQ2.13"
+        "to": "SQ2.13",
+        "ref": true
       },
       {
         "from": "SQ2.14",
@@ -335,7 +351,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "SB2.13"
+        "to": "SB2.13",
+        "ref": true
       },
       {
         "from": "SB2.14",
@@ -343,7 +360,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "SP0.13"
+        "to": "SP0.13",
+        "ref": true
       },
       {
         "from": "SP0.14",
@@ -359,18 +377,20 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "F1.95"
+        "to": "F1.95",
+        "ref": true
       },
       {
         "from": "F1.96",
-        "to": "BW.21"
+        "to": "BW.21",
+        "ref": true
       },
       {
         "from": "BW.22",
         "to": "plc.I0_7"
       },
       {
-        "from": "PS1.+V1",
+        "from": "Q4.2",
         "to": "ES.11"
       },
       {
@@ -382,11 +402,11 @@
         "to": "plc.Q0_1.1"
       },
       {
-        "from": "ES.12",
+        "from": "PS1.+V1",
         "to": "plc.Q0_2.1"
       },
       {
-        "from": "ES.12",
+        "from": "PS1.+V1",
         "to": "plc.Q0_3.1"
       },
       {
@@ -403,7 +423,7 @@
       },
       {
         "from": "KM1.A2",
-        "to": "PS1.-V2"
+        "to": "Q4.4"
       },
       {
         "from": "plc.Q0_1.2",
@@ -419,7 +439,8 @@
       },
       {
         "from": "KM2.A2",
-        "to": "PS1.-V2"
+        "to": "Q4.4",
+        "ref": true
       },
       {
         "from": "plc.Q0_2.2",
@@ -427,7 +448,8 @@
       },
       {
         "from": "H1.X2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "plc.Q0_3.2",
@@ -435,7 +457,8 @@
       },
       {
         "from": "H2.X2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "KM2.2",
@@ -463,39 +486,48 @@
       },
       {
         "from": "R.L1",
-        "to": "Q1.1"
+        "to": "Q1.1",
+        "ref": true
       },
       {
         "from": "R.L2",
-        "to": "Q1.3"
+        "to": "Q1.3",
+        "ref": true
       },
       {
         "from": "R.L3",
-        "to": "Q1.5"
+        "to": "Q1.5",
+        "ref": true
       },
       {
         "from": "Q1.2",
-        "to": "KM1.1"
+        "to": "KM1.1",
+        "ref": true
       },
       {
         "from": "Q1.4",
-        "to": "KM1.3"
+        "to": "KM1.3",
+        "ref": true
       },
       {
         "from": "Q1.6",
-        "to": "KM1.5"
+        "to": "KM1.5",
+        "ref": true
       },
       {
         "from": "Q1.2",
-        "to": "KM2.1"
+        "to": "KM2.1",
+        "ref": true
       },
       {
         "from": "Q1.4",
-        "to": "KM2.3"
+        "to": "KM2.3",
+        "ref": true
       },
       {
         "from": "Q1.6",
-        "to": "KM2.5"
+        "to": "KM2.5",
+        "ref": true
       },
       {
         "from": "R.L1",
@@ -520,6 +552,16 @@
       {
         "from": "Q3.4",
         "to": "PS1.N"
+      },
+      {
+        "from": "Q2.2",
+        "to": "Q4.1",
+        "ref": true
+      },
+      {
+        "from": "Q2.4",
+        "to": "Q4.3",
+        "ref": true
       }
     ]
   },
@@ -565,7 +607,7 @@
           "kind": "burnt",
           "device": "KM1"
         },
-        "causa": "Bobina de KM1 (subir) quemada: le llegan los 24 V pero no atrae."
+        "causa": "Bobina de KM1 (subir) quemada: le llegan los 220 VAC pero no atrae."
       },
       {
         "id": "km2-soldado",

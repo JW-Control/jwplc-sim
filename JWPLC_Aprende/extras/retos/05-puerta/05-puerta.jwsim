@@ -49,8 +49,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 240,
-        "y": 0
+        "x": 280,
+        "y": 360
       },
       {
         "id": "PS1",
@@ -59,7 +59,7 @@
           "model": "MDR-60"
         },
         "x": 0,
-        "y": 0
+        "y": 360
       },
       {
         "id": "S1",
@@ -68,7 +68,7 @@
           "label": "Abrir",
           "color": "verde"
         },
-        "x": 820,
+        "x": 280,
         "y": 0
       },
       {
@@ -78,7 +78,7 @@
           "label": "Cerrar",
           "color": "verde"
         },
-        "x": 980,
+        "x": 480,
         "y": 0
       },
       {
@@ -88,38 +88,38 @@
           "label": "Parada",
           "color": "rojo"
         },
-        "x": 1160,
+        "x": 680,
         "y": 0
       },
       {
         "id": "B1",
         "type": "jwsim/limit-switch",
-        "x": 1320,
+        "x": 880,
         "y": 0
       },
       {
         "id": "B2",
         "type": "jwsim/limit-switch",
-        "x": 1520,
+        "x": 1040,
         "y": 0
       },
       {
         "id": "B3",
         "type": "jwsim/sensor-photoelectric",
-        "x": 1720,
-        "y": 0
+        "x": 1200,
+        "y": 140
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 1940,
-        "y": 0
+        "x": 280,
+        "y": 1060
       },
       {
         "id": "KM2",
         "type": "jwsim/contactor",
-        "x": 2200,
-        "y": 0
+        "x": 560,
+        "y": 1060
       },
       {
         "id": "H1",
@@ -128,8 +128,8 @@
           "color": "amarillo",
           "label": "Baliza"
         },
-        "x": 2440,
-        "y": 0
+        "x": 840,
+        "y": 1060
       },
       {
         "id": "M1",
@@ -137,8 +137,8 @@
         "params": {
           "rating": "24VDC"
         },
-        "x": 1880,
-        "y": 420
+        "x": 300,
+        "y": 1540
       }
     ],
     "wiring": [
@@ -156,7 +156,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S1.13"
+        "to": "S1.13",
+        "ref": true
       },
       {
         "from": "S1.14",
@@ -164,7 +165,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S2.13"
+        "to": "S2.13",
+        "ref": true
       },
       {
         "from": "S2.14",
@@ -172,7 +174,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S0.11"
+        "to": "S0.11",
+        "ref": true
       },
       {
         "from": "S0.12",
@@ -180,7 +183,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "B1.13"
+        "to": "B1.13",
+        "ref": true
       },
       {
         "from": "B1.14",
@@ -188,7 +192,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "B2.13"
+        "to": "B2.13",
+        "ref": true
       },
       {
         "from": "B2.14",
@@ -196,11 +201,13 @@
       },
       {
         "from": "PS1.+V2",
-        "to": "B3.BN"
+        "to": "B3.BN",
+        "ref": true
       },
       {
         "from": "B3.BU",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "B3.BK",
@@ -216,7 +223,8 @@
       },
       {
         "from": "KM1.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -228,7 +236,8 @@
       },
       {
         "from": "KM2.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -240,11 +249,13 @@
       },
       {
         "from": "H1.X2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V2",
-        "to": "KM1.1"
+        "to": "KM1.1",
+        "ref": true
       },
       {
         "from": "KM1.2",
@@ -252,7 +263,8 @@
       },
       {
         "from": "PS1.-V2",
-        "to": "KM1.3"
+        "to": "KM1.3",
+        "ref": true
       },
       {
         "from": "KM1.4",
@@ -260,7 +272,8 @@
       },
       {
         "from": "PS1.+V2",
-        "to": "KM2.1"
+        "to": "KM2.1",
+        "ref": true
       },
       {
         "from": "KM2.2",
@@ -268,7 +281,8 @@
       },
       {
         "from": "PS1.-V2",
-        "to": "KM2.3"
+        "to": "KM2.3",
+        "ref": true
       },
       {
         "from": "KM2.4",

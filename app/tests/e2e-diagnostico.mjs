@@ -5,7 +5,7 @@
 //   IO_DESC     la tabla de E/S dice qué equipo hay en cada entrada y salida
 //   ORDENES     el proyecto trae sus órdenes de trabajo
 //   OCULTA      con la orden abierta la falla no se marca en el dibujo
-//   MEDIR_V     clic en dos bornes: 24 V en la fuente y en la bobina quemada
+//   MEDIR_V     clic en dos bornes: 24 V en la fuente y 220 VAC en la bobina quemada
 //   OHM_VIVO    medir Ω con tensión avisa y descuenta
 //   BLOQUEO     bloquear y etiquetar deja todo en 0 V (ausencia de tensión)
 //   OHM         sin tensión: bobina quemada OL, lámpara con su resistencia
@@ -115,6 +115,9 @@ try {
   await sleep(400);
   await t(() => window.JwsimScene.act("SB2", "press", false));
   await sleep(800);
+  // Bobinas de 220 VAC (mando entre dos fases): el multímetro en V~.
+  await win.click('#diag-root button[data-mode="VAC"]');
+  await sleep(200);
   const vcoil = await measure("KM1.A1", "KM1.A2");
   // Captura: la vista centrada en KM1 con las dos puntas en su bobina.
   const km = await t(() => window.jwsimTest.scene.spec().devices.find((d) => d.id === "KM1"));
@@ -123,7 +126,7 @@ try {
   await shot("medir-bobina.png");
   await t(() => window.JwsimScene.fit?.() ?? document.getElementById("scene-fit").click());
   await sleep(500);
-  criteria.MEDIR_V = { ok: vps === "24.0 V" && vcoil === "24.0 V", vps, vcoil };
+  criteria.MEDIR_V = { ok: vps === "24.0 V" && /^2[12]\d(\.\d)? V$/.test(vcoil), vps, vcoil };
   log(`MEDIR_V ${JSON.stringify(criteria.MEDIR_V)}`);
 
   stage = "OHM_VIVO";

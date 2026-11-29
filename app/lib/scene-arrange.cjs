@@ -80,15 +80,62 @@
     const sources = devs.filter((d) => isSource2(d.type));
 
     // ---- 1. PLC y fuentes
+    // La fuente de 24 V alimentada desde la red pasa por sus protecciones:
+    // red → diferencial → termomagnético → fuente, apiladas a la izquierda
+    // del PLC (entradas arriba, salidas abajo) y terminando sobre él, para
+    // que los +24 V bajen derecho a su bornera.
+    const isProt = (t) => /\/(breaker|rcd)$/.test(t);
+    const isMains = (t) => /\/(power-230vac|power-3ph)$/.test(t);
+    const feedOf = (end) => {
+      for (const w of wiring) {
+        const other = w.from === end ? w.to : w.to === end ? w.from : null;
+        if (other && devOf(other) !== devOf(end)) return other;
+      }
+      return null;
+    };
+    const chains = [];
+    const inChain = new Set();
+    for (const s of devs.filter((d) => /power-24vdc/.test(d.type))) {
+      const chain = [s.id];
+      let end = feedOf(`${s.id}.L`);
+      for (let k = 0; end && k < 8; k++) {
+        const d = byId.get(devOf(end));
+        if (!d || inChain.has(d.id) || chain.includes(d.id)) break;
+        if (isProt(d.type)) {
+          chain.unshift(d.id);
+          end = feedOf(`${d.id}.1`);
+        } else {
+          if (isMains(d.type)) chain.unshift(d.id);
+          break;
+        }
+      }
+      if (chain.length > 1) {
+        chains.push(chain);
+        for (const id of chain) inChain.add(id);
+      }
+    }
     const X0 = 0;
     let leftW = 0;
     {
       let y = 0;
       for (const s of sources) {
+        if (inChain.has(s.id)) continue;
         place(s.id, X0, y, "left");
         y += s.h + GAP;
         leftW = Math.max(leftW, s.w);
       }
+      let cx = X0 + leftW + (leftW ? GAP : 0);
+      for (const chain of chains) {
+        const w = Math.max(...chain.map((id) => byId.get(id).w));
+        let cy = -ROW_GAP - chain.reduce((a, id) => a + byId.get(id).h + GAP, -GAP);
+        for (const id of chain) {
+          const d = byId.get(id);
+          place(id, snap(cx + (w - d.w) / 2), snap(cy), "left");
+          cy += d.h + GAP;
+        }
+        cx += w + GAP;
+      }
+      leftW = Math.max(leftW, cx - X0 - GAP);
     }
     const plcX = snap(X0 + (sources.length ? leftW + 2 * GAP + 40 : 0));
     const plcY = 0;
@@ -258,7 +305,7 @@
         // Lo que lo alimenta: el bloque de arriba en la misma vertical del IEC.
         const up = blocks.filter((o) => o.y < b.y && Math.abs(o.x - b.x) < 30 && pos.has(o.dev) || o.y < b.y && Math.abs(o.x - b.x) < 30 && mounted.has(o.dev)).pop();
         const host = up && (mounted.has(up.dev) ? byId.get(up.dev).mount : up.dev);
-        const anchor = host && pos.has(host) ? host : pos.has(srcId) ? srcId : null;
+        const anchor = host && pos.has(host) && !inChain.has(host) ? host : pos.has(srcId) && !inChain.has(srcId) ? srcId : null;
         if (anchor) {
           const a = byId.get(anchor);
           const p = pos.get(anchor);
