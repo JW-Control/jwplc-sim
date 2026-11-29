@@ -695,6 +695,25 @@ salidas accionan los sensores por `source`, como la posición de un cilindro:
 | `jwsim/building-water` (red del edificio con hidroneumático, `scene/devices/water.mjs`) | `bombas` (motores: `<id>.speed`), `cisterna` (p. ej. `T1.nivel`) | `presion` (bar), `qBombas`, `qConsumo`, `consumo` (L/min), `reposicion` (flotador de la cisterna, 1 bajo el 90 % hasta el 97 %), `seco`, `bombas` | `consumo` (L/min, perilla en el símbolo) |
 
 **Modelo de la red del edificio:** cada bomba sigue su curva con las leyes de afinidad (caudal ∝ n, presión de cierre ∝ n²: Q = qMax·n·√(1 − P/(pCierre·n²))); el consumo de los grifos crece con √P (`consumo` es el caudal a 3,5 bar); el hidroneumático aporta C = V·(1 + precarga)/(1 + P)² L/bar (Boyle) y bajo la precarga solo queda la tubería (1,5 L/bar). dP/dt = (Q bombas − Q consumo)/C, integrado cada 10 ms y publicado cada 100 ms. Sin agua en la cisterna (bajo el 2 %) las bombas no dan caudal.
+
+**Edificio en la Planta 3D** (`buildBuilding` en `app/renderer/scene3d.js`).
+Cada equipo de la azotea se dibuja con su propio estado:
+
+- las bombas: el acople y las aspas del ventilador giran a una velocidad que
+  se ve (0,2 rad por cuadro a velocidad plena; a 60 Hz reales se verían
+  quietas);
+- las tuberías (`flowMat`/`flowRun`): bandas claras que avanzan en el sentido
+  del agua según el caudal. Por bomba, `qBombas`; en los colectores, el total;
+  en la bajada y las derivaciones, `qConsumo`;
+- la acometida de la red pública: medidor en la vereda (su aguja gira),
+  llave de paso, subida por la fachada y válvula de flotador en la tapa del
+  tanque. La boya sigue el agua y el tubo muestra flujo con
+  `RED1.reposicion`;
+- el interruptor de flotador de la cisterna (p. ej. LS1): cuelga de su
+  contrapeso a la altura de «Sube en»/«Baja en» y se da vuelta al subir;
+- el transmisor de presión (p. ej. PT1), junto al manómetro, con un visor que
+  muestra la lectura, «Err» con el sensor abierto (Diagnóstico) y nada sin
+  24 V.
 | `jwsim/lift` (montacargas, `scene/devices/lift.mjs`) | `motor` (positivo sube; `velocidad` m/s a speed 1) | `altura` (m, segmento: los finales de piso y de sobrerrecorrido se enlazan aquí), `piso`, `enPiso` (−1 entre pisos), `pisoTxt`, `puerta0`… (true = abierta), `puertasCerradas`, `sobrecarga`, `movimiento`, `tope` | `puerta0`…`puerta5`, `sobrecarga` (toggles, también con clic en el símbolo) |
 | `jwsim/sand-filter` (filtro de arena, `scene/devices/treatment.mjs`) | `bomba`, `servicio` (p. ej. `Y1.open`), `retrolavado` (p. ej. `Y2.open`) | `dp` (bar, para el presostato diferencial), `qServicio`, `qRetrolavado` (L/min), `qRel` (0-1, Bomba del reservorio), `colmatacion` (%), `turbidez`, `turbidezSalida` (NTU), `lavando`, `cerrado` | `turbidez` (perilla), `colmatar` |
 

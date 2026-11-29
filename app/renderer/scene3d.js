@@ -1673,6 +1673,63 @@ function segment(a, b, r, m) {
   c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize());
   return c;
 }
+/**
+ * Material de tubo con flujo: bandas claras (emissiveMap) que avanzan en el
+ * sentido del recorrido mientras corre agua. flow(fm, v, dt): v en m/s (0 =
+ * quieto y sin bandas). Las bandas van cada FLOW_PITCH m en todos los tramos.
+ */
+const FLOW_PITCH = 0.3;
+function flowMat(color, glow = 0x9fd8ff, extra = {}) {
+  const c = document.createElement("canvas");
+  c.width = 8;
+  c.height = 64;
+  const g2 = c.getContext("2d");
+  g2.fillStyle = "#000";
+  g2.fillRect(0, 0, 8, 64);
+  const gr = g2.createLinearGradient(0, 0, 0, 64);
+  gr.addColorStop(0, "#000");
+  gr.addColorStop(0.55, "#000");
+  gr.addColorStop(0.8, "#fff");
+  gr.addColorStop(0.86, "#000");
+  g2.fillStyle = gr;
+  g2.fillRect(0, 0, 8, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  const m = mat(color, { emissive: glow, emissiveMap: tex, emissiveIntensity: 0, ...extra });
+  return { mat: m, elbow: mat(color, extra), tex };
+}
+/** Avanza las bandas de un material de flujo (v en m/s, dt en s). */
+function flow(fm, v, dt) {
+  const on = Math.abs(v) > 0.005;
+  fm.mat.emissiveIntensity = on ? 0.85 : 0;
+  if (on) fm.tex.offset.y = (fm.tex.offset.y - (v * dt) / FLOW_PITCH) % 1;
+}
+/** Como run(), pero con el material de flujo: las bandas avanzan de un punto al siguiente. */
+function flowRun(points, r, fm) {
+  const g = new THREE.Group();
+  for (let i = 1; i < points.length; i++) {
+    const sg = segment(points[i - 1], points[i], r, fm.mat);
+    const len = new THREE.Vector3(...points[i - 1]).distanceTo(new THREE.Vector3(...points[i]));
+    const uv = sg.geometry.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setY(k, uv.getY(k) * (len / FLOW_PITCH));
+    g.add(sg);
+  }
+  for (const q of points.slice(1, -1)) {
+    const k = new THREE.Mesh(new THREE.SphereGeometry(r * 1.25, 12, 8), fm.elbow);
+    k.position.set(...q);
+    g.add(k);
+  }
+  return g;
+}
+/** Pone un cilindro de alto 1 (cyl(r, 1, …)) entre a y b: para cables que se mueven. */
+function aim(mesh, a, b) {
+  const va = new THREE.Vector3(...a);
+  const vb = new THREE.Vector3(...b);
+  const d = vb.clone().sub(va);
+  mesh.position.copy(va).addScaledVector(d, 0.5);
+  mesh.scale.set(1, Math.max(0.001, d.length()), 1);
+  if (d.lengthSq() > 1e-9) mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+}
 /** Recorrido de tubo por varios puntos, con un codo en cada quiebre. */
 function run(points, r, m) {
   const g = new THREE.Group();
@@ -3502,9 +3559,25 @@ function electroPump(id, ay) {
   fan.rotation.x = Math.PI / 2;
   fan.position.set(0, ay, mz + 0.24);
   g.add(fan);
+  // Aspas del ventilador detrás de la rejilla: giran con el motor.
+  const fanRotor = new THREE.Group();
+  const bladeM = mat(0xe8eaed, { roughness: 0.5 });
+  for (let k = 0; k < 6; k++) {
+    const bl = box(0.026, 0.1, 0.006, bladeM);
+    bl.position.y = 0.06;
+    const arm = new THREE.Group();
+    arm.add(bl);
+    arm.rotation.z = (k / 6) * Math.PI * 2;
+    fanRotor.add(arm);
+  }
+  const fanHub = cyl(0.02, 0.012, bladeM, 12);
+  fanHub.rotation.x = Math.PI / 2;
+  fanRotor.add(fanHub);
+  fanRotor.position.set(0, ay, mz + 0.3);
+  g.add(fanRotor);
   for (const r of [0.04, 0.075, 0.11]) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.005, 6, 28), PUMP.iron);
-    ring.position.set(0, ay, mz + 0.296);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.004, 6, 28), PUMP.iron);
+    ring.position.set(0, ay, mz + 0.31);
     g.add(ring);
   }
   // Caja de bornes con prensaestopa hacia el tablero, y placa de datos al costado.
@@ -3547,7 +3620,7 @@ function electroPump(id, ay) {
   inF.rotation.x = Math.PI / 2;
   inF.position.set(0, ay, -0.3);
   g.add(out, outF, inl, inF);
-  return { group: g, gland: [0.105, ay + R + 0.04, mz], dischargeY: ay + 0.25, suctionZ: -0.31 };
+  return { group: g, fan: fanRotor, gland: [0.105, ay + R + 0.04, mz], dischargeY: ay + 0.25, suctionZ: -0.31 };
 }
 
 /** Tanque elevado de la azotea (polietileno, con tapa), para la cisterna del edificio. */
@@ -3640,6 +3713,10 @@ function buildBuilding(p, spec = { devices: [] }) {
   const tankId = String(p.cisterna ?? "").split(".")[0];
   const tankDev = (spec.devices ?? []).find((d) => d.id === tankId && d.type === "jwsim/tank");
   let tank = null;
+  let floatRig = null;
+  let refill = null;
+  let ptRig = null;
+  const dyn = []; // piezas que se mueven: no entran al horneado estático
   const tx = 1.05;
   const tz = -0.35;
   if (tankDev) {
@@ -3647,13 +3724,38 @@ function buildBuilding(p, spec = { devices: [] }) {
     tank.group.position.set(tx, 0, tz);
     top.add(tank.group);
     // Flotador colgado de su cable dentro del tanque.
+    // Interruptor de flotador (pera): el cable baja de la tapa hasta su
+    // contrapeso; desde ahí el flotador sigue el agua con su tramo libre y se
+    // da vuelta (contacto) al subir. Su altura sale de «Sube en» / «Baja en».
     const fl = (spec.devices ?? []).find((d) => d.type === "jwsim/float-switch" && String(d.params?.source ?? "").startsWith(`${tankId}.`));
     if (fl) {
-      const fy = 0.2 + tank.H * 0.45;
-      const floatB = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.1, 6, 12), mat(0xe7ebef));
-      floatB.position.set(tx + 0.25, fy, tz + 0.1);
-      floatB.rotation.z = 0.5;
-      top.add(floatB, run([[tx + 0.25, fy + 0.08, tz + 0.1], [tx + 0.25, tank.H + 0.32, tz + 0.1]], 0.008, mat(0x23272d)));
+      const hi = Number(fl.params?.alto ?? 80) / 100;
+      const lo = Number(fl.params?.bajo ?? 20) / 100;
+      const tie = [tx + 0.3, 0.2 + tank.H * ((hi + lo) / 2), tz + 0.12];
+      const cableM = mat(0x23272d);
+      top.add(run([[tie[0], tank.H + 0.32, tie[2]], tie], 0.008, cableM));
+      const weight = cyl(0.025, 0.06, mat(0x6b737d, { metalness: 0.6 }), 12);
+      weight.position.set(...tie);
+      const floatB = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.09, 6, 12), mat(0xe7ebef));
+      const free = cyl(0.007, 1, cableM, 8);
+      const tag = label(fl.id);
+      tag.position.set(tie[0] + 0.25, tank.H + 0.55, tie[2]);
+      top.add(weight, floatB, free, tag);
+      dyn.push(floatB, free);
+      const reach = Math.max(0.06, ((hi - lo) / 2) * tank.H + 0.05);
+      floatRig = {
+        id: fl.id,
+        update(level, up) {
+          const wy = 0.2 + Math.max(0, Math.min(1, level)) * tank.H;
+          const dy = Math.max(-reach, Math.min(reach * 0.9, wy - tie[1]));
+          const dx = Math.sqrt(Math.max(0, reach * reach - dy * dy));
+          const fp = [tie[0] - dx, tie[1] + dy, tie[2]];
+          floatB.position.set(...fp);
+          floatB.rotation.z = up ? -1.25 : -0.25;
+          aim(free, tie, fp);
+        },
+      };
+      floatRig.update(0.5, false);
     }
   }
 
@@ -3689,27 +3791,32 @@ function buildBuilding(p, spec = { devices: [] }) {
     top.add(rotor, tag);
     // Succión desde el colector con su válvula de compuerta.
     const zs = pz + ep.suctionZ;
-    top.add(run([[x, ay, zs], [x, ay, -0.75]], 0.04, steel));
+    const suc = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
+    const dis = flowMat(0x2f6fb5, 0x9fd8ff, { metalness: 0.3 });
+    top.add(flowRun([[x, ay, -0.75], [x, ay, zs]], 0.04, suc));
     const sv = gateValve(0.04);
     sv.rotation.x = -Math.PI / 2;
     sv.position.set(x, ay, (zs - 0.75) / 2);
     // Descarga vertical: retención y compuerta bridadas.
     const zd = pz - 0.16;
-    top.add(run([[x, ep.dischargeY, zd], [x, 1.05, zd]], 0.04, pipeM));
+    top.add(flowRun([[x, ep.dischargeY, zd], [x, 1.05, zd]], 0.04, dis));
     const cv = checkValve(0.04);
     cv.position.set(x, 0.6, zd);
     const dv = gateValve(0.04);
     dv.position.set(x, 0.86, zd);
     top.add(sv, cv, dv);
     const gl = ep.gland;
-    return { id, rotor, x, box: [x + gl[0] + 0.02, gl[1], pz + gl[2]] };
+    return { id, rotor, fan: ep.fan, suc, dis, x, box: [x + gl[0] + 0.02, gl[1], pz + gl[2]] };
   });
   // Colector de succión desde el pie del tanque, de descarga hasta el hidroneumático y la bajada.
   const xEnd = px0 + (n - 1) * 0.9;
-  top.add(run([[tank ? tx + 0.55 : px0 - 0.4, ay, -0.75], [xEnd + 0.15, ay, -0.75]], 0.05, steel));
+  const sucF = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
+  const disF = flowMat(0x2f6fb5, 0x9fd8ff, { metalness: 0.3 });
+  const bajF = flowMat(0x2f6fb5, 0x9fd8ff, { metalness: 0.3 });
+  top.add(flowRun([[tank ? tx + 0.55 : px0 - 0.4, ay, -0.75], [xEnd + 0.15, ay, -0.75]], 0.05, sucF));
   const hx = xEnd + 0.75;
   const downX = W - 0.25;
-  top.add(run([[px0 - 0.15, 1.05, pz - 0.16], [downX, 1.05, pz - 0.16], [downX, 1.05, DP / 2 + 0.12]], 0.05, pipeM));
+  top.add(flowRun([[px0 - 0.15, 1.05, pz - 0.16], [downX, 1.05, pz - 0.16], [downX, 1.05, DP / 2 + 0.12]], 0.05, disF));
   const hydro = cyl(0.17, 0.6, mat(0x3a7bd5, { metalness: 0.3, roughness: 0.4 }), 28);
   hydro.position.set(hx, 0.5, -0.6);
   const hfoot = cyl(0.12, 0.2, mat(0x3a4048), 16);
@@ -3718,27 +3825,91 @@ function buildBuilding(p, spec = { devices: [] }) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(0.17, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), hydro.material);
   dome.position.set(hx, 0.8, -0.6);
   top.add(hydro, dome, run([[hx, 0.9, -0.6], [hx, 1.05, -0.6], [hx, 1.05, pz - 0.16]], 0.03, pipeM));
-  const gg = gauge(0.08);
-  gg.position.set(hx - 0.25, 1.2, pz - 0.1);
+  const gg = gauge(0.11);
+  gg.position.set(hx - 0.25, 1.23, pz - 0.1);
   top.add(gg, run([[hx - 0.25, 1.05, pz - 0.16], [hx - 0.25, 1.12, pz - 0.16]], 0.012, steel));
   // Transmisor de presión en el colector.
   const pt = (spec.devices ?? []).find((d) => d.type === "jwsim/pressure-rs485");
   let ptPos = null;
   if (pt) {
-    const tx2 = hx + 0.25;
+    const tx2 = xEnd + 0.28; // entre la última bomba y el manómetro, a la vista
     const body = cyl(0.035, 0.14, mat(0xb8c0c8, { metalness: 0.6 }), 16);
     body.position.set(tx2, 1.17, pz - 0.16);
     const head = cyl(0.05, 0.06, mat(0x23272d), 16);
     head.position.set(tx2, 1.27, pz - 0.16);
+    // Visor con la lectura (Err con el sensor abierto, apagado sin 24 V).
+    const lcd = screen(0.1, 0.045, { bg: "#0b1a10", fg: "#5dff8a", font: "bold 60px monospace" });
+    lcd.plane.position.set(tx2, 1.27, pz - 0.16 + 0.052);
+    lcd.paint("--");
     const tag = label(pt.id);
-    tag.position.set(tx2, 1.42, pz - 0.16);
-    top.add(body, head, tag);
+    tag.position.set(tx2, 1.45, pz - 0.16);
+    top.add(body, head, lcd.plane, tag);
     ptPos = [tx2, 1.27, pz - 0.16];
+    ptRig = { id: pt.id, lcd };
+    dyn.push(lcd.plane);
   }
   // Bajada por la fachada con una derivación hacia cada piso.
   const front = DP / 2 + 0.12;
-  g.add(run([[downX, BH + 1.09, front], [downX, 0.3, front]], 0.05, pipeM));
-  for (let f = 0; f < floors; f++) g.add(run([[downX, f * FH + 0.55, front], [downX - 0.25, f * FH + 0.55, front], [downX - 0.25, f * FH + 0.55, DP / 2]], 0.025, pipeM));
+  g.add(flowRun([[downX, BH + 1.09, front], [downX, 0.3, front]], 0.05, bajF));
+  for (let f = 0; f < floors; f++) g.add(flowRun([[downX, f * FH + 0.55, front], [downX - 0.25, f * FH + 0.55, front], [downX - 0.25, f * FH + 0.55, DP / 2]], 0.025, bajF));
+
+  // Acometida de la red pública hasta el tanque elevado: viene por la vereda,
+  // pasa por el medidor y su llave, sube por la fachada y entra por la tapa,
+  // donde la válvula de flotador corta al llenarse (RED1.reposicion).
+  if (tank) {
+    const acoF = flowMat(0x8f9aa6, 0x9fd8ff, { metalness: 0.5, roughness: 0.4 });
+    const yG = -(BH + 0.04);
+    const xs = -0.12;
+    const zs = DP / 2 + 0.7;
+    const inX = tx - 0.32;
+    const inZ = tz + 0.18;
+    const vIn = 1.12; // válvula de flotador, bajo la tapa
+    top.add(flowRun([[-2.2, yG + 0.08, zs], [xs, yG + 0.08, zs], [xs, yG + 0.08, DP / 2 - 0.4], [xs, 1.6, DP / 2 - 0.4], [xs, 1.6, inZ], [inX, 1.6, inZ], [inX, vIn, inZ]], 0.03, acoF));
+    // Caja del medidor en la vereda (tapa con su visor) y llave de paso.
+    const niche = box(0.42, 0.1, 0.3, mat(0x9aa0a6, { roughness: 0.95 }));
+    niche.position.set(-1.35, yG + 0.05, zs);
+    const lid = box(0.38, 0.015, 0.26, mat(0x3a4048, { metalness: 0.4 }));
+    lid.position.set(-1.35, yG + 0.105, zs);
+    const meter = cyl(0.05, 0.05, mat(0x1f56c8, { metalness: 0.3 }), 16);
+    meter.position.set(-1.35, yG + 0.12, zs);
+    const mDial = new THREE.Mesh(new THREE.CircleGeometry(0.04, 20), mat(0xf4f5f6));
+    mDial.rotation.x = -Math.PI / 2;
+    mDial.position.set(-1.35, yG + 0.146, zs);
+    const mNeedle = box(0.004, 0.002, 0.034, mat(0xd8282d));
+    mNeedle.position.set(-1.35, yG + 0.149, zs);
+    const llave = gateValve(0.03);
+    llave.rotation.z = Math.PI / 2;
+    llave.position.set(-0.75, yG + 0.08, zs);
+    const aTag = label("Acometida");
+    aTag.position.set(-1.35, yG + 0.45, zs);
+    top.add(niche, lid, meter, mDial, mNeedle, llave, aTag);
+    // Válvula de flotador: cuerpo en la boca, brazo y boya que sigue el agua.
+    const vBody = box(0.07, 0.06, 0.06, mat(0xc9a227, { metalness: 0.6, roughness: 0.35 }));
+    vBody.position.set(inX, vIn, inZ);
+    const ARM = 0.36;
+    const arm = new THREE.Group();
+    arm.position.set(inX, vIn - 0.02, inZ);
+    arm.rotation.y = Math.atan2(-(tz - inZ), tx - inX); // hacia el centro del tanque
+    const pitch = new THREE.Group();
+    const rod = box(ARM, 0.012, 0.012, mat(0xc9a227, { metalness: 0.6 }));
+    rod.position.x = ARM / 2;
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.065, 18, 12), mat(0xe9edf1, { roughness: 0.4 }));
+    ball.position.x = ARM;
+    pitch.add(rod, ball);
+    arm.add(pitch);
+    top.add(vBody, arm);
+    dyn.push(arm, mNeedle);
+    refill = {
+      flow: acoF,
+      update(level, on, dt) {
+        const wy = 0.2 + Math.max(0, Math.min(1, level)) * tank.H;
+        const dy = Math.max(-ARM * 0.85, Math.min(0.02, wy - (vIn - 0.02)));
+        pitch.rotation.z = Math.asin(dy / ARM);
+        flow(acoF, on ? 0.45 : 0, dt);
+        if (on) mNeedle.rotation.y -= dt * 4;
+      },
+    };
+  }
 
   // Tablero en la azotea, adelante a la derecha, con canalizaciones a los motores.
   const panel = buildPanel(spec);
@@ -3758,8 +3929,9 @@ function buildBuilding(p, spec = { devices: [] }) {
   tag.position.set(cx, panel.bottom + panel.H + 0.2, cz);
   top.add(tag);
   const height = BH + 1.6;
-  bakeStatic(g, [panel.group, tank?.group, gg, ...pumps.map((pm) => pm.rotor)], new Set([winM, pipeM]));
-  return { group: g, pumps, gauge: gg, windows: winM, pipes: pipeM, panel, tank, tankId: tankDev?.id ?? null, height, roofY: BH + 0.04, size: [W, DP] };
+  const flows = [sucF, disF, bajF, ...pumps.flatMap((pm) => [pm.suc, pm.dis]), ...(refill ? [refill.flow] : [])];
+  bakeStatic(g, [panel.group, tank?.group, gg, ...dyn, ...pumps.flatMap((pm) => [pm.rotor, pm.fan])], new Set([winM, pipeM, ...flows.map((f) => f.mat)]));
+  return { group: g, pumps, gauge: gg, windows: winM, pipes: pipeM, sucF, disF, bajF, floatRig, refill, ptRig, panel, tank, tankId: tankDev?.id ?? null, height, roofY: BH + 0.04, size: [W, DP] };
 }
 
 /** Montacargas a escala 1:2: pozo de perfiles, cabina con su carga, losas y puertas de piso, máquina arriba. */
@@ -4268,7 +4440,37 @@ function frame(now) {
       });
       m.extra.visible = !!out.sobrecarga;
     } else if (o.type === "jwsim/building-water") {
-      for (const pm of m.pumps) pm.rotor.rotation.z += valOf(outOf(pm.id).speed) * 0.6;
+      // Giro a una velocidad que se vea (a 60 Hz real se vería quieto) y
+      // bandas de flujo según el caudal de cada tramo.
+      const dtf = 1 / 60;
+      const qB = Number(out.qBombas ?? 0);
+      const nOn = Math.max(1, Number(out.bombas ?? 1));
+      for (const pm of m.pumps) {
+        const sp = valOf(outOf(pm.id).speed);
+        pm.rotor.rotation.z += sp * 0.2;
+        if (pm.fan) pm.fan.rotation.z += sp * 0.2;
+        const vq = Math.abs(sp) > 0.05 && qB > 0.5 ? 0.2 + 0.5 * Math.min(1, qB / nOn / 150) : 0;
+        if (pm.suc) {
+          flow(pm.suc, vq, dtf);
+          flow(pm.dis, vq, dtf);
+        }
+      }
+      if (m.sucF) {
+        const vb = qB > 0.5 ? 0.2 + 0.5 * Math.min(1, qB / 300) : 0;
+        flow(m.sucF, vb, dtf);
+        flow(m.disF, vb, dtf);
+        const qc = Number(out.qConsumo ?? 0);
+        flow(m.bajF, qc > 0.5 ? 0.2 + 0.5 * Math.min(1, qc / 200) : 0, dtf);
+      }
+      if (m.ptRig) {
+        const po = outOf(m.ptRig.id);
+        m.ptRig.lcd.paint(po.powered === false ? "" : po.sensor === "abierto" ? "Err" : `${Number(po.presion ?? 0).toFixed(2)}`);
+      }
+      if (m.tankId) {
+        const lvl = Number(outOf(m.tankId).nivelPct ?? 0) / 100;
+        m.refill?.update(lvl, !!out.reposicion, dtf);
+        if (m.floatRig) m.floatRig.update(lvl, !!outOf(m.floatRig.id).up);
+      }
       needleTo(m.gauge, Number(out.presion ?? 0), 10);
       const q = Math.min(1, Number(out.qConsumo ?? 0) / 120);
       m.windows.emissive.setRGB(0.55 * q, 0.75 * q, 1.0 * q);
