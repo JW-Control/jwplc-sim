@@ -11,6 +11,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { setupCaminar } from "./scene3d-caminar.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { buildPiece, footprint, gridAlign, setupArmar } from "./scene3d-armar.js";
 
 const COL = {
@@ -27,7 +28,78 @@ const SENSORS = new Set(["jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/
 /** Equipo.salida que acciona un sensor (el magnético de cilindro lo arma con su cilindro). */
 const sourceOf = (s) => (s.type === "jwsim/sensor-cylinder" ? (s.params?.cylinder ? `${s.params.cylinder}.position` : "") : String(s.params?.source ?? ""));
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.15, ...extra });
-const box = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+// Cajas con bisel: el filo recto de BoxGeometry se ve «de juguete». Un chaflán
+// de 1 segmento (108 triángulos) en las cajas de más de 6 cm; las láminas y
+// los perfiles delgados quedan rectos.
+const box = (w, h, d, m) => {
+  const t = Math.min(w, h, d);
+  if (t < 0.06) return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  return new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 1, Math.min(0.018, t * 0.12)), m);
+};
+/**
+ * Texturas livianas pintadas en canvas (una imagen por tipo, compartida):
+ * concreto con poro, baldosa de azotea y metal cepillado. tex(kind, rx, ry)
+ * devuelve un clon con su repetición (mismo lienzo, sin costo extra).
+ */
+const TEX_IMG = {};
+function texImage(kind) {
+  if (TEX_IMG[kind]) return TEX_IMG[kind];
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  if (kind === "concreto" || kind === "baldosa") {
+    g.fillStyle = "#e6e6e6";
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2600; i++) {
+      const v = 200 + Math.floor(rnd() * 55);
+      g.fillStyle = `rgba(${v},${v},${v},0.55)`;
+      g.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2.5, 1 + rnd() * 2.5);
+    }
+    for (let i = 0; i < 260; i++) {
+      g.fillStyle = `rgba(120,120,120,${0.12 + rnd() * 0.18})`;
+      g.fillRect(rnd() * 256, rnd() * 256, 1, 1);
+    }
+    if (kind === "baldosa") {
+      g.strokeStyle = "rgba(110,110,110,0.55)";
+      g.lineWidth = 2;
+      for (const k of [0, 128]) {
+        g.beginPath();
+        g.moveTo(k + 1, 0);
+        g.lineTo(k + 1, 256);
+        g.moveTo(0, k + 1);
+        g.lineTo(256, k + 1);
+        g.stroke();
+      }
+    }
+  } else if (kind === "cepillado") {
+    g.fillStyle = "#d8d8d8";
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 700; i++) {
+      const v = 170 + Math.floor(rnd() * 85);
+      g.strokeStyle = `rgba(${v},${v},${v},0.5)`;
+      g.lineWidth = 0.6 + rnd();
+      const x = rnd() * 256;
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x + (rnd() - 0.5) * 3, 256);
+      g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  TEX_IMG[kind] = t;
+  return t;
+}
+function tex(kind, rx = 1, ry = 1) {
+  const t = texImage(kind).clone();
+  t.repeat.set(rx, ry);
+  t.needsUpdate = true;
+  return t;
+}
 const cyl = (r, h, m, seg = 24) => new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), m);
 
 /** Texto en un plano siempre de frente (rótulo del equipo). */
@@ -35,10 +107,10 @@ const cyl = (r, h, m, seg = 24) => new THREE.Mesh(new THREE.CylinderGeometry(r, 
 // importar la distancia ni el equipo, y su ancho sigue al texto. Lienzo a 2×
 // con mipmaps: nítido al acercar y sin parpadeo al alejar. Se ocultan todos
 // juntos con el botón «Etiquetas» (V.labelsOn).
-const LABEL_H = 0.03; // alto en pantalla: fracción de tan(fov/2) (≈ 3 % del alto de la vista)
+const LABEL_H = 0.027; // alto en pantalla: fracción de tan(fov/2) (≈ 3 % del alto de la vista)
 function label(text) {
   const H = 128;
-  const font = "600 64px 'Segoe UI', system-ui, sans-serif";
+  const font = "500 60px 'Segoe UI', system-ui, sans-serif";
   const c = document.createElement("canvas");
   let g = c.getContext("2d");
   g.font = font;
@@ -46,12 +118,13 @@ function label(text) {
   c.width = W;
   c.height = H;
   g = c.getContext("2d");
-  g.fillStyle = "rgba(17,21,26,0.82)";
+  // Liviano: fondo translúcido y filo tenue (el verde JW queda para lo activo).
+  g.fillStyle = "rgba(20,24,29,0.58)";
   g.beginPath();
-  g.roundRect(2, 14, W - 4, H - 28, 26);
+  g.roundRect(2, 18, W - 4, H - 36, 30);
   g.fill();
-  g.strokeStyle = "rgba(46,160,67,0.9)"; // filo verde JW
-  g.lineWidth = 4;
+  g.strokeStyle = "rgba(255,255,255,0.16)";
+  g.lineWidth = 2;
   g.stroke();
   g.fillStyle = "#f3f6f9";
   g.font = font;
@@ -558,7 +631,7 @@ function buildTank(p, spec) {
     lid.position.y = H + 0.26;
     const hatch = cyl(R * 0.4, 0.05, mat(0x3a4048, { metalness: 0.4 }), 32);
     hatch.position.y = H + 0.34;
-    const pad = box(2 * R + 0.3, 0.12, 2 * R + 0.3, mat(0xa9adb2, { roughness: 0.95, metalness: 0 }));
+    const pad = box(2 * R + 0.3, 0.12, 2 * R + 0.3, mat(0xa9adb2, { roughness: 0.95, metalness: 0, map: tex("concreto", 1.5, 1.5) }));
     pad.position.y = 0.06;
     base.position.y = 0.14;
     base.scale.y = 0.6;
@@ -808,21 +881,40 @@ function slabTexture(p) {
 
 let SHADOW_TEX = null;
 /** Sombra de contacto horneada bajo cada equipo: un degradado radial sobre el piso. */
-function contactShadows(root) {
+/**
+ * Sombra de contacto: mancha oscura difusa con la forma de la huella
+ * (rectángulo con bordes muy suaves), compartida por todas. softShadow(w, d)
+ * devuelve el plano listo para poner a ras del piso o de la losa.
+ */
+function softShadowTex() {
   if (!SHADOW_TEX) {
     const c = document.createElement("canvas");
     c.width = c.height = 128;
     const g = c.getContext("2d");
-    const gr = g.createRadialGradient(64, 64, 8, 64, 64, 64);
-    gr.addColorStop(0, "rgba(0,0,0,0.26)");
-    gr.addColorStop(0.5, "rgba(0,0,0,0.14)");
-    gr.addColorStop(1, "rgba(0,0,0,0)");
-    g.fillStyle = gr;
-    g.fillRect(0, 0, 128, 128);
+    g.filter = "blur(14px)";
+    g.fillStyle = "rgba(0,0,0,0.42)";
+    g.beginPath();
+    g.roundRect(28, 28, 72, 72, 16);
+    g.fill();
     SHADOW_TEX = new THREE.CanvasTexture(c);
   }
+  return SHADOW_TEX;
+}
+let SHADOW_MAT = null;
+function softShadow(w, d, strength = 1) {
+  SHADOW_MAT ??= new THREE.MeshBasicMaterial({ map: softShadowTex(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  const m = strength === 1 ? SHADOW_MAT : SHADOW_MAT.clone();
+  if (strength !== 1) m.opacity = strength;
+  // La mancha ocupa el 56 % central del lienzo: se agranda para que el
+  // centro oscuro cubra la huella y el borde difuso la rodee.
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(w / 0.62 + 0.15, d / 0.62 + 0.15), m);
+  sh.rotation.x = -Math.PI / 2;
+  sh.userData.isShadow = true;
+  sh.renderOrder = -1;
+  return sh;
+}
+function contactShadows(root) {
   const box3 = new THREE.Box3();
-  const sm = new THREE.MeshBasicMaterial({ map: SHADOW_TEX, transparent: true, depthWrite: false });
   for (const obj of [...root.children]) {
     if (obj.userData.isLabel || obj.userData.isShadow) continue;
     box3.setFromObject(obj, true);
@@ -830,14 +922,11 @@ function contactShadows(root) {
     const w = box3.max.x - box3.min.x;
     const d = box3.max.z - box3.min.z;
     const h = box3.max.y - box3.min.y;
-    // Tuberías y canalizaciones a ras de piso no proyectan sombra; equipos muy
-    // grandes (edificio) tampoco, para no oscurecer media escena.
-    if (!(w > 0.05 && d > 0.05) || h < 0.25 || w > 8 || d > 8) continue;
-    const sh = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.25 + 0.4, d * 1.25 + 0.4), sm);
-    sh.rotation.x = -Math.PI / 2;
+    // Tuberías y canalizaciones a ras de piso no proyectan sombra.
+    if (!(w > 0.05 && d > 0.05) || h < 0.25) continue;
+    // Lo muy grande (el edificio) lleva una sombra más tenue, solo de borde.
+    const sh = softShadow(w, d, w > 8 || d > 8 ? 0.7 : 1);
     sh.position.set((box3.min.x + box3.max.x) / 2, 0.004, (box3.min.z + box3.max.z) / 2);
-    sh.userData.isShadow = true;
-    sh.renderOrder = -1;
     root.add(sh);
   }
 }
@@ -1766,7 +1855,7 @@ function flowMat(color, glow = 0x9fd8ff, extra = {}) {
 /** Avanza las bandas de un material de flujo (v en m/s, dt en s). */
 function flow(fm, v, dt) {
   const on = Math.abs(v) > 0.005;
-  fm.mat.emissiveIntensity = on ? 0.85 : 0;
+  fm.mat.emissiveIntensity = on ? 0.5 : 0;
   if (on) fm.tex.offset.y = (fm.tex.offset.y - (v * dt) / FLOW_PITCH) % 1;
 }
 /** Como run(), pero con el material de flujo: las bandas avanzan de un punto al siguiente. */
@@ -3740,10 +3829,11 @@ function buildBuilding(p, spec = { devices: [] }) {
   const cx0 = We + 0.3;
   const W = cx0 + CW;
   const WT = 0.15; // muros de la caja
-  const steel = mat(0xb8c0c8, { metalness: 0.6, roughness: 0.35 });
+  const steel = mat(0xb8c0c8, { metalness: 0.6, roughness: 0.35, map: tex("cepillado", 1, 4) });
   const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
   const conduitM = mat(0x5f6670, { roughness: 0.6 });
-  const wallM = mat(0xd9dee4, { roughness: 0.85 });
+  const wallM = mat(0xd9dee4, { roughness: 0.88, map: tex("concreto", 4, 4) });
+  const trimM = mat(0xc4cad1, { roughness: 0.85, map: tex("concreto", 6, 1) });
   const bldg = box(cx0, BH, DP, wallM);
   bldg.position.set(cx0 / 2, BH / 2, 0);
   g.add(bldg);
@@ -3757,12 +3847,12 @@ function buildBuilding(p, spec = { devices: [] }) {
       g.add(w);
     }
   for (let f = 1; f < floors; f++) {
-    const slabLine = box(cx0 + 0.04, 0.12, DP + 0.04, mat(0xc4cad1));
+    const slabLine = box(cx0 + 0.04, 0.12, DP + 0.04, trimM);
     slabLine.position.set(cx0 / 2, f * FH, 0);
     g.add(slabLine);
   }
   // Caja de escalera: muros (vistos por dentro y por fuera), puerta de calle y caseta.
-  const coreM = mat(0xe4e7eb, { roughness: 0.9, side: THREE.DoubleSide });
+  const coreM = mat(0xe4e7eb, { roughness: 0.9, side: THREE.DoubleSide, map: tex("concreto", 2, 4) });
   const CH = BH + 2.7; // con la caseta
   const wall = (w, h, d, x, y, z, m = coreM) => {
     const o = box(w, h, d, m);
@@ -3861,8 +3951,10 @@ function buildBuilding(p, spec = { devices: [] }) {
   const dd1 = box(0.04, 2.1, 0.95, mat(0x8a5a35, { roughness: 0.7 }));
   dd1.position.set(inX0 + 0.02, 1.05, (zF + LZ) / 2);
   g.add(dd1);
-  const roofM = mat(0x8e959d, { roughness: 0.95 });
+  // Losa de azotea: baldosa de 50 cm (la textura trae 2 × 2 baldosas).
+  const roofM = mat(0xa3a9b0, { roughness: 0.95 });
   const roof = box(cx0, 0.04, DP, roofM);
+  roofM.map = tex("baldosa", cx0, DP);
   roof.position.set(cx0 / 2, BH + 0.02, 0);
   g.add(roof);
   for (const [w, d, x, z] of [
@@ -3870,7 +3962,7 @@ function buildBuilding(p, spec = { devices: [] }) {
     [cx0, 0.08, cx0 / 2, -DP / 2 + 0.04],
     [0.08, DP, 0.04, 0],
   ]) {
-    const par = box(w, 1.0, d, mat(0xc4cad1));
+    const par = box(w, 1.0, d, trimM);
     par.position.set(x, BH + 0.5, z);
     g.add(par);
   }
@@ -3933,7 +4025,7 @@ function buildBuilding(p, spec = { devices: [] }) {
   const px0 = 2.35;
   const pz = 0.15;
   const skidW = 0.9 * n + 0.3;
-  const skid = box(skidW, 0.12, 1.0, mat(0x9aa0a6, { roughness: 0.9 }));
+  const skid = box(skidW, 0.12, 1.0, mat(0x9aa0a6, { roughness: 0.9, map: tex("concreto", 2, 1) }));
   skid.position.set(px0 - 0.45 + skidW / 2, 0.06, pz);
   top.add(skid);
   const ay = 0.36; // altura del eje
@@ -4104,6 +4196,13 @@ function buildBuilding(p, spec = { devices: [] }) {
     const b = new THREE.Box3().setFromObject(o);
     return [b.min.x, b.max.x, b.min.z, b.max.z];
   });
+  // Sombras de contacto de los equipos sobre la losa de la azotea.
+  for (const o of [panel.group, tank?.group, skid, hydro, ...pumps.map((pm) => pm.grp)].filter(Boolean)) {
+    const b = new THREE.Box3().setFromObject(o);
+    const sh = softShadow(b.max.x - b.min.x, b.max.z - b.min.z, 0.8);
+    sh.position.set((b.min.x + b.max.x) / 2 - top.position.x, 0.006, (b.min.z + b.max.z) / 2 - top.position.z);
+    top.add(sh);
+  }
   bakeStatic(g, [panel.group, tank?.group, gg, ...dyn, ...pumps.flatMap((pm) => [pm.rotor, pm.fan])], new Set([winM, pipeM, ...flows.map((f) => f.mat)]));
   // Lugares por donde se camina (vista «Caminar», scene3d-caminar.js), en
   // coordenadas del edificio: rectángulos con su altura (fija o en rampa en
