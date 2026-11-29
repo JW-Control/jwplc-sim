@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **67** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **69** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -108,7 +108,9 @@ Total de tipos integrados: **67** · Grilla obligatoria: **20 px**.
 | `jwsim/building-water` | `RED` | 360×400 | *(sin bornes)* | enlaces: bombas, cisterna<br>salidas: presion, qBombas, qConsumo, consumo, reposicion, seco… | Montante y red de un edificio con tanque hidroneumático. Las bombas (motores de la escena en «Bombas», p. ej. M1, M2) succionan de la cis... |
 | `jwsim/lift` | `ASC` | 300×520 | *(sin bornes)* | enlaces: motor<br>salidas: altura, piso, enPiso, pisoTxt, puerta0, puerta1… | Cabina de montacargas en su pozo, movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: positivo sube). altura es la del pi... |
 | `jwsim/sand-filter` | `FIL` | 320×420 | *(sin bornes)* | enlaces: bomba, servicio, retrolavado<br>salidas: dp, qServicio, qRetrolavado, qRel, colmatacion, turbidez… | Filtro a presión de arena y antracita. Lo alimenta la bomba de captación (parámetro Bomba, p. ej. M1.speed) y lo gobiernan dos válvulas: ... |
-| `jwsim/conveyor` | `CV` | 280×120 | *(sin bornes)* | enlaces: motor<br>salidas: sensorA, sensorB, piezas, avance, salidas, enCinta | Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se po... |
+| `jwsim/conveyor` | `CV` | 280×120 | *(sin bornes)* | enlaces: motor<br>salidas: sensorA, sensorB, piezas, avance, salidas, enCinta… | Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se po... |
+| `jwsim/feeder` | `AL` | 120×120 | *(sin bornes)* | salidas: salidas, quedan, vacio, activo | Entrega piezas a la cinta que tiene delante (en la cinta, «Recibe de» = F1; en Planta 3D se pone solo al juntarlos), como el generador de... |
+| `jwsim/bin` | `CJ` | 120×120 | *(sin bornes)* | salidas: piezas, total, llena, rebalse | Recibe las piezas que caen al final de una cinta (parámetro «Recibe de», p. ej. C1; en Planta 3D se pone solo al ponerla bajo el final) y... |
 | `jwsim/conveyor-physics` | `CV` | 280×120 | *(sin bornes)* | enlaces: motor<br>salidas: sensorA, sensorB, piezas, velPiezas, avance, salidas… | Cinta movida por un motor de la escena (Motor, p. ej. M1.speed de -1 a 1) en la que las cajas tienen masa y fricción: la siguen al arranc... |
 | `jwsim/tank` | `T` | 200×220 | *(sin bornes)* | enlaces: bomba, extraccion, valvula<br>salidas: nivel, nivelPct, alturaM, volumenL, caudalEntrada, caudalSalida… | Tanque con modelo de balance de volumen discretizado. Forma (cilindro vertical u horizontal, rectangular, cono, prisma en V, cuarto de cí... |
 | `jwsim/door` | `P` | 260×160 | *(sin bornes)* | enlaces: motor<br>salidas: posicion, posicionPct, abierta, cerrada, forzando, persona | Puerta corrediza movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: positivo abre, negativo cierra). La posición (P1.pos... |

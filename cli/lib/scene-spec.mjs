@@ -85,6 +85,8 @@ export const PREFIX_BY_TYPE = {
   fermentador: "FER",
   "water-valve": "YV",
   conveyor: "CV",
+  feeder: "AL",
+  bin: "CJ",
   "conveyor-physics": "CV",
   tank: "T",
   door: "P",

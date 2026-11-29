@@ -9,6 +9,9 @@
 //   CILINDRO  un final de carrera sobre el cilindro Y1 es un sensor magnético
 //             (sensor-cylinder) en el extremo libre
 //   PISO      un sensor soltado en el piso no crea nada y explica dónde va
+//   FLUJO     cinta nueva con un alimentador antes de su inicio y una caja de
+//             llegada tras su final: quedan unidos por lugar; una fotocelda
+//             en la caja detecta «caja llena»
 //   ENCADENAR una cinta nueva con su inicio en el final de C1 recibe sus
 //             piezas («Recibe de» = C1, sacado de la geometría)
 //   CATALOGO  equipos de campo nuevos del catálogo (fermentador, PC, motor de
@@ -115,6 +118,36 @@ try {
   const c2At = c2 ? await t((id) => window.Jwsim3D.objectAt(id), c2.id) : null;
   criteria.ENCADENAR = { ok: !!c2 && c2.params?.desde === "C1", c2, finC1: endC1, inicioC2: c2At };
   log(`ENCADENAR ${JSON.stringify(criteria.ENCADENAR)}`);
+
+  stage = "FLUJO";
+  // Alimentador antes del inicio de C1 y caja de llegada al final de la cinta
+  // nueva: Armar les pone «Recibe de» por su lugar.
+  const putAt = async (name, x, z) => {
+    const b0 = await spec();
+    const xy = await t(([x, z]) => window.Jwsim3D.groundScreen(x, z), [x, z]);
+    await win.click(`#vb-list .vb-item:has-text("${name}")`);
+    await sleep(150);
+    await win.mouse.click(xy[0], xy[1]);
+    await sleep(1500);
+    const a = await spec();
+    return { nd: newOnes(b0, a)[0], a };
+  };
+  // Línea propia en un lugar libre: cinta, alimentador antes de su inicio y
+  // caja después de su final (se mide dónde quedó cada uno).
+  const cv = await putAt("Cinta transportadora", 6, 2);
+  const cvAt = cv.nd ? await t((id) => window.Jwsim3D.objectAt(id), cv.nd.id) : [6, 0, 2];
+  const cvL = cv.nd ? (await t((id) => window.Jwsim3D.modelSize(id), cv.nd.id)).L : 2;
+  const fe = await putAt("Alimentador de piezas", cvAt[0] - 0.45, cvAt[2]);
+  const bi = await putAt("Caja de llegada", cvAt[0] + cvL + 0.05, cvAt[2]);
+  const cvNow = bi.a.devices.find((d) => d.id === cv.nd?.id);
+  const biNow = bi.nd && bi.a.devices.find((d) => d.id === bi.nd.id);
+  criteria.FLUJO = { ok: fe.nd?.type === "jwsim/feeder" && cvNow?.params?.desde === fe.nd.id && biNow?.type === "jwsim/bin" && biNow.params?.desde === cv.nd?.id, cinta: cv.nd?.id, alimentador: fe.nd?.id, cintaDesde: cvNow?.params?.desde, caja: biNow?.id, cajaDesde: biNow?.params?.desde };
+  if (biNow) {
+    const fx = await drop("Fotocelda", { id: biNow.id, p: [0.25, 0.45, 0] });
+    criteria.FLUJO.sensorCaja = fx.added[0]?.params?.source ?? fx.msg;
+    criteria.FLUJO.ok &&= fx.added[0]?.params?.source === `${biNow.id}.llena`;
+  }
+  log(`FLUJO ${JSON.stringify(criteria.FLUJO)}`);
 
   stage = "CATALOGO";
   // Equipos de campo nuevos en el catálogo: quedan donde se sueltan.

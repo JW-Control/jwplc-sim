@@ -786,6 +786,19 @@ borra solo. Prueba: «cinta: dos tramos encadenados» en
 `scene/tests/plant.test.mjs` y el criterio ENCADENAR de
 `app/tests/e2e-3d-sensores.mjs`.
 
+**Alimentador y caja de llegada** (`jwsim/feeder`, `jwsim/bin`; como el
+generador y el retiro de cajas de OIP). El alimentador entrega una pieza cada
+«cada» s mientras «Habilita» está activo (o con «Poner pieza»), con stock
+opcional (`AL1.vacio`). La caja cuenta lo que cae del final de su cinta y con
+capacidad avisa `CJ1.llena` hasta «Vaciar». Las dos se unen por lugar igual
+que las cintas (boca de salida del alimentador en x = 0,5; boca de la caja en
+su centro), con 0,6 m de enganche, y al engancharse se acomodan a la boca de
+la cinta. Una fotocelda soltada sobre la caja detecta «llena»; sobre el
+alimentador, «sin piezas». Si el inicio de una cinta está ocupado, la pieza
+que llega espera (`C1.espera`). Prueba: criterio FLUJO de
+`app/tests/e2e-3d-sensores.mjs` y «alimentador → cinta → caja» en
+`scene/tests/plant.test.mjs`.
+
 Pruebas: `scene/tests/plant.test.mjs` y `app/tests/e2e-g8-3d.mjs` con el
 proyecto `tests/projects/planta-3d` (cinta con marcha y parada, cilindro al
 llegar la pieza, bomba entre nivel bajo y alto, puerta con fotocelda).

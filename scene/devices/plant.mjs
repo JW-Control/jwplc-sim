@@ -18,11 +18,11 @@ const RAMP_STEP_S = 0.02; // con la velocidad cambiando, la planta se reevalúa 
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const conveyor = {
   type: "jwsim/conveyor",
-  version: "1.1.0",
+  version: "1.2.0",
   name: "Cinta transportadora",
   category: "Planta",
   description:
-    "Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se ponen con «Poner pieza» o solas cada cierto tiempo, avanzan con la cinta y caen al final. Dos puntos de detección (A y B) accionan los sensores con source C1.sensorA / C1.sensorB (Desde 1, Hasta 1). Cuenta las piezas que salen. Con «Recibe de» (otra cinta, p. ej. C1) las piezas que caen al final de esa cinta entran por el inicio de esta, como dos tramos de una línea.",
+    "Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se ponen con «Poner pieza» o solas cada cierto tiempo, avanzan con la cinta y caen al final. Dos puntos de detección (A y B) accionan los sensores con source C1.sensorA / C1.sensorB (Desde 1, Hasta 1). Cuenta las piezas que salen. Con «Recibe de» (otra cinta, p. ej. C1) las piezas que caen al final de esa cinta entran por el inicio de esta, como dos tramos de una línea; también recibe de un alimentador (F1). Si el inicio está ocupado, la pieza que llega espera (salida «espera») y entra en cuanto hay lugar.",
   parameters: [
     { id: "motor", label: "Motor", type: "string", default: "", hint: "dispositivo.salida de -1 a 1, p. ej. M1.speed" },
     { id: "largo", label: "Largo", type: "number", default: 2, unit: "m" },
@@ -31,7 +31,7 @@ export const conveyor = {
     { id: "sensorA", label: "Punto A (desde el inicio)", type: "number", default: 0.4, unit: "m" },
     { id: "sensorB", label: "Punto B (desde el inicio)", type: "number", default: 1.7, unit: "m" },
     { id: "cada", label: "Pieza nueva cada", type: "number", default: 0, unit: "s", hint: "0 = solo a mano" },
-    { id: "desde", label: "Recibe de", type: "string", default: "", hint: "otra cinta (p. ej. C1): sus piezas pasan a esta; en Planta 3D se pone solo al juntar los tramos" },
+    { id: "desde", label: "Recibe de", type: "string", default: "", hint: "otra cinta o un alimentador (p. ej. C1, F1): sus piezas pasan a esta; en Planta 3D se pone solo al juntarlos" },
   ],
   terminals: [],
   actions: [{ id: "poner", label: "Poner pieza", kind: "momentary" }],
@@ -58,6 +58,7 @@ export const conveyor = {
     let nextAuto = every > 0 ? 0n : null;
     /** @type {number | null} piezas que había entregado la cinta anterior */
     let lastIn = null;
+    let pend = 0; // piezas que llegaron con el inicio ocupado
     const covers = (s) => pieces.some((x) => Math.abs(x - s) <= len / 2 + 1e-9);
     return {
       update(t, inp) {
@@ -77,15 +78,21 @@ export const conveyor = {
         pieces = pieces.filter((x) => x + len / 2 > 0);
         // Pieza nueva: a mano (flanco) o sola; solo si el inicio está libre.
         const put = !!inp.actions.poner;
-        const free = !pieces.some((x) => x - len / 2 < len * 1.05);
+        const isFree = () => !pieces.some((x) => x - len / 2 < len * 1.05);
+        const free = isFree();
         if (put && !lastPut && free) pieces.push(len / 2);
         lastPut = put;
-        // Tramo anterior: cada pieza que cae de su final entra por el inicio.
+        // Tramo anterior o alimentador: cada pieza que entrega entra por el
+        // inicio; si está ocupado, espera su turno.
         const inN = num(inp.values.entrada, 0);
-        if (lastIn !== null && inN > lastIn) for (let k = 0; k < inN - lastIn; k++) pieces.push(len / 2 - k * len * 1.05);
+        if (lastIn !== null && inN > lastIn) pend += inN - lastIn;
         lastIn = inN;
+        if (pend > 0 && isFree()) {
+          pieces.push(len / 2);
+          pend--;
+        }
         if (nextAuto !== null && t >= nextAuto) {
-          if (free) pieces.push(len / 2);
+          if (isFree()) pieces.push(len / 2);
           nextAuto = t + ms(every * 1000);
         }
         pieces.sort((a, b) => a - b);
@@ -93,7 +100,8 @@ export const conveyor = {
         let dt;
         if (v !== 0) {
           for (const x of pieces) {
-            for (const target of [sA - len / 2, sA + len / 2, sB - len / 2, sB + len / 2, L + len / 2]) {
+            const gate = pend > 0 ? [len * 1.55 + 1e-6] : [];
+            for (const target of [sA - len / 2, sA + len / 2, sB - len / 2, sB + len / 2, L + len / 2, ...gate]) {
               const s = (target - x) / v;
               if (s > 1e-9 && (dt === undefined || s < dt)) dt = s;
             }
@@ -107,8 +115,114 @@ export const conveyor = {
             avance: Math.round(v * 1000) / 1000,
             salidas,
             enCinta: pieces.length,
+            espera: pend,
           },
           nextEventNs: earliest(after(t, dt), nextAuto ?? undefined, speed !== 0 && Math.abs(speed) < 1 ? after(t, RAMP_STEP_S) : undefined),
+        };
+      },
+    };
+  },
+};
+
+
+const isOn = (v) => v === true || num(v, 0) > 0;
+
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const feeder = {
+  type: "jwsim/feeder",
+  version: "1.0.0",
+  name: "Alimentador de piezas",
+  category: "Planta",
+  description:
+    "Entrega piezas a la cinta que tiene delante (en la cinta, «Recibe de» = F1; en Planta 3D se pone solo al juntarlos), como el generador de cajas de Open Industry Project. Entrega una cada cierto tiempo mientras «Habilita» está activo (vacío = siempre; p. ej. M2.running o la salida de un relé) y una más con «Poner pieza». Con Stock > 0 se agota y avisa vacío (F1.vacio) hasta «Reponer». Cuenta las entregadas en F1.salidas.",
+  parameters: [
+    { id: "cada", label: "Pieza nueva cada", type: "number", default: 4, unit: "s", hint: "0 = solo a mano" },
+    { id: "habilita", label: "Habilita", type: "string", default: "", hint: "dispositivo.salida que lo activa; vacío = siempre" },
+    { id: "stock", label: "Stock", type: "number", default: 0, hint: "piezas en el alimentador; 0 = sin límite" },
+  ],
+  terminals: [],
+  actions: [
+    { id: "poner", label: "Poner pieza", kind: "momentary" },
+    { id: "reponer", label: "Reponer", kind: "momentary" },
+  ],
+  reads: (p) => (p.habilita ? [{ id: "habilita", source: String(p.habilita) }] : []),
+  create(ctx) {
+    const p = ctx.params;
+    const every = Math.max(0, num(p.cada, 4));
+    const stock = Math.max(0, Math.round(num(p.stock, 0)));
+    let salidas = 0;
+    let quedan = stock;
+    let lastPut = false;
+    let lastFill = false;
+    /** @type {bigint | null} */
+    let next = null;
+    const give = () => {
+      if (stock > 0 && quedan <= 0) return;
+      salidas++;
+      if (stock > 0) quedan--;
+    };
+    return {
+      update(t, inp) {
+        const on = p.habilita ? isOn(inp.values.habilita) : true;
+        const fill = !!inp.actions.reponer;
+        if (fill && !lastFill) quedan = stock;
+        lastFill = fill;
+        const put = !!inp.actions.poner;
+        if (put && !lastPut) give();
+        lastPut = put;
+        if (!on || every <= 0) next = null;
+        else {
+          if (next === null) next = t; // al habilitarse entrega la primera
+          if (t >= next) {
+            give();
+            next = t + ms(every * 1000);
+          }
+        }
+        return {
+          outputs: { salidas, quedan: stock > 0 ? quedan : -1, vacio: stock > 0 && quedan <= 0, activo: on },
+          nextEventNs: next ?? undefined,
+        };
+      },
+    };
+  },
+};
+
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const bin = {
+  type: "jwsim/bin",
+  version: "1.0.0",
+  name: "Caja de llegada",
+  category: "Planta",
+  description:
+    "Recibe las piezas que caen al final de una cinta (parámetro «Recibe de», p. ej. C1; en Planta 3D se pone solo al ponerla bajo el final) y las retira de la planta, como el despawner de Open Industry Project. Cuenta las piezas (B1.piezas, B1.total) y con Capacidad > 0 avisa llena (B1.llena: un sensor con source B1.llena, Desde 1 Hasta 1) hasta «Vaciar».",
+  parameters: [
+    { id: "desde", label: "Recibe de", type: "string", default: "", hint: "cinta cuyo final cae aquí (p. ej. C1)" },
+    { id: "capacidad", label: "Capacidad", type: "number", default: 10, hint: "piezas; 0 = sin límite" },
+  ],
+  terminals: [],
+  actions: [{ id: "vaciar", label: "Vaciar", kind: "momentary" }],
+  reads: (p) => (p.desde ? [{ id: "entrada", source: `${String(p.desde).split(".")[0]}.salidas` }] : []),
+  create(ctx) {
+    const cap = Math.max(0, Math.round(num(ctx.params.capacidad, 10)));
+    let piezas = 0;
+    let total = 0;
+    /** @type {number | null} */
+    let lastIn = null;
+    let lastEmpty = false;
+    return {
+      update(_t, inp) {
+        const inN = num(inp.values.entrada, 0);
+        if (lastIn !== null && inN > lastIn) {
+          piezas += inN - lastIn;
+          total += inN - lastIn;
+        }
+        lastIn = inN;
+        const e = !!inp.actions.vaciar;
+        if (e && !lastEmpty) piezas = 0;
+        lastEmpty = e;
+        const llena = cap > 0 && piezas >= cap;
+        return {
+          outputs: { piezas, total, llena, rebalse: cap > 0 && piezas > cap },
         };
       },
     };

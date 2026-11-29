@@ -119,3 +119,55 @@ test("cinta: dos tramos encadenados (Recibe de) pasan la pieza del primero al se
   assert.equal(s.output("C2", "salidas"), 1);
   assert.equal(s.output("C2", "enCinta"), 0);
 });
+
+test("alimentador → cinta → caja: entrega cada 2 s, la cinta las lleva y la caja avisa llena", () => {
+  const s = scene(
+    ["N:power-230vac", "S:pushbutton-no", "M1:motor",
+      { id: "F1", type: "jwsim/feeder", params: { cada: 2, habilita: "M1.running", stock: 3 } },
+      { id: "C1", type: "jwsim/conveyor", params: { motor: "M1.speed", largo: 1, desde: "F1" } },
+      { id: "B1", type: "jwsim/bin", params: { desde: "C1", capacidad: 3 } },
+      { id: "BL", type: "jwsim/limit-switch", params: { source: "B1.llena" } }],
+    ["N.L - S.13", "S.14 - M1.U1", "N.N - M1.U2"],
+  );
+  // Sin marcha no entrega.
+  s.advanceTo(ms(3000));
+  assert.equal(s.output("F1", "salidas"), 0);
+  s.act("S", "press", true, ms(3000));
+  s.advanceTo(ms(3500));
+  assert.equal(s.output("F1", "salidas"), 1);
+  assert.equal(s.output("C1", "enCinta"), 1);
+  // Tres piezas (stock 3) y el alimentador queda vacío.
+  s.advanceTo(ms(8000));
+  assert.equal(s.output("F1", "salidas"), 3);
+  assert.equal(s.output("F1", "vacio"), true);
+  // 1 m a 0,25 m/s: la última (entregada a ~7 s) sale hacia los 11,5 s.
+  s.advanceTo(ms(13000));
+  assert.equal(s.output("C1", "salidas"), 3);
+  assert.equal(s.output("B1", "piezas"), 3);
+  assert.equal(s.output("B1", "llena"), true);
+  assert.equal(s.contact("BL", "13-14"), true);
+  s.act("B1", "vaciar", true, ms(13100));
+  s.advanceTo(ms(13200));
+  assert.equal(s.output("B1", "piezas"), 0);
+  assert.equal(s.output("B1", "total"), 3);
+});
+
+test("cinta: con el inicio ocupado la pieza que llega espera su turno", () => {
+  const s = scene(
+    ["N:power-230vac", "S:pushbutton-no", "M1:motor",
+      { id: "F1", type: "jwsim/feeder", params: { cada: 0 } },
+      { id: "C1", type: "jwsim/conveyor", params: { motor: "M1.speed", largo: 2, desde: "F1" } }],
+    ["N.L - S.13", "S.14 - M1.U1", "N.N - M1.U2"],
+  );
+  s.act("F1", "poner", true, ms(0));
+  s.act("F1", "poner", false, ms(10));
+  s.act("F1", "poner", true, ms(20));
+  s.act("F1", "poner", false, ms(30));
+  s.advanceTo(ms(100));
+  assert.equal(s.output("C1", "enCinta"), 1);
+  assert.equal(s.output("C1", "espera"), 1);
+  s.act("S", "press", true, ms(100));
+  s.advanceTo(ms(3000));
+  assert.equal(s.output("C1", "enCinta"), 2);
+  assert.equal(s.output("C1", "espera"), 0);
+});

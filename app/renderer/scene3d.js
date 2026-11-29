@@ -20,7 +20,8 @@ const COL = {
 const CYLINDERS = new Set(["jwsim/solenoid-valve", "jwsim/solenoid-valve-2"]);
 const AIR = new Set(["jwsim/compressor", "jwsim/service-unit"]);
 const CONVEYORS = new Set(["jwsim/conveyor", "jwsim/conveyor-physics"]);
-const PLANT = new Set([...CONVEYORS, "jwsim/tank", "jwsim/door", "jwsim/solenoid-valve", "jwsim/solenoid-valve-2", "jwsim/building-water", "jwsim/lift", "jwsim/sand-filter", "jwsim/chlorinator", ...AIR]);
+const FLOW = new Set(["jwsim/feeder", "jwsim/bin"]);
+const PLANT = new Set([...CONVEYORS, ...FLOW, "jwsim/tank", "jwsim/door", "jwsim/solenoid-valve", "jwsim/solenoid-valve-2", "jwsim/building-water", "jwsim/lift", "jwsim/sand-filter", "jwsim/chlorinator", ...AIR]);
 const SENSORS = new Set(["jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-cylinder", "jwsim/sensor-capacitive", "jwsim/float-switch"]);
 /** Equipo.salida que acciona un sensor (el magnético de cilindro lo arma con su cilindro). */
 const sourceOf = (s) => (s.type === "jwsim/sensor-cylinder" ? (s.params?.cylinder ? `${s.params.cylinder}.position` : "") : String(s.params?.source ?? ""));
@@ -175,6 +176,127 @@ function buildConveyor(p) {
   const pieces = new THREE.Group();
   g.add(pieces);
   return { group: g, belt: tex, rollers, pieces, L, W, len: Number(p.pieza ?? 0.2), sA: Number(p.sensorA ?? 0.4), sB: Number(p.sensorB ?? 1.7), size: [L, W] };
+}
+
+// ---- Alimentador y caja de llegada (como el generador y el retiro de cajas
+// de Open Industry Project). Huella de 0,5 × 0,5 m: entran justas en una
+// celda de la rejilla. El alimentador entrega por su borde +X (x = 0,5) y la
+// caja recibe en su centro (x = 0,25): Armar las une a la cinta por lugar.
+const FLOW_W = 0.5;
+/** Fotocelda pequeña en ménsula (lleno/vacío del alimentador y de la caja). */
+function flowEye(x, y, z) {
+  const b = new THREE.Group();
+  const body = box(0.05, 0.08, 0.045, mat(0x2b2f36));
+  const lens = box(0.006, 0.025, 0.025, mat(0xd23c3c, { emissive: 0x5a0d0d }));
+  lens.position.x = -0.028;
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 8), mat(COL.off, { emissive: 0x000000 }));
+  led.position.set(0, 0.045, 0);
+  b.add(body, lens, led);
+  b.userData.lamp = led;
+  b.position.set(x, y, z);
+  return b;
+}
+function buildFeeder() {
+  const g = new THREE.Group();
+  const frame = mat(COL.frame);
+  const w = FLOW_W;
+  // Mesa con patas y una rampa que baja a la altura de la banda.
+  for (const x of [0.05, w - 0.05]) {
+    for (const z of [-0.2, 0.2]) {
+      const leg = box(0.05, 0.8, 0.05, frame);
+      leg.position.set(x, 0.4, z);
+      g.add(leg);
+    }
+  }
+  const top = box(w, 0.04, 0.46, mat(COL.roller, { metalness: 0.4 }));
+  top.position.set(w / 2, 0.82, 0);
+  g.add(top);
+  const ramp = box(0.2, 0.02, 0.4, mat(COL.roller, { metalness: 0.5 }));
+  ramp.position.set(w - 0.02, 0.79, 0);
+  ramp.rotation.z = -0.35;
+  g.add(ramp);
+  // Cargador: cuatro guías verticales con las piezas apiladas dentro.
+  const S = 0.28;
+  for (const x of [w / 2 - S / 2, w / 2 + S / 2]) {
+    for (const z of [-S / 2, S / 2]) {
+      const post = box(0.025, 0.9, 0.025, frame);
+      post.position.set(x, 0.84 + 0.45, z);
+      g.add(post);
+    }
+  }
+  const stack = new THREE.Group();
+  const pm = mat(COL.piece);
+  for (let i = 0; i < 6; i++) {
+    const b = box(0.2, 0.14, 0.2, pm);
+    b.position.set(w / 2, 0.84 + 0.075 + i * 0.145, 0);
+    stack.add(b);
+  }
+  g.add(stack);
+  // Piloto: verde entregando, ámbar sin piezas.
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 12), mat(COL.off, { emissive: 0x000000 }));
+  lamp.position.set(w / 2, 1.78, 0);
+  g.add(lamp);
+  return {
+    group: g, size: [w, 0.5], lamp,
+    sensor: () => flowEye(w / 2 + S / 2 + 0.05, 0.95, 0),
+    update(o) {
+      const q = Number(o.quedan ?? -1);
+      const n = q < 0 ? 6 : Math.min(6, q);
+      stack.children.forEach((b, i) => { b.visible = i < n; });
+      const c = o.vacio ? COL.warn : o.activo ? COL.on : COL.off;
+      lamp.material.color.setHex(c);
+      lamp.material.emissive.setHex(c === COL.off ? 0x000000 : c);
+      lamp.material.emissiveIntensity = 0.6;
+    },
+  };
+}
+
+function buildBin(p) {
+  const g = new THREE.Group();
+  const w = FLOW_W;
+  const H = 0.4;
+  const wall = mat(0x2f6fb0, { roughness: 0.7 });
+  // Caja plástica abierta (cuatro paredes y fondo) sobre una tarima.
+  const pallet = box(w, 0.1, w, mat(0x9a7b52, { roughness: 0.9 }));
+  pallet.position.set(w / 2, 0.05, 0);
+  g.add(pallet);
+  const floor = box(w - 0.04, 0.03, w - 0.04, wall);
+  floor.position.set(w / 2, 0.115, 0);
+  g.add(floor);
+  for (const [x, z, a, b] of [[0.02, 0, 0.03, w - 0.04], [w - 0.02, 0, 0.03, w - 0.04], [w / 2, -w / 2 + 0.02, w - 0.04, 0.03], [w / 2, w / 2 - 0.02, w - 0.04, 0.03]]) {
+    const m = box(a, H, b, wall);
+    m.position.set(x, 0.1 + H / 2, z);
+    g.add(m);
+  }
+  // Borde: ámbar cuando está llena.
+  const rimM = mat(COL.off);
+  for (const [x, z, a, d] of [[0.02, 0, 0.045, w], [w - 0.02, 0, 0.045, w], [w / 2, -w / 2 + 0.02, w, 0.045], [w / 2, w / 2 - 0.02, w, 0.045]]) {
+    const r = box(a, 0.025, d, rimM);
+    r.position.set(x, 0.1 + H + 0.012, z);
+    g.add(r);
+  }
+  // Piezas dentro: hasta 8, en dos capas de 2 × 2.
+  const pieces = new THREE.Group();
+  const pm = mat(COL.piece);
+  for (let i = 0; i < 8; i++) {
+    const b = box(0.18, 0.13, 0.18, pm);
+    const k = i % 4;
+    b.position.set(w / 2 + (k % 2 ? 0.1 : -0.1), 0.13 + 0.07 + Math.floor(i / 4) * 0.14, k < 2 ? -0.1 : 0.1);
+    b.rotation.y = (i * 0.37) % 0.5;
+    pieces.add(b);
+  }
+  g.add(pieces);
+  const cap = Math.max(0, Number(p.capacidad ?? 10));
+  return {
+    group: g, size: [w, w],
+    sensor: () => flowEye(w + 0.05, 0.1 + H + 0.06, 0),
+    update(o) {
+      const n = Number(o.piezas ?? 0);
+      const show = cap > 0 ? Math.ceil((Math.min(n, cap) / cap) * 8) : Math.min(8, n);
+      pieces.children.forEach((b, i) => { b.visible = i < show; });
+      rimM.color.setHex(o.llena ? COL.warn : COL.off);
+    },
+  };
 }
 
 // ---- Cinta con física (planta 3D, etapa 1). Formas propias con las medidas
@@ -1192,6 +1314,8 @@ function rebuild(spec) {
     const BUILD = {
       "jwsim/conveyor": buildConveyor,
       "jwsim/conveyor-physics": buildConveyorPhysics,
+      "jwsim/feeder": buildFeeder,
+      "jwsim/bin": buildBin,
       "jwsim/tank": buildTank,
       "jwsim/door": buildDoor,
       "jwsim/building-water": buildBuilding,
@@ -1222,7 +1346,7 @@ function rebuild(spec) {
     if (!d.p3) x += sh.dx;
     armTag(model.group, "dev", d.id);
     const tag = label(d.id);
-    tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : CYLINDERS.has(d.type) ? 1.85 : AIR.has(d.type) ? 1.55 : 2.2, 0);
+    tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : d.type === "jwsim/bin" ? 0.9 : d.type === "jwsim/feeder" ? 2.0 : CYLINDERS.has(d.type) ? 1.85 : AIR.has(d.type) ? 1.55 : 2.2, 0);
     model.group.add(tag);
     V.root.add(model.group);
     // Sensores enlazados a este equipo.
@@ -4098,6 +4222,8 @@ function frame(now) {
       while (m.pieces.children.length < xs.length) m.pieces.add(m.makePiece ? m.makePiece() : box(m.len, m.len * 0.8, m.len, mat(COL.piece)));
       while (m.pieces.children.length > xs.length) m.pieces.remove(m.pieces.children.at(-1));
       xs.forEach((px, i) => m.pieces.children[i].position.set(px, m.pieceY ?? 0.74 + (m.len * 0.8) / 2, 0));
+    } else if (FLOW.has(o.type)) {
+      m.update(out);
     } else if (o.type === "jwsim/tank") {
       const lvl = Math.max(0.001, Math.min(1, Number(out.nivelPct ?? 0) / 100));
       m.water.scale.y = lvl * m.H;

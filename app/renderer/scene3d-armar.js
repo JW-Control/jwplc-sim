@@ -76,7 +76,7 @@ export const PIECES = {
  * el esquema). piece: pieza de ambiente. soon: llega en la fase 3.
  */
 export const CATALOG = [
-  { cat: "Transporte", items: [{ name: "Cinta transportadora", type: "jwsim/conveyor" }, { name: "Montacargas", type: "jwsim/lift" }, { name: "Puerta automática", type: "jwsim/door" }] },
+  { cat: "Transporte", items: [{ name: "Cinta transportadora", type: "jwsim/conveyor" }, { name: "Alimentador de piezas", type: "jwsim/feeder" }, { name: "Caja de llegada", type: "jwsim/bin" }, { name: "Montacargas", type: "jwsim/lift" }, { name: "Puerta automática", type: "jwsim/door" }] },
   { cat: "Fluidos", items: [{ name: "Tanque", type: "jwsim/tank" }, { name: "Filtro de arena", type: "jwsim/sand-filter" }, { name: "Dosificador de cloro", type: "jwsim/chlorinator" }, { name: "Electroválvula de agua", type: "jwsim/water-valve" }, { name: "Fermentador", type: "jwsim/fermentador" }] },
   { cat: "Neumática", items: [{ name: "Cilindro con válvula 5/2 biestable", type: "jwsim/solenoid-valve-2" }, { name: "Cilindro con válvula 5/2 monoestable", type: "jwsim/solenoid-valve" }, { name: "Compresor", type: "jwsim/compressor" }, { name: "Unidad de mantenimiento FR", type: "jwsim/service-unit" }] },
   { cat: "Motores y avisos", items: [{ name: "Motor trifásico", type: "jwsim/motor-3ph" }, { name: "Motor monofásico", type: "jwsim/motor-1ph" }, { name: "Motor de 2 velocidades", type: "jwsim/motor-2v" }, { name: "Sirena", type: "jwsim/buzzer" }] },
@@ -89,9 +89,9 @@ export const CATALOG = [
 
 /** Dónde se ancla cada sensor del catálogo. */
 const SENSOR_HOSTS = {
-  limit: "una cinta, un cilindro o una puerta",
+  limit: "una cinta, un cilindro, una puerta o una caja de llegada",
   inductive: "una cinta, un cilindro o una puerta",
-  photo: "una cinta o una puerta",
+  photo: "una cinta, una puerta, un alimentador o una caja de llegada",
   level: "un tanque",
 };
 
@@ -362,37 +362,66 @@ export function setupArmar(ctx) {
   const placeOf = (g) => ({ x: +g.position.x.toFixed(3), z: +g.position.z.toFixed(3), r: (Math.round(THREE.MathUtils.radToDeg(g.rotation.y) / 90) * 90 + 360) % 360 });
   const clean = (p) => ({ x: p.x, z: p.z, ...(p.r ? { r: p.r } : {}) });
 
-  /**
-   * Tramos de cinta encadenados por su lugar (como OIP: la conexión sale de
-   * la geometría, no se guarda aparte). Si el inicio de una cinta queda junto
-   * al final de otra, «Recibe de» apunta a esa; si se separan, se borra.
-   */
   const JOIN = 0.35;
-  function joinConveyors() {
+  const JOIN_FLOW = 0.6;
+  /**
+   * Une por lugar lo que lleva piezas (como Open Industry Project: la unión
+   * no se guarda aparte, sale de dónde está cada equipo). Cada tipo tiene una
+   * boca de salida y/o de entrada en coordenadas propias; si la entrada de un
+   * equipo queda a menos de JOIN de la salida de otro, su «Recibe de» (desde)
+   * apunta a ese otro; si no, se borra.
+   */
+  function joinFlow() {
     const spec = Sc().specForView();
-    const cs = spec.devices.filter((d) => d.type === "jwsim/conveyor").map((d) => {
+    const PORTS = {
+      "jwsim/conveyor": (m) => ({ in: [0, 0], out: [Number(m.L ?? 2), 0] }),
+      "jwsim/feeder": () => ({ out: [0.5, 0] }),
+      "jwsim/bin": () => ({ in: [0.25, 0] }),
+    };
+    const ends = spec.devices.filter((d) => PORTS[d.type]).map((d) => {
       const m = V.objects?.get(d.id)?.model;
       if (!m?.group) return null;
       m.group.updateMatrixWorld(true);
-      const a = m.group.localToWorld(new THREE.Vector3(0, 0, 0));
-      const b = m.group.localToWorld(new THREE.Vector3(Number(m.L ?? 2), 0, 0));
-      return { d, a, b };
+      const w = (q) => q && m.group.localToWorld(new THREE.Vector3(q[0], 0, q[1]));
+      const pr = PORTS[d.type](m);
+      return { d, a: w(pr.in), b: w(pr.out) };
     }).filter(Boolean);
-    const near = (p, q) => Math.hypot(p.x - q.x, p.z - q.z) <= JOIN;
-    for (const c of cs) {
-      const prev = cs.find((o) => o !== c && near(c.a, o.b));
+    // Entre cintas, 0,35 m; el alimentador y la caja (huella de una celda)
+    // enganchan hasta 0,6 m: con rejilla de 0,5 m la celda vecina siempre une.
+    const reach = (c, o) => (c.d.type === "jwsim/conveyor" && o.d.type === "jwsim/conveyor" ? JOIN : JOIN_FLOW);
+    const near = (c, o) => Math.hypot(c.a.x - o.b.x, c.a.z - o.b.z) <= reach(c, o);
+    for (const c of ends) {
+      if (!c.a) continue;
+      const prev = ends.filter((o) => o !== c && o.b && near(c, o)).sort((x, y) => c.a.distanceTo(x.b) - c.a.distanceTo(y.b))[0];
       const want = prev ? prev.d.id : "";
       const now = String(c.d.params?.desde ?? "");
       if (want !== now) Sc().setDeviceParam(c.d.id, "desde", want || undefined);
+      // Al engancharse, el alimentador o la caja se acomoda a la boca de la
+      // cinta (mismo giro y su boca sobre la de la cinta).
+      if (prev && want !== now) {
+        if (prev.d.type === "jwsim/feeder" && c.d.type === "jwsim/conveyor") dock(prev, c.a, 0.5);
+        if (c.d.type === "jwsim/bin" && prev.d.type === "jwsim/conveyor") dock(c, prev.b, 0.25);
+      }
+    }
+    /** Pone el equipo `e` con su boca (x local = px) sobre el punto `at`, girado como la cinta. */
+    function dock(e, at, px) {
+      const cv = e.d.type === "jwsim/bin" ? ends.find((o) => o.b === at) : ends.find((o) => o.a === at);
+      const rot = V.objects?.get(cv?.d.id)?.model?.group?.rotation.y ?? 0;
+      const g = V.objects?.get(e.d.id)?.model?.group;
+      if (!g) return;
+      g.rotation.y = rot;
+      g.position.set(at.x - Math.cos(rot) * px, g.position.y, at.z + Math.sin(rot) * px);
+      Sc().place3d(e.d.id, clean(placeOf(g)));
     }
   }
+  const FLOWS = new Set(["jwsim/conveyor", "jwsim/feeder", "jwsim/bin"]);
 
   /** Guarda en la escena el lugar de lo seleccionado (deshace con Ctrl+Z). */
   function commit(kind, id, p) {
     const sc = Sc();
     if (kind === "dev") {
       const ok = sc.place3d(id, clean(p));
-      if (sc.specForView().devices.find((d) => d.id === id)?.type === "jwsim/conveyor") joinConveyors();
+      if (FLOWS.has(sc.specForView().devices.find((d) => d.id === id)?.type)) joinFlow();
       return ok;
     }
     if (kind === "panel") return sc.editPlant3d((pl) => ({ ...pl, panel: clean(p) }));
@@ -470,6 +499,14 @@ export function setupArmar(ctx) {
       if (!end) return (A.msg = `El cilindro de ${hid} ya tiene sus dos finales.`), null;
       return make("jwsim/sensor-cylinder", { cylinder: hid, end });
     }
+    if (t === "jwsim/bin") {
+      if (what === "level" || what === "inductive") return (A.msg = "En la caja de llegada va una fotocelda o un final de carrera (caja llena)."), null;
+      return make(typeOf[what], { source: `${hid}.llena`, min: 1, max: 1 });
+    }
+    if (t === "jwsim/feeder") {
+      if (what !== "photo") return (A.msg = "En el alimentador va una fotocelda (sin piezas)."), null;
+      return make(typeOf.photo, { source: `${hid}.vacio`, min: 1, max: 1 });
+    }
     if (t === "jwsim/door") {
       if (what === "photo") return make(typeOf.photo, { source: `${hid}.persona`, min: 1, max: 1 });
       if (what === "level") return (A.msg = "El sensor de nivel va en un tanque."), null;
@@ -497,9 +534,9 @@ export function setupArmar(ctx) {
     if (kind === "type") {
       const id = await Sc().addPlant(what, p);
       if (id) A.pending = { kind: "dev", id };
-      if (id && what === "jwsim/conveyor") {
+      if (id && FLOWS.has(what)) {
         ctx.refresh();
-        joinConveyors();
+        joinFlow();
       }
     } else {
       const spec = Sc().specForView();
