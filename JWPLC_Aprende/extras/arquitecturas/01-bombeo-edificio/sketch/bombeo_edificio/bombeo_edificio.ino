@@ -169,9 +169,16 @@ static void controlar(uint32_t ahora, bool automatico, bool agua)
     }
     if (!automatico)
     {
-        // Apagado: se reponen las bombas bloqueadas y la alarma.
-        for (Bomba &b : bombas) b.bloqueada = false;
-        alarma("");
+        // Apagado: se repone la bomba bloqueada cuyo variador ya responde y sin
+        // falla. Si se repusiera sin mirar la causa, volvería a bloquearse en el
+        // ciclo siguiente y la alarma (y el aviso de JW Cloud) parpadearía.
+        bool queda = false;
+        for (Bomba &b : bombas)
+        {
+            if (b.bloqueada && b.falla == 0 && b.sinRespuesta < 5) b.bloqueada = false;
+            queda = queda || b.bloqueada;
+        }
+        if (!queda) alarma(agua ? "" : "E01");
     }
 
     const bool puede = automatico && agua && presionOk;
