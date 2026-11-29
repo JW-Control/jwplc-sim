@@ -82,6 +82,17 @@
         "y": 760
       },
       {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 200,
+        "y": 1060
+      },
+      {
         "id": "VF1",
         "type": "jwsim/vfd-el",
         "x": 820,
@@ -165,6 +176,22 @@
       {
         "from": "VF1.W",
         "to": "M1.W1"
+      },
+      {
+        "from": "L1.L",
+        "to": "Q1.1"
+      },
+      {
+        "from": "L1.N",
+        "to": "Q1.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N"
       }
     ]
   }

@@ -60,6 +60,17 @@
         "y": 680
       },
       {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 1260,
+        "y": 680
+      },
+      {
         "id": "KM1",
         "type": "jwsim/contactor",
         "x": 280,
@@ -164,6 +175,22 @@
       {
         "from": "plc.RS485_B",
         "to": "PT1.B"
+      },
+      {
+        "from": "R.L1",
+        "to": "Q1.1"
+      },
+      {
+        "from": "R.L2",
+        "to": "Q1.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N"
       }
     ]
   }

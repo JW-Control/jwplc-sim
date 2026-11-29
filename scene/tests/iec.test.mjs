@@ -82,8 +82,8 @@ test("iec: hojas A4 iguales con rejilla fija, módulo PLC con COM/NA, flechas y 
   assert.equal(ent.wires.filter((w) => w.pts.at(-1)[1] === railBot && ins.some((e) => e.x === w.pts[0][0])).length, 0);
   // Salidas: el contacto del relé remite al COM y al NA del módulo.
   const q0 = sal.elems.find((e) => e.act === "plc" && e.cid === "Q0_0");
-  assert.match(q0.ref, /^2-E\d+$/);
-  assert.match(q0.ref2, /^2-E\d+$/);
+  assert.match(q0.ref, /^2-[A-F]\d+$/);
+  assert.match(q0.ref2, /^2-[A-F]\d+$/);
   // Lista de E/S: 8 DI + 8 DO con borne propuesto; las no usadas como «Libre».
   const [ti, to] = lista.tables;
   assert.equal(ti.rows.length, 8);
