@@ -1815,6 +1815,105 @@ function vfdModel() {
   const xs = [-0.045, -0.015, 0.015, 0.045];
   return { group: g, w, h, top: xs.slice(0, 3), bottom: xs, screen: sc, led };
 }
+/** Controlador de temperatura (48×96): PV en rojo, SV en verde y LED de salida. */
+function tempCtrlModel() {
+  const g = new THREE.Group();
+  const w = 0.1;
+  const h = 0.18;
+  const body = box(w, h, 0.09, PM.black);
+  body.position.z = 0.045;
+  const face = box(w - 0.01, h - 0.04, 0.004, mat(0x23262a));
+  face.position.set(0, 0.004, 0.092);
+  const pv = screen(0.08, 0.036, { bg: "#140303", fg: "#ff3b30", font: "bold 120px monospace" });
+  pv.plane.position.set(0, 0.046, 0.0945);
+  const sv = screen(0.08, 0.026, { bg: "#03140a", fg: "#3dff7a", font: "bold 110px monospace" });
+  sv.plane.position.set(0, 0.008, 0.0945);
+  const led = statusLed(0.0045, 0x2fd05a);
+  led.position.set(-0.032, -0.018, 0.0955);
+  const alm = statusLed(0.0045, 0xff3b30);
+  alm.position.set(-0.018, -0.018, 0.0955);
+  g.add(body, face, pv.plane, sv.plane, led, alm);
+  for (let i = 0; i < 4; i++) {
+    const k = box(0.014, 0.01, 0.005, mat(0x3a4048));
+    k.position.set(-0.03 + i * 0.02, -0.042, 0.095);
+    g.add(k);
+  }
+  const xs = [-0.03, -0.01, 0.01, 0.03];
+  screwRow(g, xs, 0.077, 0.091, 0.005);
+  screwRow(g, xs, -0.077, 0.091, 0.005);
+  return {
+    group: g,
+    w,
+    h,
+    top: xs,
+    bottom: xs,
+    live: [pv.plane, sv.plane, led, alm],
+    update(o) {
+      pv.paint(String(o.pvTxt ?? ""));
+      sv.paint(String(o.svTxt ?? ""));
+      setLed(led, !!o.salida);
+      setLed(alm, !!o.alarma);
+    },
+  };
+}
+/** Módulo de E/S remotas (RS-485 o Modbus TCP): 8 LED de entradas y 8 de salidas. */
+function remoteIoModel(tcp) {
+  const g = new THREE.Group();
+  const w = 0.11;
+  const h = 0.18;
+  const body = box(w, h, 0.08, mat(0xd8dce0, { metalness: 0.2, roughness: 0.45 }));
+  body.position.z = 0.04;
+  const face = box(w - 0.01, 0.1, 0.004, mat(0x2b2f35));
+  face.position.set(0, 0.012, 0.082);
+  const lb = plate(0.09, 0.014, tcp ? "E/S Modbus TCP" : "E/S RS-485", { bg: "#2b2f35", fg: "#ffffff", font: "bold 60px sans-serif" });
+  lb.position.set(0, 0.048, 0.0845);
+  g.add(body, face, lb);
+  const pwr = statusLed(0.004, 0x2fd05a);
+  pwr.position.set(-0.04, 0.03, 0.085);
+  g.add(pwr);
+  const di = [];
+  const dq = [];
+  for (let i = 0; i < 8; i++) {
+    const x = -0.035 + i * 0.01;
+    const a = statusLed(0.0035, 0x2fd05a);
+    a.position.set(x, 0.012, 0.085);
+    const b = statusLed(0.0035, 0xffb020);
+    b.position.set(x, -0.006, 0.085);
+    di.push(a);
+    dq.push(b);
+    g.add(a, b);
+  }
+  for (const [t, y] of [["DI", 0.012], ["DO", -0.006]]) {
+    const tl = plate(0.012, 0.008, t, { bg: "#2b2f35", fg: "#c9ced4", font: "bold 90px sans-serif" });
+    tl.position.set(-0.045, y, 0.0845);
+    g.add(tl);
+  }
+  // Conector de bus: RJ45 (TCP) o bornera verde de 2 polos (RS-485).
+  const jack = tcp ? box(0.018, 0.016, 0.01, mat(0x9aa3ad, { metalness: 0.5 })) : box(0.02, 0.012, 0.012, PM.termGreen);
+  jack.position.set(0.032, -0.03, 0.086);
+  g.add(jack);
+  if (tcp) {
+    const hole = box(0.012, 0.009, 0.002, PM.black);
+    hole.position.set(0.032, -0.03, 0.0915);
+    g.add(hole);
+  }
+  const xs = Array.from({ length: 6 }, (_, i) => -0.045 + i * 0.018);
+  screwRow(g, xs, 0.077, 0.081, 0.005);
+  screwRow(g, xs, -0.077, 0.081, 0.005);
+  return {
+    group: g,
+    w,
+    h,
+    top: xs,
+    bottom: xs,
+    live: [pwr, ...di, ...dq],
+    update(o) {
+      setLed(pwr, !!(o.powered ?? o.connected));
+      di.forEach((m, i) => setLed(m, !!o[`di${i + 1}`]));
+      dq.forEach((m, i) => setLed(m, !!o[`do${i + 1}`]));
+    },
+  };
+}
 function dinRelay() {
   const g = new THREE.Group();
   const w = 0.036;
@@ -1959,7 +2058,7 @@ function plcBasic() {
 // acciona con clic (como en el esquema) cuando la simulación corre.
 const FIELD = {
   motor: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph"]),
-  kinds: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph", "jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-capacitive", "jwsim/buzzer", "jwsim/water-valve", "jwsim/pressure-switch", "jwsim/float-switch", "jwsim/chlorine-rs485", "jwsim/pressure-rs485", "jwsim/thermostat", "jwsim/level-electrodes"]),
+  kinds: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph", "jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-capacitive", "jwsim/buzzer", "jwsim/water-valve", "jwsim/pressure-switch", "jwsim/float-switch", "jwsim/chlorine-rs485", "jwsim/pressure-rs485", "jwsim/thermostat", "jwsim/level-electrodes", "jwsim/pc-modbus-tcp"]),
 };
 const FM = {
   post: mat(0x4b5563, { metalness: 0.4, roughness: 0.5 }),
@@ -2235,6 +2334,95 @@ function fieldInstrument(d) {
     },
   };
 }
+/** PC con JW Modbus Tool: laptop sobre una mesita; la pantalla muestra holding y bobinas. */
+function fieldLaptop() {
+  const g = new THREE.Group();
+  const top = box(0.6, 0.03, 0.4, mat(0xc9a77c, { roughness: 0.7 }));
+  top.position.y = 0.72;
+  g.add(top);
+  for (const x of [-0.26, 0.26])
+    for (const z of [-0.16, 0.16]) {
+      const leg = box(0.03, 0.705, 0.03, FM.post);
+      leg.position.set(x, 0.3525, z);
+      g.add(leg);
+    }
+  const lap = new THREE.Group();
+  lap.position.set(0, 0.735, 0.02);
+  const base = box(0.34, 0.016, 0.23, mat(0x3a3f46, { metalness: 0.4, roughness: 0.4 }));
+  base.position.y = 0.008;
+  const keys = box(0.28, 0.002, 0.1, PM.black);
+  keys.position.set(0, 0.017, 0.02);
+  const lid = new THREE.Group();
+  lid.position.set(0, 0.016, -0.11);
+  lid.rotation.x = -0.25;
+  const shell = box(0.34, 0.22, 0.01, mat(0x3a3f46, { metalness: 0.4, roughness: 0.4 }));
+  shell.position.y = 0.11;
+  // Pantalla: lienzo de varias líneas (título, holding y bobinas).
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 320;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.31, 0.194), new THREE.MeshBasicMaterial({ map: tex }));
+  scr.position.set(0, 0.11, 0.0055);
+  lid.add(shell, scr);
+  lap.add(base, keys, lid);
+  g.add(lap);
+  let last = "";
+  const paint = (o) => {
+    const on = !!o.connected;
+    const hs = Array.from({ length: 8 }, (_, k) => o[`h${k}`]);
+    const cs = Array.from({ length: 8 }, (_, k) => !!o[`c${k}`]);
+    const key = JSON.stringify([on, o.estado, hs, cs]);
+    if (key === last) return;
+    last = key;
+    const x = c.getContext("2d");
+    x.fillStyle = "#f4f6f8";
+    x.fillRect(0, 0, 512, 320);
+    x.fillStyle = "#1f8a46";
+    x.fillRect(0, 0, 512, 44);
+    x.fillStyle = "#ffffff";
+    x.font = "bold 26px sans-serif";
+    x.textBaseline = "middle";
+    x.fillText("JW Modbus Tool", 14, 22);
+    x.font = "20px sans-serif";
+    x.textAlign = "right";
+    x.fillText(String(o.estado ?? "sin conexión"), 498, 22);
+    x.textAlign = "left";
+    x.fillStyle = "#1e2226";
+    x.font = "bold 22px monospace";
+    hs.forEach((v, k) => {
+      const cx = 14 + (k % 4) * 124;
+      const cy = 76 + Math.floor(k / 4) * 50;
+      x.fillStyle = "#5b6470";
+      x.font = "16px monospace";
+      x.fillText(`H${k + 1}`, cx, cy - 12);
+      x.fillStyle = on ? "#1e2226" : "#9aa3ad";
+      x.font = "bold 24px monospace";
+      x.fillText(v == null ? "---" : String(v), cx, cy + 10);
+    });
+    cs.forEach((v, k) => {
+      const cx = 30 + k * 60;
+      x.beginPath();
+      x.arc(cx, 250, 16, 0, Math.PI * 2);
+      x.fillStyle = v ? "#2fd05a" : "#c9ced4";
+      x.fill();
+      x.fillStyle = "#5b6470";
+      x.font = "15px monospace";
+      x.textAlign = "center";
+      x.fillText(`B${k + 1}`, cx, 290);
+      x.textAlign = "left";
+    });
+    tex.needsUpdate = true;
+  };
+  paint({});
+  return {
+    group: g,
+    anchor: [0, 0.72, -0.18],
+    hit: [shell, base],
+    update: paint,
+  };
+}
 /** Flotador colgado de su cable en una cámara (pozo) abierta. */
 function fieldFloat() {
   const g = new THREE.Group();
@@ -2288,6 +2476,7 @@ function buildField(d, role) {
   if (t === "jwsim/buzzer") return fieldBuzzer(d);
   if (t === "jwsim/water-valve") return fieldWaterValve(d);
   if (t === "jwsim/float-switch") return fieldFloat(d);
+  if (t === "jwsim/pc-modbus-tcp") return fieldLaptop(d);
   return fieldInstrument(d);
 }
 /** Semáforo de poste para los pilotos rojo/ámbar/verde del ejercicio. */
@@ -2420,6 +2609,7 @@ function buildPanel(spec, { bench = false } = {}) {
   const vfds = [];
   const plcs = [];
   const contactors = [];
+  const mods = []; // equipos del riel con indicadores vivos (pantallas, LED)
   const make = (d) => {
     const t = base(d.type);
     if (t === "power-3ph" || t === "breaker" || t === "power-230vac" || t === "motor-protector") {
@@ -2437,6 +2627,11 @@ function buildPanel(spec, { bench = false } = {}) {
       vfds.push({ id: d.id, paint: m.screen.paint, led: m.led, plane: m.screen.plane });
       return m;
     }
+    if (t === "temp-controller" || t === "remote-io" || t === "remote-io-tcp") {
+      const m = t === "temp-controller" ? tempCtrlModel() : remoteIoModel(t === "remote-io-tcp");
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      return m;
+    }
     if (t === "contactor") {
       const m = dinContactor(mounted.has(d.id));
       contactors.push({ id: d.id, ...m.ind });
@@ -2446,7 +2641,7 @@ function buildPanel(spec, { bench = false } = {}) {
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
   const row1 = [...of("power-230vac", "power-3ph", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("jwplc-basic")].map(withId);
-  const row2 = [...of("vfd-el"), ...of("contactor"), ...of("relay", "timer-relay", "ssr", "level-relay")].map(withId);
+  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp"), ...of("contactor"), ...of("relay", "timer-relay", "ssr", "level-relay")].map(withId);
   const gap = 0.025;
   const rowW = (r) => r.reduce((a, m) => a + m.w + gap, -gap);
   const W = Math.max(0.6, Math.min(1.7, Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.17 : 0) + 0.24));
@@ -2926,8 +3121,8 @@ function buildPanel(spec, { bench = false } = {}) {
     g.add(tw);
   });
   const glandX = (k, n) => -W / 2 + 0.12 + (k * (W - 0.24)) / Math.max(1, n - 1);
-  bakeStatic(g, [...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh])]);
-  return { group: g, W, D, H, legH, vfds, plcs, contactors, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio };
+  bakeStatic(g, [...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live)]);
+  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio };
 }
 
 // Electrobomba y válvulas de la sala de bombas. Eje de la bomba a lo largo de z
@@ -3859,6 +4054,7 @@ function frame(now) {
       l.lens.material.emissive.setHex(lit ? l.hex : 0x000000);
       l.lens.material.color.setHex(lit ? l.hex : (l.off ?? dimHex(l.hex)));
     }
+    for (const k of V.panel.mods ?? []) k.update(outOf(k.id));
     for (const k of V.panel.contactors ?? []) {
       const on = !!outOf(k.id).closed;
       if (k.on === on) continue;
