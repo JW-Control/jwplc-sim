@@ -317,6 +317,18 @@ export interface DeviceDefinition {
   presets?: PresetSpec[];
   terminals: TerminalSpec[];
   actions?: ActionSpec[];
+  /**
+   * Fuente con interruptor general (red 230 VAC, trifásica): la acción
+   * `lever` (toggle) la apaga y la enciende; si dispara, la palanca cae y se
+   * rearma subiéndola. La escena lo resuelve (el equipo ve `tripped`).
+   */
+  mainSwitch?: boolean;
+  /**
+   * Id de la carga que es la entrada AC de una fuente (p. ej. "in" en L/N):
+   * con esa entrada cableada, la fuente da tensión solo si la entrada está
+   * energizada. Sin cablearla, la fuente es ideal.
+   */
+  acInput?: string;
   /** Señales de la placa: in = salidas del firmware que lee; out = entradas que maneja. */
   signals?: { in?: string[]; out?: string[] };
   links?(params: Record<string, any>): LinkSpec[];

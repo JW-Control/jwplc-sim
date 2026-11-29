@@ -372,9 +372,9 @@ export function setupCaminar({ V, host, canvas }) {
       ];
     },
     /** Para pruebas: se para frente a un mando de la azotea y lo pone en la mira. Devuelve lo que queda en la mira. */
-    apuntar(id) {
+    apuntar(id, act) {
       const model = building();
-      const h = V.hits?.find((x) => x.id === id);
+      const h = V.hits?.find((x) => x.id === id && (!act || x.act === act));
       if (!model || !h) return null;
       if (!st.active) start();
       const g = model.group;
@@ -392,7 +392,7 @@ export function setupCaminar({ V, host, canvas }) {
         st.pitch = Math.atan2(p.y - (y + EYE), Math.hypot(p.x - x, p.z - z));
         place(model);
         V.camera.updateMatrixWorld(true);
-        if (aimed()?.id === id) return id;
+        if (aimed()?.id === id && (!act || aimed()?.act === act)) return id;
       }
       return aimed()?.id ?? null;
     },

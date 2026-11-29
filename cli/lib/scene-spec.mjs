@@ -70,6 +70,7 @@ export const PREFIX_BY_TYPE = {
   "motor-2v": "M",
   "overload-relay": "F",
   breaker: "Q",
+  rcd: "Q",
   "motor-protector": "QM",
   "vfd-el": "VF",
   potentiometer: "RP",

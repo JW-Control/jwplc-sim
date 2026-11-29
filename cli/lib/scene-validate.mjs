@@ -31,6 +31,8 @@ const TYPE_ALIASES = {
   guardamotor: "jwsim/motor-protector",
   "jwsim/disyuntor": "jwsim/breaker",
   disyuntor: "jwsim/breaker",
+  diferencial: "jwsim/rcd",
+  "jwsim/diferencial": "jwsim/rcd",
   "jwsim/llave-termica": "jwsim/breaker",
   "jwsim/final-carrera": "jwsim/limit-switch",
   "final-carrera": "jwsim/limit-switch",

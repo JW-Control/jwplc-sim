@@ -110,7 +110,7 @@ function actuatorOf(type, cid) {
   if (/overload-relay|motor-protector/.test(type) && /^9[5-8]-/.test(cid)) return "thermal";
   if (/timer-relay/.test(type)) return "timer";
   if (/jwplc-basic|remote-io/.test(type)) return "plc";
-  if (/breaker/.test(type)) return "breaker";
+  if (/breaker|rcd/.test(type)) return "breaker";
   return "";
 }
 
@@ -1019,7 +1019,7 @@ function powerSheet(src, devs, net, rep, isWired, spec) {
     row.forEach((b, i) => {
       b.poles.sort((p, q) => natural(p.tTop, q.tTop));
       const bx = X + 40 + i * BW;
-      const kind = b.motor ? "motor3" : /overload|protector/.test(b.dev.def.type) ? "thermal3" : /breaker/.test(b.dev.def.type) ? "breaker3" : /vfd/.test(b.dev.def.type) ? "vfd" : "poles3";
+      const kind = b.motor ? "motor3" : /overload|protector/.test(b.dev.def.type) ? "thermal3" : /breaker|rcd/.test(b.dev.def.type) ? "breaker3" : /vfd/.test(b.dev.def.type) ? "vfd" : "poles3";
       const blk = /** @type {Block} */ ({
         kind,
         dev: b.dev.id,

@@ -140,6 +140,8 @@ export class Scene {
   injected = new Map();
   /** Energía bloqueada (bloqueo y etiquetado del modo Diagnóstico): ninguna fuente da tensión. */
   lockedOut = false;
+  /** @type {Set<string>} fuentes apagadas con la palanca de su interruptor (equipos con `mainSwitch`) */
+  switchedOff = new Set();
   t = 0n;
   #sent = {};
   /** @type {{ find: (x: string) => string } | null} conexiones por los cables activos (caché) */
@@ -384,13 +386,28 @@ export class Scene {
         this.#log({ t, kind: "fault", type: "oscillation", message: "Oscilación: la escena no se estabiliza en el mismo instante (¿un relé que se corta a sí mismo sin retardo?)" });
         break;
       }
-      sol = solve(this.#netlist(), this.tripped);
+      const off = this.#mainSwitches();
+      sol = solve(this.#netlist(), new Set([...this.tripped, ...off]));
       for (const f of sol.faults) {
         if (f.type === "overvoltage") this.damaged.add(f.load);
         this.#log({ t, kind: "fault", type: f.type, device: (f.load ?? f.source ?? "").split(".")[0], message: f.message });
       }
-      this.tripped = sol.tripped;
+      // Apagada con la palanca no es disparada; disparada, la palanca cae (se rearma subiéndola).
+      this.tripped = new Set([...sol.tripped].filter((id) => !off.has(id) || this.tripped.has(id)));
+      for (const dev of this.devices.values()) if (dev.def.mainSwitch && this.#sourcesOf(dev).some((id) => this.tripped.has(id))) dev.mainOn = false;
       let changed = false;
+      // Entrada AC de las fuentes (acInput): con L o N cableado, la fuente da
+      // tensión solo si su entrada está energizada; si cambia, se resuelve otra vez.
+      for (const dev of this.devices.values()) {
+        const inId = dev.def.acInput;
+        if (!inId) continue;
+        const load = (dev.el.loads ?? []).find((l) => l.id === inId);
+        const ok = !load || ![load.a, load.b].some((x) => dev.wired.has(x)) || !!sol.loads.get(`${dev.id}.${inId}`)?.on;
+        if (ok !== (dev.acInputOk ?? true)) {
+          dev.acInputOk = ok;
+          changed = true;
+        }
+      }
       for (const dev of this.devices.values()) {
         /** @type {Record<string, any>} */
         const loads = {};
@@ -449,7 +466,7 @@ export class Scene {
         /** @type {Record<string, number>} */
         const signals = {};
         for (const s of dev.def.signals?.in ?? []) signals[s] = this.signals[s] ? 1 : 0;
-        const tripped = (dev.el.sources ?? []).some((s) => this.tripped.has(s.id ? `${dev.id}.${s.id}` : dev.id));
+        const tripped = this.#sourcesOf(dev).some((id) => this.tripped.has(id) || this.switchedOff.has(id));
         const step = dev.inst.update(t, { loads, phases, links, values, actions, signals, wired: dev.wired, tripped, currents }) ?? {};
         // Soldado (relé, contactor): los contactos se pegan en la primera
         // vez que cierra y ya no abren aunque la bobina caiga.
@@ -617,7 +634,7 @@ export class Scene {
     this.#terminal(red);
     this.#terminal(black);
     const net = this.#netlist();
-    const live = !this.lockedOut && net.sources.some((s) => !this.tripped.has(s.id));
+    const live = !this.lockedOut && net.sources.some((s) => !this.tripped.has(s.id) && !this.switchedOff.has(s.id));
     if (mode === "OHM") {
       const extra = [];
       for (const dev of this.devices.values()) {
@@ -628,7 +645,7 @@ export class Scene {
     }
     if (mode !== "VDC" && mode !== "VAC") throw new Error(`modo de medición desconocido: ${mode} (VDC, VAC u OHM)`);
     const states = this.#sol?.loads ?? new Map();
-    const disabled = new Set(this.tripped);
+    const disabled = new Set([...this.tripped, ...this.switchedOff]);
     const v = voltsBetween(net, states, disabled, red, black, mode);
     return { value: v, live };
   }
@@ -651,8 +668,9 @@ export class Scene {
       if (Number.isFinite(amps) && amps) return Math.round(Math.abs(amps) * 1000) / 1000;
     }
     const net = this.#netlist();
-    const now = solve(net, new Set(this.tripped));
-    const without = solve({ ...net, wires: net.wires.filter(([x, y]) => [x, y].sort().join(" ") !== k) }, new Set(this.tripped));
+    const off = [...this.tripped, ...this.switchedOff];
+    const now = solve(net, new Set(off));
+    const without = solve({ ...net, wires: net.wires.filter(([x, y]) => [x, y].sort().join(" ") !== k) }, new Set(off));
     let amps = 0;
     for (const l of net.loads) {
       const st = now.loads.get(l.id);
@@ -813,12 +831,43 @@ export class Scene {
     return out;
   }
 
+  /** @param {any} dev @returns {string[]} ids de sus fuentes en el netlist */
+  #sourcesOf(dev) {
+    return (dev.el.sources ?? []).map((s) => (s.id ? `${dev.id}.${s.id}` : dev.id));
+  }
+
+  /**
+   * Interruptor general de las fuentes con `mainSwitch` (red 230 VAC, red
+   * trifásica): cada cambio de la acción `lever` invierte la palanca. Subirla
+   * rearma la fuente si había disparado. Devuelve las fuentes apagadas.
+   */
+  #mainSwitches() {
+    const off = new Set();
+    for (const dev of this.devices.values()) {
+      if (!dev.def.mainSwitch) continue;
+      const a = !!dev.actions?.lever;
+      dev.leverSeen ??= a;
+      dev.mainOn ??= true;
+      if (a !== dev.leverSeen) {
+        dev.leverSeen = a;
+        dev.mainOn = !dev.mainOn;
+        if (dev.mainOn) for (const id of this.#sourcesOf(dev)) this.tripped.delete(id);
+      }
+      if (!dev.mainOn) for (const id of this.#sourcesOf(dev)) off.add(id);
+    }
+    // Fuentes con entrada AC cableada (acInput) y sin tensión en ella.
+    for (const dev of this.devices.values()) if (dev.def.acInput && dev.acInputOk === false) for (const id of this.#sourcesOf(dev)) off.add(id);
+    this.switchedOff = off;
+    return off;
+  }
+
   /** Rearma las fuentes disparadas y repone las cargas quemadas. */
   rearm(t) {
     if (t < this.t) t = this.t;  // nunca hacia atrás
     this.advanceTo(t);
     this.tripped = new Set();
     this.damaged = new Set();
+    for (const dev of this.devices.values()) if (dev.def.mainSwitch) dev.mainOn = true;
     this.#log({ t, kind: "rearm" });
     this.evaluate(t);
   }

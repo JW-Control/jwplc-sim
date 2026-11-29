@@ -93,7 +93,7 @@ function inferZone(rawDev, registry) {
   }
   if (short === "jwplc-basic") return "controlador";
   if (/^power-/.test(short)) return "alimentacion";
-  if (["breaker", "motor-protector", "contactor", "overload-relay", "relay", "timer-relay", "ssr", "level-relay", "vfd-el", "remote-io", "energy-meter", "temp-controller"].includes(short)) {
+  if (["breaker", "rcd", "motor-protector", "contactor", "overload-relay", "relay", "timer-relay", "ssr", "level-relay", "vfd-el", "remote-io", "energy-meter", "temp-controller"].includes(short)) {
     return "tablero";
   }
   if (/^(pushbutton|selector)/.test(short) || ["emergency-stop", "lamp", "stack-light", "buzzer", "potentiometer", "signal-source", "voltmeter", "ammeter"].includes(short)) {

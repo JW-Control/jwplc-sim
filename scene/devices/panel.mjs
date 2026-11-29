@@ -299,6 +299,54 @@ export const breaker = {
   },
 };
 
+// ------------------------------------------------------------------ diferencial
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const rcd = {
+  type: "jwsim/rcd",
+  version: "1.0.0",
+  name: "Interruptor diferencial",
+  category: "Protección",
+  description:
+    "Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la fase y el neutro cuando la corriente que vuelve por el neutro no es la que salió por la fase (fuga a tierra de IΔn o más). El botón T simula una fuga y debe dispararlo: pruébelo al energizar el tablero. Al disparar la palanca baja; se rearma subiéndola. En el simulador las fugas a tierra se producen solo con el botón T (todavía no hay fallas de aislamiento).",
+  parameters: [
+    { id: "In", label: "Corriente nominal", type: "enum", options: ["25", "40", "63"], default: "25", unit: "A" },
+    { id: "idn", label: "Sensibilidad IΔn", type: "enum", options: ["30", "300"], default: "30", unit: "mA" },
+    { id: "start", label: "Al arrancar", type: "enum", options: ["cerrado (I)", "abierto (O)"], default: "cerrado (I)" },
+  ],
+  terminals: [
+    { id: "1", label: "1 (L entrada)" }, { id: "3", label: "3 (N entrada)" },
+    { id: "2", label: "2 (L salida)" }, { id: "4", label: "4 (N salida)" },
+  ],
+  actions: [
+    { id: "lever", label: "Palanca I/O", kind: "toggle" },
+    { id: "test", label: "T (prueba)", kind: "momentary" },
+  ],
+  electrical: () => ({ contacts: { "1-2": ["1", "2"], "3-4": ["3", "4"] } }),
+  create(ctx) {
+    const p = ctx.params;
+    const flip = lever();
+    let on = !String(p.start).startsWith("abierto");
+    let tripped = false;
+    const rating = `${Number(p.idn) || 30}mA`;
+    return {
+      update(_t, inp) {
+        if (flip(inp.actions.lever)) {
+          if (on) on = false;
+          else {
+            on = true;
+            tripped = false;
+          }
+        }
+        if (on && inp.actions.test) {
+          on = false;
+          tripped = true;
+        }
+        return { contacts: { "1-2": on, "3-4": on }, outputs: { on, tripped, rating } };
+      },
+    };
+  },
+};
+
 // ------------------------------------------------------------------ guardamotor
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const motorProtector = {

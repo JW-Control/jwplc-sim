@@ -1264,6 +1264,8 @@ function openFolio(on) {
   const iec = window.JwsimIec;
   if (!holder || !view || !iec) return;
   if (on && !iec.available()) return;
+  // Caminando con el mouse capturado: soltarlo para poder usar los planos.
+  if (on && document.pointerLockElement) document.exitPointerLock?.();
   if (on) {
     if (!V.folioHome) V.folioHome = { parent: view.parentElement, next: view.nextElementSibling };
     holder.appendChild(view);
@@ -1461,7 +1463,7 @@ function rebuild(spec) {
   if (!plant.some((d) => d.type === "jwsim/building-water") && spec.devices.some((d) => d.type === "jwsim/jwplc-basic")) {
     // Sin planta y solo con equipos de riel y de frente (las prácticas del
     // curso): banco de trabajo en vez de tablero. plant3d.banco lo fuerza.
-    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
+    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
     const bench = spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
     const panel = buildPanel(spec, { bench });
     panel.bench = bench;
@@ -1991,7 +1993,7 @@ function padlock() {
   return g;
 }
 /** Termomagnético o interruptor de entrada: un módulo de 0,036 por polo. */
-function dinBreaker(poles, label) {
+function dinBreaker(poles, label, { test = false } = {}) {
   const g = new THREE.Group();
   const w = 0.036 * poles;
   const body = box(w, 0.18, 0.06, PM.white);
@@ -2028,6 +2030,14 @@ function dinBreaker(poles, label) {
   const lb = plate(Math.min(w - 0.006, 0.06), 0.014, label, { bg: "#eef0f2", fg: "#1e2226", font: "bold 64px sans-serif" });
   lb.position.set(0, -0.032, 0.0765);
   g.add(lb);
+  // Diferencial: botón T de prueba (amarillo) bajo la ventanita.
+  const keys = [];
+  if (test) {
+    const tb = box(0.012, 0.01, 0.006, mat(0xf2cf1d, { roughness: 0.5 }));
+    tb.position.set(0, -0.055, 0.079);
+    g.add(tb);
+    keys.push([tb, "test"]);
+  }
   // Palanca arriba = cerrado (I); abajo = abierto o disparado (O).
   let state = null;
   const update = (o) => {
@@ -2038,7 +2048,7 @@ function dinBreaker(poles, label) {
     winM.color.setHex(on ? 0xd8282d : 0x2fae4f);
   };
   update({ on: true });
-  return { group: g, w, h: 0.18, top: xs, bottom: xs, levers, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
+  return { group: g, w, h: 0.18, top: xs, bottom: xs, levers, keys, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
 }
 function dinContactor(overload) {
   const g = new THREE.Group();
@@ -3118,13 +3128,15 @@ function buildPanel(spec, { bench = false } = {}) {
   };
   const make = (d) => {
     const t = base(d.type);
-    if (t === "power-3ph" || t === "breaker" || t === "power-230vac" || t === "motor-protector") {
-      const poles = t === "power-230vac" ? 2 : t === "breaker" ? Number(String(d.params?.poles ?? "1").replace(/\D/g, "") || 1) : 3;
-      const m = dinBreaker(poles, t === "power-3ph" ? "3×380" : t === "power-230vac" ? "230 V" : t === "motor-protector" ? "QM" : "C16");
-      // La palanca sigue al estado (también la de la red, que baja si dispara);
-      // la del termomagnético y del guardamotor se acciona con clic.
+    if (t === "power-3ph" || t === "breaker" || t === "power-230vac" || t === "motor-protector" || t === "rcd") {
+      const poles = t === "power-230vac" || t === "rcd" ? 2 : t === "breaker" ? Number(String(d.params?.poles ?? "1").replace(/\D/g, "") || 1) : 3;
+      const label = t === "power-3ph" ? "3×380" : t === "power-230vac" ? "230 V" : t === "motor-protector" ? "QM" : t === "rcd" ? `ID ${d.params?.idn ?? 30}mA` : `${d.params?.curve ?? "C"}${d.params?.In ?? 6}`;
+      const m = dinBreaker(poles, label, { test: t === "rcd" });
+      keysOf(m, d.id);
+      // La palanca sigue al estado (baja si dispara) y se acciona con clic:
+      // red 230 VAC y trifásica (interruptor general), termomagnético y guardamotor.
       mods.push({ id: d.id, update: m.update, live: m.live });
-      if (t === "breaker" || t === "motor-protector") for (const l of m.levers) railHits.push({ mesh: l, id: d.id, act: t === "breaker" ? "lever" : "knob" });
+      for (const l of m.levers) railHits.push({ mesh: l, id: d.id, act: t === "motor-protector" ? "knob" : "lever" });
       return m;
     }
     if (t === "power-24vdc") return dinPsu();
@@ -3164,7 +3176,7 @@ function buildPanel(spec, { bench = false } = {}) {
     return dinRelay();
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
-  const row1 = [...of("power-230vac", "power-3ph", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
+  const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
   const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay")].map(withId);
   const gap = 0.025;
   const rowW = (r) => r.reduce((a, m) => a + m.w + gap, -gap);

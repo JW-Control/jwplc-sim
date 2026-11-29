@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **69** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **70** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -121,6 +121,7 @@ Total de tipos integrados: **69** · Grilla obligatoria: **20 px**.
 |---|---|---|---|---|---|
 | `jwsim/overload-relay` | `F` | 240×300 | `1`, `2`, `3`, `4`, `5`, `6`, `95`, `96`, `97`, `98` | salidas: tripped, faltaFase, sobrecarga, corriente, calor, test… | Relé de sobrecarga térmico tripolar (clase 10A, IEC 60947-4-1) que se monta bajo el contactor: polos 1-2, 3-4 y 5-6, contactos 95-96 NC (... |
 | `jwsim/breaker` | `Q` | 80×360 | `1`, `2` | var: por defecto, poles=2P, poles=3P<br>salidas: on, tripped, corriente, calor, rating | Interruptor termomagnético (IEC 60898-1) de 1, 2 o 3 polos: entrada 1/3/5 arriba y salida 2/4/6 abajo. Mide la corriente de la salida: di... |
+| `jwsim/rcd` | `Q` | 160×360 | `1`, `2`, `3`, `4` | salidas: on, tripped, rating | Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la ... |
 | `jwsim/motor-protector` | `QM` | 320×360 | `1`, `2`, `3`, `4`, `5`, `6`, `13`, `14`, `21`, `22` | salidas: on, tripped, knob, faltaFase, corriente, calor… | Guardamotor (disyuntor de motor) con contacto auxiliar 13-14 / 21-22: polos 1-2, 3-4 y 5-6 con protección térmica de clase 10 ajustable (... |
 
 ## Instrumentación

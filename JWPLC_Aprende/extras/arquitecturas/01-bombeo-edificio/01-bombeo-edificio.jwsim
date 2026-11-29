@@ -91,10 +91,53 @@
         "y": 520
       },
       {
+        "id": "Q1",
+        "type": "jwsim/rcd",
+        "x": 240,
+        "y": 580,
+        "params": {
+          "In": "25",
+          "idn": "30"
+        }
+      },
+      {
+        "id": "Q2",
+        "type": "jwsim/breaker",
+        "x": 460,
+        "y": 580,
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        }
+      },
+      {
+        "id": "Q3",
+        "type": "jwsim/breaker",
+        "x": 680,
+        "y": 580,
+        "params": {
+          "poles": "2P",
+          "In": "10",
+          "curve": "C"
+        }
+      },
+      {
+        "id": "Q4",
+        "type": "jwsim/breaker",
+        "x": 900,
+        "y": 580,
+        "params": {
+          "poles": "2P",
+          "In": "10",
+          "curve": "C"
+        }
+      },
+      {
         "id": "VF1",
         "type": "jwsim/vfd-el",
         "x": 240,
-        "y": 520,
+        "y": 1000,
         "params": {
           "02-00": "3: RS-485",
           "02-01": "3: RS-485, STOP/RESET del teclado habilitado",
@@ -112,7 +155,7 @@
         "id": "VF2",
         "type": "jwsim/vfd-el",
         "x": 940,
-        "y": 520,
+        "y": 1000,
         "params": {
           "02-00": "3: RS-485",
           "02-01": "3: RS-485, STOP/RESET del teclado habilitado",
@@ -130,13 +173,13 @@
         "id": "M1",
         "type": "jwsim/motor-3ph",
         "x": 380,
-        "y": 1300
+        "y": 1780
       },
       {
         "id": "M2",
         "type": "jwsim/motor-3ph",
         "x": 1080,
-        "y": 1300
+        "y": 1780
       },
       {
         "id": "T1",
@@ -257,14 +300,6 @@
         "to": "PT1.B"
       },
       {
-        "from": "L1.L",
-        "to": "VF1.R"
-      },
-      {
-        "from": "L1.N",
-        "to": "VF1.S"
-      },
-      {
         "from": "VF1.U",
         "to": "M1.U1"
       },
@@ -277,14 +312,6 @@
         "to": "M1.W1"
       },
       {
-        "from": "L1.L",
-        "to": "VF2.R"
-      },
-      {
-        "from": "L1.N",
-        "to": "VF2.S"
-      },
-      {
         "from": "VF2.U",
         "to": "M2.U1"
       },
@@ -295,6 +322,62 @@
       {
         "from": "VF2.W",
         "to": "M2.W1"
+      },
+      {
+        "from": "L1.L",
+        "to": "Q1.1"
+      },
+      {
+        "from": "L1.N",
+        "to": "Q1.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "Q2.1"
+      },
+      {
+        "from": "Q1.4",
+        "to": "Q2.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "Q3.1"
+      },
+      {
+        "from": "Q1.4",
+        "to": "Q3.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "Q4.1"
+      },
+      {
+        "from": "Q1.4",
+        "to": "Q4.3"
+      },
+      {
+        "from": "Q2.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q2.4",
+        "to": "PS1.N"
+      },
+      {
+        "from": "Q3.2",
+        "to": "VF1.R"
+      },
+      {
+        "from": "Q3.4",
+        "to": "VF1.S"
+      },
+      {
+        "from": "Q4.2",
+        "to": "VF2.R"
+      },
+      {
+        "from": "Q4.4",
+        "to": "VF2.S"
       }
     ]
   }
