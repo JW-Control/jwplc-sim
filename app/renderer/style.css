@@ -5215,17 +5215,45 @@ body.dock-collapsed #btn-dock-toggle {
 .ini-path {
   grid-area: path;
 }
+.ini-path-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ini-path-wrap .ini-arrow {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 17px;
+}
+.ini-path-wrap .ini-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ini-path-wrap.fits .ini-arrow {
+  visibility: hidden;
+}
+/* Carrusel: etapas de ancho fijo, se desliza con las flechas, la rueda o el dedo. */
 .ini-path ol {
   list-style: none;
-  margin: 10px 0 0;
+  margin: 0;
   padding: 0;
   display: flex;
   gap: 4px;
-}
-.ini-path li {
   flex: 1;
   min-width: 0;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.ini-path ol::-webkit-scrollbar {
+  display: none;
+}
+.ini-path li {
+  flex: 0 0 var(--ini-path-li, 150px);
+  min-width: 0;
   position: relative;
+  scroll-snap-align: start;
 }
 .ini-path li + li::before {
   content: "";
