@@ -1,10 +1,22 @@
 {
   "$schema": "../../../../schema/jwsim-test-1.json",
-  "$comment": "Falla: el variador de B1 se detiene con STOP de su teclado (no confirma la marcha); a los 3 s el PLC la bloquea (E1M) y arranca B2.",
+  "$comment": "Falla: al arrancar llenan las dos (hidroneumático de 100 L); a los 40 s el variador de B1 se detiene con STOP de su teclado (no confirma la marcha); a los 3 s el PLC la bloquea (E1M) y arranca B2. Consumo a mano (RED1 «A mano»), sin el día de edificio.",
   "sketch": "sketch/bombeo_edificio",
   "scene": "01-bombeo-edificio.jwsim",
-  "until_ms": 40000,
+  "until_ms": 60000,
   "actions": [
+    {
+      "at_ms": 0,
+      "device": "RED1",
+      "action": "manual",
+      "value": 1
+    },
+    {
+      "at_ms": 0,
+      "device": "RED1",
+      "action": "consumo",
+      "value": 60
+    },
     {
       "at_ms": 1000,
       "device": "S1",
@@ -12,13 +24,13 @@
       "value": 1
     },
     {
-      "at_ms": 20000,
+      "at_ms": 40000,
       "device": "VF1",
       "action": "stop",
       "value": true
     },
     {
-      "at_ms": 20100,
+      "at_ms": 40100,
       "device": "VF1",
       "action": "stop",
       "value": false
@@ -28,8 +40,8 @@
     "console": [
       {
         "match": "^ALARMA E1M",
-        "after_ms": 22000,
-        "before_ms": 26000
+        "after_ms": 42000,
+        "before_ms": 46000
       },
       {
         "match": "^Bomba líder: B2"
@@ -38,12 +50,12 @@
     "scene": {
       "state": [
         {
-          "at_ms": 19000,
+          "at_ms": 38000,
           "VF1.running": true,
           "VF2.running": false
         },
         {
-          "at_ms": 35000,
+          "at_ms": 55000,
           "VF2.running": true
         }
       ],

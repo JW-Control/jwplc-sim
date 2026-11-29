@@ -161,9 +161,13 @@
         "params": {
           "bombas": "M1, M2",
           "cisterna": "T1.nivel",
-          "consumo": 60,
+          "consumo": 170,
           "presion0": 3,
-          "qMax": 200
+          "qMax": 200,
+          "hidro": 100,
+          "perfil": "día de edificio",
+          "horaDura": 600,
+          "horaInicio": 5
         }
       }
     ],

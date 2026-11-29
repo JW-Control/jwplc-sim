@@ -11,9 +11,11 @@
 //   I0_1  S1, selector Automático (I) / Apagado (0)
 //   Q0_0  H1, piloto verde: bombeando
 //   Q0_1  H2, piloto rojo: alarma
-// Control: PI de presión sobre la bomba líder; la segunda entra si la líder no
-// alcanza a 60 Hz y sale cuando sobra; con poco consumo el sistema duerme y
-// alterna la bomba líder al despertar. Fallas: cisterna vacía (E01),
+// Control: PI de presión sobre la bomba líder; la segunda entra solo en las
+// puntas (la líder a 60 Hz sin alcanzar la consigna) y sale cuando sobra. Con
+// poco consumo (la líder bajo F_DORMIR) refuerza la presión y se duerme; al
+// dormirse alterna la líder, y si la líder pasa MARCHA_MAX_MS sin parar, le
+// pasa el trabajo a la otra (relevo), así las dos se gastan parejo. Fallas: cisterna vacía (E01),
 // transmisor abierto o sin respuesta (E02), bomba que no confirma marcha o
 // variador en falla (E1x/E2x: entra la otra bomba).
 //
@@ -32,6 +34,12 @@ const bool CLOUD_TLS = true;
 static const float CONSIGNA = 4.0;      // bar
 static const float DESPERTAR = 0.5;     // bar bajo la consigna
 static const float F_MIN = 25.0;        // Hz
+// Frecuencia de dormir: apenas sobre la que sostiene la consigna sin caudal
+// (curva de la bomba: 60 × √(4,0 / 7,0) ≈ 45,4 Hz). Bajo ella el consumo es
+// menor que unos 15 L/min. Se ajusta con la bomba real en la puesta en marcha.
+static const float F_DORMIR = 45.6;     // Hz
+static const float REFUERZO = 0.3;      // bar sobre la consigna antes de dormir
+static const uint32_t MARCHA_MAX_MS = 60UL * 60 * 1000;  // relevo de la líder
 static const float F_MAX = 60.0;        // Hz
 static const float KP = 10.0;           // Hz por bar
 static const float KI = 6.0;            // Hz por bar·s
@@ -62,6 +70,8 @@ static uint8_t ptSinRespuesta = 0;
 static float integral = 0;
 static float salidaPi = 0;
 static uint32_t dormirMs = 0, apoyoOnMs = 0, apoyoOffMs = 0;
+static bool reforzando = false;
+static uint32_t refuerzoMs = 0, liderMarchaMs = 0;
 static uint16_t regs[4];
 static uint16_t orden[2];
 static uint8_t paso = LEER_PT;
@@ -134,6 +144,7 @@ static void recibirModbus()
 static void cambiarLider(const char *motivo)
 {
     lider ^= 1;
+    liderMarchaMs = 0;
     Serial.printf("Bomba líder: B%u (%s)\n", lider + 1, motivo);
 }
 
@@ -176,6 +187,7 @@ static void controlar(uint32_t ahora, bool automatico, bool agua)
     {
         dormido = true;
         apoyo = false;
+        reforzando = false;
         integral = 0;
     }
     else if (dormido)
@@ -190,7 +202,7 @@ static void controlar(uint32_t ahora, bool automatico, bool agua)
     else
     {
         // PI con anti-windup por recorte.
-        const float e = CONSIGNA - presion;
+        const float e = (reforzando ? CONSIGNA + REFUERZO : CONSIGNA) - presion;
         integral += KI * e * dt;
         if (integral > F_MAX) integral = F_MAX;
         if (integral < F_MIN) integral = F_MIN;
@@ -221,18 +233,37 @@ static void controlar(uint32_t ahora, bool automatico, bool agua)
         else apoyoOffMs = 0;
         if (apoyo && A.bloqueada) apoyo = false;
 
-        // A dormir: poco consumo (mínima frecuencia) y la presión en consigna.
-        if (!apoyo && salidaPi <= F_MIN + 0.5 && presion >= CONSIGNA - 0.1)
+        // A dormir: poco consumo (la líder bajo F_DORMIR) y la presión en
+        // consigna. Antes sube REFUERZO para que el sueño dure más.
+        if (!reforzando)
         {
-            if ((dormirMs += CICLO_MS) > 6000)
+            if (!apoyo && salidaPi <= F_DORMIR && presion >= CONSIGNA - 0.1)
             {
-                dormido = true;
-                dormirMs = 0;
-                Serial.printf("Duerme con %.2f bar\n", presion);
-                cambiarLider("alternancia");
+                if ((dormirMs += CICLO_MS) > 8000)
+                {
+                    reforzando = true;
+                    refuerzoMs = 0;
+                    if (integral < F_DORMIR + 2) integral = F_DORMIR + 2;  // que la bomba empuje
+                    dormirMs = 0;
+                }
             }
+            else dormirMs = 0;
         }
-        else dormirMs = 0;
+        else if (apoyo || salidaPi >= F_MAX - 0.5 || (refuerzoMs += CICLO_MS) > 15000)
+        {
+            reforzando = false;  // no llega al refuerzo: hay consumo, sigue regulando
+        }
+        else if (presion >= CONSIGNA + REFUERZO - 0.05)
+        {
+            reforzando = false;
+            dormido = true;
+            Serial.printf("Duerme con %.2f bar\n", presion);
+            cambiarLider("alternancia");
+        }
+
+        // Relevo: la líder no trabaja más de MARCHA_MAX_MS seguidos si la otra está libre.
+        if (!dormido && !apoyo && !A.bloqueada && (liderMarchaMs += CICLO_MS) > MARCHA_MAX_MS)
+            cambiarLider("relevo por tiempo de marcha");
     }
 
     Bomba &L2 = bombas[lider];

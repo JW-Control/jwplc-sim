@@ -33,3 +33,23 @@ test("bombeo de edificio: cisterna vacía, la bomba trabaja en seco y la presió
   assert.equal(s.output("RED1", "qBombas"), 0);
   assert.ok(s.output("RED1", "presion") < 4);
 });
+
+test("bombeo de edificio: día de edificio, consumo según la hora y «A mano» lo deja", async () => {
+  const { consumoDia, perfilDia } = await import("../devices/water.mjs");
+  // Forma: madrugada casi nada, puntas a las 07:00 y 20:30, tarde baja.
+  assert.ok(perfilDia(3) < 0.05 && perfilDia(20.4) > 0.95 && perfilDia(6.9) > 0.8 && perfilDia(16) < 0.4);
+  // Determinista: la misma hora da el mismo caudal.
+  assert.equal(consumoDia(7.25, 170), consumoDia(7.25, 170));
+  // Cada hora dura 60 s simulados; empieza a las 05:00.
+  const s = scene(["R:power-3ph", "M1:motor-3ph", net({ perfil: "día de edificio", consumo: 170, horaDura: 60, horaInicio: 5 }), cis], ["R.L1 - M1.U1", "R.L2 - M1.V1", "R.L3 - M1.W1"]);
+  s.advanceTo(ms(1000));
+  assert.equal(s.output("RED1", "hora"), "05:01");
+  s.advanceTo(ms(120000));
+  assert.equal(s.output("RED1", "hora"), "07:00");
+  assert.ok(s.output("RED1", "qConsumo") > 0, "a las 07:00 hay consumo");
+  assert.equal(s.output("RED1", "consumo"), 170, "la perilla es la punta");
+  s.act("RED1", "manual", 1, ms(120000));
+  s.advanceTo(ms(121000));
+  assert.equal(s.output("RED1", "hora"), undefined);
+  assert.equal(s.output("RED1", "manual"), 1);
+});

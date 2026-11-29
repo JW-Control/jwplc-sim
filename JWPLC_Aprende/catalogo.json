@@ -5496,7 +5496,7 @@
       "titulo": "Bombeo de edificio a presión constante",
       "ruta": "extras/arquitecturas/01-bombeo-edificio",
       "imagen": "extras/imagenes/arq-01-bombeo-edificio.jpg",
-      "resumen": "Dos bombas con variador de frecuencia (Modbus RTU, dir. 1 y 2) y un transmisor de presión RS-485 (dir. 3) mantienen la red del edificio a 4,0 bar. El JWPLC Basic hace el PI, alterna las bombas y protege la cisterna."
+      "resumen": "Dos bombas con variador de frecuencia (Modbus RTU, dir. 1 y 2) y un transmisor de presión RS-485 (dir. 3) mantienen la red del edificio a 4,0 bar. El JWPLC Basic hace el PI, alterna las bombas y protege la cisterna. El consumo sigue un día de edificio comprimido (puntas de la mañana y de la noche) para ver a ×10 cómo se reparten el trabajo."
     },
     {
       "id": "02-montacargas",

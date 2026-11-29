@@ -1,10 +1,22 @@
 {
   "$schema": "../../../../schema/jwsim-test-1.json",
-  "$comment": "Bombeo de edificio: con S1 en Auto la bomba líder (B1) regula 4,0 bar; con 180 L/min entra la de apoyo; con poco consumo duerme y alterna (líder B2 al despertar); el transmisor abierto da E02 y para todo.",
+  "$comment": "Bombeo de edificio: con S1 en Auto la bomba líder (B1) regula 4,0 bar; con 180 L/min entra la de apoyo; con poco consumo duerme y alterna (líder B2 al despertar); el transmisor abierto da E02 y para todo. Consumo a mano (RED1 «A mano»), sin el día de edificio.",
   "sketch": "sketch/bombeo_edificio",
   "scene": "01-bombeo-edificio.jwsim",
   "until_ms": 120000,
   "actions": [
+    {
+      "at_ms": 0,
+      "device": "RED1",
+      "action": "manual",
+      "value": 1
+    },
+    {
+      "at_ms": 0,
+      "device": "RED1",
+      "action": "consumo",
+      "value": 60
+    },
     {
       "at_ms": 1000,
       "device": "S1",
