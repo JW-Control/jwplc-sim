@@ -218,6 +218,38 @@
         "y": 560
       },
       {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "x": 1460,
+        "y": 560,
+        "params": {
+          "poles": "3P",
+          "In": "10",
+          "curve": "C"
+        }
+      },
+      {
+        "id": "Q2",
+        "type": "jwsim/rcd",
+        "x": 1760,
+        "y": 560,
+        "params": {
+          "In": "25",
+          "idn": "30"
+        }
+      },
+      {
+        "id": "Q3",
+        "type": "jwsim/breaker",
+        "x": 1980,
+        "y": 560,
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        }
+      },
+      {
         "id": "F1",
         "type": "jwsim/overload-relay",
         "x": 640,
@@ -406,30 +438,6 @@
         "to": "PS1.-V2"
       },
       {
-        "from": "R.L1",
-        "to": "KM1.1"
-      },
-      {
-        "from": "R.L2",
-        "to": "KM1.3"
-      },
-      {
-        "from": "R.L3",
-        "to": "KM1.5"
-      },
-      {
-        "from": "R.L1",
-        "to": "KM2.1"
-      },
-      {
-        "from": "R.L2",
-        "to": "KM2.3"
-      },
-      {
-        "from": "R.L3",
-        "to": "KM2.5"
-      },
-      {
         "from": "KM2.2",
         "to": "KM1.6"
       },
@@ -452,6 +460,66 @@
       {
         "from": "F1.6",
         "to": "M1.W1"
+      },
+      {
+        "from": "R.L1",
+        "to": "Q1.1"
+      },
+      {
+        "from": "R.L2",
+        "to": "Q1.3"
+      },
+      {
+        "from": "R.L3",
+        "to": "Q1.5"
+      },
+      {
+        "from": "Q1.2",
+        "to": "KM1.1"
+      },
+      {
+        "from": "Q1.4",
+        "to": "KM1.3"
+      },
+      {
+        "from": "Q1.6",
+        "to": "KM1.5"
+      },
+      {
+        "from": "Q1.2",
+        "to": "KM2.1"
+      },
+      {
+        "from": "Q1.4",
+        "to": "KM2.3"
+      },
+      {
+        "from": "Q1.6",
+        "to": "KM2.5"
+      },
+      {
+        "from": "R.L1",
+        "to": "Q2.1"
+      },
+      {
+        "from": "R.L2",
+        "to": "Q2.3"
+      },
+      {
+        "from": "Q2.2",
+        "to": "Q3.1"
+      },
+      {
+        "from": "Q2.4",
+        "to": "Q3.3"
+      },
+      {
+        "from": "Q3.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q3.4",
+        "to": "PS1.N"
       }
     ]
   },
