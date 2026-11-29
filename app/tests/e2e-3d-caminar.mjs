@@ -1,0 +1,146 @@
+// SPDX-FileCopyrightText: 2026 JW Control
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Prueba E2E de la vista «Caminar» de la Planta 3D (Electron + Playwright),
+// con la arquitectura 01 (bombeo de edificio):
+//   BOTON        el botón «Caminar» aparece con el edificio y no en un ejercicio sin él
+//   RECORRIDO    caminando de verdad (con choques) se va de la calle, por la
+//                puerta y los 5 pisos de escalera, hasta la azotea
+//   MUROS        no se atraviesa la fachada ni la baranda de la azotea
+//   SALIR        «Salir» devuelve la cámara de órbita donde estaba
+//   MANDO        (con la simulación en marcha) en la azotea, el clic con el
+//                mouse capturado acciona el selector S1 que está en la mira
+// Capturas en build/gates/3d-caminar/.
+// En Linux sin pantalla: xvfb-run -a node app/tests/e2e-3d-caminar.mjs [--sin-marcha]
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { _electron as electron } from "playwright";
+
+const APP = resolve(import.meta.dirname, "..");
+const ROOT = resolve(APP, "..");
+const OUT = join(ROOT, "build", "gates", "3d-caminar");
+mkdirSync(OUT, { recursive: true });
+const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
+const userData = mkdtempSync(join(tmpdir(), "jwsim-ud-"));
+const log = (m) => console.log(`[e2e] ${m}`);
+const criteria = {};
+const conMarcha = !process.argv.includes("--sin-marcha");
+
+createRequire(import.meta.url)("electron");
+const args = [APP, `--user-data-dir=${userData}`];
+if (process.platform === "linux" && process.getuid?.() === 0) args.unshift("--no-sandbox");
+const app = await electron.launch({ args, env: { ...process.env, JWSIM_WORKSPACE: workspace, JWSIM_HOME: join(ROOT, ".jwsim") } });
+const win = await app.firstWindow();
+await win.setViewportSize?.({ width: 1500, height: 950 }).catch(() => {});
+await win.waitForSelector(".monaco-editor .view-lines", { timeout: 60000 });
+await win.waitForFunction(() => window.jwsimTest.archs().length > 0, null, { timeout: 20000 });
+const t = (fn, ...a) => win.evaluate(fn, ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await sleep(150);
+  }
+  return false;
+};
+const shot = (name) => win.locator("#view3d").screenshot({ path: join(OUT, `${name}.png`) });
+
+try {
+  // Sin edificio no hay botón.
+  await t(() => window.jwsimTest.pickArch("02-montacargas"));
+  await sleep(2000);
+  await t(() => window.jwsimTest.scene.view("3d"));
+  await until(() => t(() => !!window.Jwsim3D?.panelAt?.()), 8000);
+  await sleep(500);
+  const sinBoton = await t(() => document.getElementById("view3d-walk")?.hidden !== false);
+
+  await t(() => window.jwsimTest.pickArch("01-bombeo-edificio"));
+  await sleep(2000);
+  await t(() => window.jwsimTest.scene.view("3d"));
+  await until(() => t(() => !!window.Jwsim3D?.panelAt?.()), 8000);
+  await until(() => t(() => document.getElementById("view3d-walk")?.hidden === false), 4000);
+  const conBoton = await t(() => document.getElementById("view3d-walk")?.hidden === false);
+  criteria.BOTON = { pass: sinBoton && conBoton, detail: `montacargas ${sinBoton ? "sin" : "con"} botón · bombeo ${conBoton ? "con" : "sin"} botón` };
+  await shot("00-orbita");
+  const orbita = await t(() => window.Jwsim3D.cameraPos?.() ?? null);
+
+  // Entrar: la calle, mirando la puerta.
+  await win.click("#view3d-walk");
+  await sleep(700);
+  await shot("01-calle");
+
+  // Muro: de frente a la fachada de los departamentos (a la izquierda de la puerta) no se pasa.
+  await t(() => window.Jwsim3D.walk.put(2, 5, 0, 0));
+  const choque = await t(() => {
+    const w = window.Jwsim3D.walk;
+    // Camina 6 m hacia −z (hacia la fachada) con pasos de 1/30 s.
+    const s0 = w.state();
+    for (let i = 0; i < 180; i++) w.__paso?.(1 / 30, ["KeyW"]);
+    return { antes: s0, despues: w.state() };
+  });
+
+  // Recorrido completo de la calle a la azotea, caminando con choques.
+  const res = await t(() => {
+    const w = window.Jwsim3D.walk;
+    w.stop();
+    w.start();
+    return w.followRoute(300);
+  });
+  criteria.RECORRIDO = { pass: !!res.ok && Math.abs(res.y - res.roofY) < 0.1, detail: `${res.ok ? "llegó" : "se trabó en el punto " + res.punto} · y = ${res.y?.toFixed(2)} m (azotea ${res.roofY?.toFixed(2)}) · ${res.t?.toFixed(0)} s caminando · ${res.donde ?? ""}` };
+  await sleep(400);
+  await shot("04-azotea-llegada");
+
+  // Baranda de la azotea: hacia la calle (+z) desde el borde no se cae.
+  const baranda = await t(() => {
+    const w = window.Jwsim3D.walk;
+    const s = w.state();
+    for (let i = 0; i < 300; i++) w.__paso?.(1 / 30, ["KeyS"]);
+    return { antes: s, despues: w.state() };
+  });
+  criteria.MUROS = {
+    pass: choque.despues.z > 3 && Math.abs(baranda.despues.y - baranda.antes.y) < 0.05,
+    detail: `fachada: z ${choque.antes.z.toFixed(2)} → ${choque.despues.z.toFixed(2)} · azotea: y ${baranda.antes.y.toFixed(2)} → ${baranda.despues.y.toFixed(2)}`,
+  };
+
+  // Salir.
+  await win.click("#vw-exit");
+  await sleep(500);
+  const despues = await t(() => window.Jwsim3D.cameraPos?.() ?? null);
+  criteria.SALIR = { pass: !!orbita && !!despues && orbita.every((v, i) => Math.abs(v - despues[i]) < 0.05) && (await t(() => !window.Jwsim3D.walk.active)), detail: `${JSON.stringify(orbita)} → ${JSON.stringify(despues)}` };
+
+  // Escenas para mirar: ingreso, escalera, caseta, azotea mirando el tablero.
+  for (const [name, x, z, yaw, pitch, y] of await t(() => window.Jwsim3D.walk.vistas())) {
+    await t(([a, b, c, d, e]) => window.Jwsim3D.walk.put(a, b, c, d, e), [x, z, yaw, pitch, y]);
+    await sleep(500);
+    await shot(name);
+  }
+  await t(() => window.Jwsim3D.walk.stop());
+
+  if (conMarcha) {
+    await win.click("#btn-run");
+    const ok = await until(() => t(() => window.jwsimTest.status() === "running"), 300000);
+    if (!ok) throw new Error("la simulación no arrancó");
+    await t(() => window.jwsimTest.scene.view("3d"));
+    await sleep(1500);
+    // En la azotea, frente al tablero, apuntando al selector S1.
+    const apunto = await t(() => window.Jwsim3D.walk.apuntar("S1"));
+    const before = await t(() => window.jwsimTest.scene.snapshot()?.devices.find((d) => d.id === "S1")?.actions?.position ?? 0);
+    // Captura del mouse simulada: el clic con la mira en S1 lo acciona.
+    await t(() => window.Jwsim3D.walk.clicMira());
+    const turned = await until(async () => Number(await t(() => window.jwsimTest.scene.snapshot()?.devices.find((d) => d.id === "S1")?.actions?.position ?? 0)) !== Number(before), 4000);
+    await sleep(600);
+    await shot("08-azotea-mando-s1");
+    criteria.MANDO = { pass: apunto === "S1" && turned, detail: `mira en ${apunto ?? "nada"} · S1 ${before} → ${turned ? "cambió" : "sin cambio"}` };
+  }
+} catch (e) {
+  criteria.ERROR = { pass: false, detail: String(e?.stack ?? e) };
+} finally {
+  await app.close();
+}
+const ok = Object.values(criteria).every((c) => c.pass);
+for (const [k, c] of Object.entries(criteria)) log(`${c.pass ? "OK  " : "FAIL"} ${k}: ${c.detail}`);
+console.log(`JWSIM_3D_CAMINAR_E2E=${ok ? "PASS" : "FAIL"}`);
+process.exit(ok ? 0 : 1);

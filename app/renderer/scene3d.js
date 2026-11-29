@@ -9,6 +9,7 @@
 // magnéticos de cilindro, montados sobre el tubo en su extremo.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { setupCaminar } from "./scene3d-caminar.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { buildPiece, footprint, gridAlign, setupArmar } from "./scene3d-armar.js";
 
@@ -918,6 +919,7 @@ function init() {
   new ResizeObserver(resize).observe(canvas.parentElement);
   setupPicking(canvas);
   V.armarUi = setupArmar({ V, refresh: () => window.Jwsim3D.show(true) });
+  V.walk = setupCaminar({ V, host: canvas.parentElement, canvas });
   V.ready = true;
   loadBoard();
   requestAnimationFrame(frame);
@@ -3689,47 +3691,151 @@ function buildBuilding(p, spec = { devices: [] }) {
     .split(/[\s,;]+/)
     .filter(Boolean);
   const n = Math.max(1, ids.length);
+  // Edificio a escala real (pisos de 2,80 m): a la izquierda los departamentos
+  // (macizo, con ventanas que se encienden con el consumo) y a la derecha la
+  // caja de escalera, hueca y caminable (vista «Caminar»): puerta en la
+  // fachada, dos tramos por piso con sus descansos y la caseta en la azotea.
   const floors = 5;
-  const FH = 0.72;
+  const FH = 2.8;
   const BH = floors * FH;
-  const W = Math.max(5.6, 3.6 + 0.9 * n);
-  const DP = 2.8;
+  const We = Math.max(5.6, 3.6 + 0.9 * n); // ancho de azotea que ocupan los equipos
+  const DP = 6;
+  const CW = 2.8; // caja de escalera
+  const cx0 = We + 0.3;
+  const W = cx0 + CW;
+  const WT = 0.15; // muros de la caja
   const steel = mat(0xb8c0c8, { metalness: 0.6, roughness: 0.35 });
   const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
   const conduitM = mat(0x5f6670, { roughness: 0.6 });
-  // Edificio: fachada con ventanas que se encienden con el consumo, ingreso y parapeto.
-  const bldg = box(W, BH, DP, mat(0xd9dee4, { roughness: 0.85 }));
-  bldg.position.set(W / 2, BH / 2, 0);
+  const wallM = mat(0xd9dee4, { roughness: 0.85 });
+  const bldg = box(cx0, BH, DP, wallM);
+  bldg.position.set(cx0 / 2, BH / 2, 0);
   g.add(bldg);
   const winM = mat(0x2a2e33, { emissive: 0x000000 });
-  const cols = Math.floor((W - 0.6) / 0.62);
+  const cols = Math.max(1, Math.floor((cx0 - 0.6) / 1.9));
+  const gapW = (cx0 - cols * 1.2) / (cols + 1);
   for (let f = 0; f < floors; f++)
     for (let c = 0; c < cols; c++) {
-      if (f === 0 && c === Math.floor(cols / 2)) continue;
-      const w = box(0.34, 0.4, 0.02, winM);
-      w.position.set(0.5 + c * 0.62 + 0.17, f * FH + 0.36, DP / 2 + 0.01);
+      const w = box(1.2, 1.3, 0.02, winM);
+      w.position.set(gapW + c * (1.2 + gapW) + 0.6, f * FH + 1.5, DP / 2 + 0.01);
       g.add(w);
     }
-  const doorB = box(0.5, 0.6, 0.02, mat(0x3a4048));
-  doorB.position.set(0.5 + Math.floor(cols / 2) * 0.62 + 0.17, 0.3, DP / 2 + 0.01);
-  g.add(doorB);
   for (let f = 1; f < floors; f++) {
-    const slabLine = box(W + 0.04, 0.05, DP + 0.04, mat(0xc4cad1));
-    slabLine.position.set(W / 2, f * FH, 0);
+    const slabLine = box(cx0 + 0.04, 0.12, DP + 0.04, mat(0xc4cad1));
+    slabLine.position.set(cx0 / 2, f * FH, 0);
     g.add(slabLine);
   }
+  // Caja de escalera: muros (vistos por dentro y por fuera), puerta de calle y caseta.
+  const coreM = mat(0xe4e7eb, { roughness: 0.9, side: THREE.DoubleSide });
+  const CH = BH + 2.7; // con la caseta
+  const wall = (w, h, d, x, y, z, m = coreM) => {
+    const o = box(w, h, d, m);
+    o.position.set(x, y, z);
+    g.add(o);
+    return o;
+  };
+  const doorX = cx0 + CW / 2; // puerta de calle, al centro de la caja
+  const DW = 1.1;
+  const DH = 2.2;
+  wall(WT, CH, DP, W - WT / 2, CH / 2, 0); // derecha
+  wall(CW, CH, WT, cx0 + CW / 2, CH / 2, -DP / 2 + WT / 2); // fondo
+  // Fachada de la caja con la puerta abajo.
+  const fz = DP / 2 - WT / 2;
+  wall(doorX - DW / 2 - cx0, CH, WT, (cx0 + doorX - DW / 2) / 2, CH / 2, fz);
+  wall(W - doorX - DW / 2, CH, WT, (W + doorX + DW / 2) / 2, CH / 2, fz);
+  wall(DW, CH - DH, WT, doorX, DH + (CH - DH) / 2, fz);
+  const frameM = mat(0x3a4048, { metalness: 0.4 });
+  wall(DW + 0.12, 0.08, WT + 0.04, doorX, DH + 0.04, fz, frameM);
+  const sign = label("Escalera · azotea");
+  sign.position.set(doorX, DH + 0.5, DP / 2 + 0.2);
+  g.add(sign);
+  // Techo de la caseta y su puerta hacia la azotea (muro izquierdo, en el descanso de adelante).
+  wall(CW + 0.1, 0.15, DP, cx0 + CW / 2, CH + 0.075, 0, mat(0xc4cad1, { emissive: 0x34373b }));
+  const roofDoor = { z0: 1.75, z1: 2.75, h: BH + 0.04 + 2.1 };
+  // Muro izquierdo (lado departamentos): entero hasta la azotea; en la caseta, con el vano de la puerta.
+  wall(WT, BH + 0.04, DP, cx0 + WT / 2, (BH + 0.04) / 2, 0);
+  const capH = CH - (BH + 0.04);
+  const zc = (roofDoor.z0 + roofDoor.z1) / 2;
+  wall(WT, capH, roofDoor.z0 + DP / 2, cx0 + WT / 2, BH + 0.04 + capH / 2, (-DP / 2 + roofDoor.z0) / 2);
+  wall(WT, capH, DP / 2 - roofDoor.z1, cx0 + WT / 2, BH + 0.04 + capH / 2, (roofDoor.z1 + DP / 2) / 2);
+  wall(WT, CH - roofDoor.h, roofDoor.z1 - roofDoor.z0, cx0 + WT / 2, roofDoor.h + (CH - roofDoor.h) / 2, zc);
+  const rSign = label("Escalera");
+  rSign.position.set(cx0 - 0.1, roofDoor.h + 0.35, zc);
+  g.add(rSign);
+  // Escalera: por piso, tramo A (mitad izquierda) sube hacia el fondo y tramo
+  // B (mitad derecha) vuelve hacia adelante; descansos atrás y adelante.
+  const inX0 = cx0 + WT;
+  const inX1 = W - WT;
+  const midX = (inX0 + inX1) / 2;
+  const LZ = 1.4; // los tramos van de z = +LZ a z = −LZ
+  const zB = -DP / 2 + WT; // fondo interior
+  const zF = DP / 2 - WT; // frente interior
+  // Con un poco de luz propia: bajo las losas la luz del cielo no llega y se verían negras.
+  const stepM = mat(0xb9bfc6, { roughness: 0.9, emissive: 0x2a2d31 });
+  const slabM = mat(0xaab1b9, { roughness: 0.9, emissive: 0x34373b });
+  const railM = mat(0x5b6570, { metalness: 0.5 });
+  const NS = 8;
+  const rise = FH / 2 / NS;
+  const tread = (2 * LZ) / NS;
+  for (let f = 0; f < floors; f++) {
+    const y0 = f * FH;
+    for (let k = 0; k < NS; k++) {
+      // Tramo A: de adelante (z = +LZ) hacia el fondo.
+      const sa = box(midX - 0.05 - inX0, rise * (k + 1), tread, stepM);
+      sa.position.set((inX0 + midX - 0.05) / 2, y0 + (rise * (k + 1)) / 2, LZ - tread * (k + 0.5));
+      // Tramo B: del fondo hacia adelante, sobre el descanso de atrás.
+      const sb = box(inX1 - midX - 0.05, rise * (k + 1), tread, stepM);
+      sb.position.set((midX + 0.05 + inX1) / 2, y0 + FH / 2 + (rise * (k + 1)) / 2, -LZ + tread * (k + 0.5));
+      g.add(sa, sb);
+    }
+    // Losas inclinadas bajo cada tramo (se ven desde el tramo de abajo).
+    for (const [x0, x1, ya, yb] of [[inX0, midX - 0.05, y0, y0 + FH / 2], [midX + 0.05, inX1, y0 + FH / 2, y0 + FH]]) {
+      const L = Math.hypot(2 * LZ, FH / 2);
+      const sl = box(x1 - x0, 0.12, L, slabM);
+      sl.position.set((x0 + x1) / 2, (ya + yb) / 2 - 0.12, 0);
+      sl.rotation.x = (x0 === inX0 ? 1 : -1) * Math.atan2(FH / 2, 2 * LZ);
+      g.add(sl);
+    }
+    // Descanso de atrás (medio piso) y de adelante (piso siguiente).
+    wall(inX1 - inX0, 0.15, -LZ - zB, (inX0 + inX1) / 2, y0 + FH / 2 - 0.075, (zB - LZ) / 2, slabM);
+    wall(inX1 - inX0, 0.15, zF - LZ, (inX0 + inX1) / 2, y0 + FH - 0.075 + (f === floors - 1 ? 0.04 : 0), (zF + LZ) / 2, slabM);
+    // Baranda entre los tramos, con sus parantes en los descansos.
+    const ang = Math.atan2(FH / 2, 2 * LZ);
+    for (const [yc, sg] of [[y0 + FH / 4 + 0.9, 1], [y0 + (3 * FH) / 4 + 0.9, -1]]) {
+      const rl = box(0.04, 0.04, Math.hypot(2 * LZ, FH / 2), railM);
+      rl.position.set(midX, yc, 0);
+      rl.rotation.x = sg * ang;
+      g.add(rl);
+    }
+    const p1 = box(0.06, 1.0, 0.06, railM);
+    p1.position.set(midX, y0 + FH / 2 + 0.5, -LZ);
+    const p2 = box(0.06, 1.0, 0.06, railM);
+    p2.position.set(midX, y0 + FH + 0.5, LZ);
+    g.add(p1, p2);
+    // Puerta del departamento en cada descanso de adelante (no se entra).
+    if (f + 1 < floors) {
+      const dd = box(0.04, 2.1, 0.95, mat(0x8a5a35, { roughness: 0.7 }));
+      dd.position.set(inX0 + 0.02, (f + 1) * FH + 1.05, (zF + LZ) / 2);
+      const num = label(`Piso ${f + 2}`);
+      num.position.set(inX0 + 0.1, (f + 1) * FH + 2.4, (zF + LZ) / 2);
+      g.add(dd, num);
+    }
+  }
+  // Puerta del departamento del primer piso, junto al ingreso.
+  const dd1 = box(0.04, 2.1, 0.95, mat(0x8a5a35, { roughness: 0.7 }));
+  dd1.position.set(inX0 + 0.02, 1.05, (zF + LZ) / 2);
+  g.add(dd1);
   const roofM = mat(0x8e959d, { roughness: 0.95 });
-  const roof = box(W, 0.04, DP, roofM);
-  roof.position.set(W / 2, BH + 0.02, 0);
+  const roof = box(cx0, 0.04, DP, roofM);
+  roof.position.set(cx0 / 2, BH + 0.02, 0);
   g.add(roof);
   for (const [w, d, x, z] of [
-    [W, 0.08, W / 2, DP / 2 - 0.04],
-    [W, 0.08, W / 2, -DP / 2 + 0.04],
+    [cx0, 0.08, cx0 / 2, DP / 2 - 0.04],
+    [cx0, 0.08, cx0 / 2, -DP / 2 + 0.04],
     [0.08, DP, 0.04, 0],
-    [0.08, DP, W - 0.04, 0],
   ]) {
-    const par = box(w, 0.22, d, mat(0xc4cad1));
-    par.position.set(x, BH + 0.11, z);
+    const par = box(w, 1.0, d, mat(0xc4cad1));
+    par.position.set(x, BH + 0.5, z);
     g.add(par);
   }
   const top = new THREE.Group();
@@ -3833,7 +3939,7 @@ function buildBuilding(p, spec = { devices: [] }) {
     dv.position.set(x, 0.86, zd);
     top.add(sv, cv, dv);
     const gl = ep.gland;
-    return { id, rotor, fan: ep.fan, suc, dis, x, box: [x + gl[0] + 0.02, gl[1], pz + gl[2]] };
+    return { id, rotor, fan: ep.fan, suc, dis, x, grp: ep.group, box: [x + gl[0] + 0.02, gl[1], pz + gl[2]] };
   });
   // Colector de succión desde el pie del tanque, de descarga hasta el hidroneumático y la bajada.
   const xEnd = px0 + (n - 1) * 0.9;
@@ -3842,7 +3948,7 @@ function buildBuilding(p, spec = { devices: [] }) {
   const bajF = flowMat(0x2f6fb5, 0x9fd8ff, { metalness: 0.3 });
   top.add(flowRun([[tank ? tx + 0.55 : px0 - 0.4, ay, -0.75], [xEnd + 0.15, ay, -0.75]], 0.05, sucF));
   const hx = xEnd + 0.75;
-  const downX = W - 0.25;
+  const downX = We - 0.25;
   top.add(flowRun([[px0 - 0.15, 1.05, pz - 0.16], [downX, 1.05, pz - 0.16], [downX, 1.05, DP / 2 + 0.12]], 0.05, disF));
   const hydro = cyl(0.17, 0.6, mat(0x3a7bd5, { metalness: 0.3, roughness: 0.4 }), 28);
   hydro.position.set(hx, 0.5, -0.6);
@@ -3940,7 +4046,7 @@ function buildBuilding(p, spec = { devices: [] }) {
 
   // Tablero en la azotea, adelante a la derecha, con canalizaciones a los motores.
   const panel = buildPanel(spec);
-  const cx = Math.min(W - 0.3 - panel.W / 2, hx + 0.2 + panel.W / 2);
+  const cx = Math.min(We - 0.3 - panel.W / 2, hx + 0.2 + panel.W / 2);
   const cz = DP / 2 - 1.05;
   panel.group.position.set(cx, 0, cz);
   top.add(panel.group);
@@ -3957,8 +4063,54 @@ function buildBuilding(p, spec = { devices: [] }) {
   top.add(tag);
   const height = BH + 1.6;
   const flows = [sucF, disF, bajF, ...pumps.flatMap((pm) => [pm.suc, pm.dis]), ...(refill ? [refill.flow] : [])];
+  g.updateMatrixWorld(true);
+  const obstacles = [panel.group, tank?.group, skid, hydro, hfoot, ...pumps.map((pm) => pm.grp)].filter(Boolean).map((o) => {
+    const b = new THREE.Box3().setFromObject(o);
+    return [b.min.x, b.max.x, b.min.z, b.max.z];
+  });
   bakeStatic(g, [panel.group, tank?.group, gg, ...dyn, ...pumps.flatMap((pm) => [pm.rotor, pm.fan])], new Set([winM, pipeM, ...flows.map((f) => f.mat)]));
-  return { group: g, pumps, gauge: gg, windows: winM, pipes: pipeM, sucF, disF, bajF, floatRig, refill, ptRig, panel, tank, tankId: tankDev?.id ?? null, height, roofY: BH + 0.04, size: [W, DP] };
+  // Lugares por donde se camina (vista «Caminar», scene3d-caminar.js), en
+  // coordenadas del edificio: rectángulos con su altura (fija o en rampa en
+  // los tramos de escalera). Fuera de la planta del edificio, el suelo.
+  const R = 0.22; // radio del cuerpo
+  const RY = BH + 0.04;
+  const rects = [{ x0: doorX - DW / 2 + R, x1: doorX + DW / 2 - R, z0: zF - 0.4, z1: DP / 2 + 0.6, y: 0 }];
+  for (let f = 0; f <= floors; f++) {
+    const y0 = f * FH;
+    rects.push({ x0: inX0 + R, x1: inX1 - R, z0: LZ, z1: zF - R, y: f === floors ? RY : y0 });
+    if (f === floors) break;
+    rects.push({ x0: inX0 + R, x1: midX - 0.05 - R, z0: -LZ, z1: LZ, y: (x, z) => y0 + ((LZ - z) / (2 * LZ)) * (FH / 2) });
+    rects.push({ x0: inX0 + R, x1: inX1 - R, z0: zB + R, z1: -LZ, y: y0 + FH / 2 });
+    rects.push({ x0: midX + 0.05 + R, x1: inX1 - R, z0: -LZ, z1: LZ, y: (x, z) => y0 + FH / 2 + ((z + LZ) / (2 * LZ)) * (FH / 2) });
+  }
+  rects.push({ x0: cx0 - 0.6, x1: inX0 + R + 0.05, z0: roofDoor.z0 + R, z1: roofDoor.z1 - R, y: RY });
+  rects.push({ x0: 0.08 + R, x1: cx0 - R, z0: -DP / 2 + 0.08 + R, z1: DP / 2 - 0.08 - R, y: RY, roof: true });
+  const walk = {
+    r: R,
+    footprint: [-R, W + R, -DP / 2 - R, DP / 2 + R],
+    rects,
+    roofY: RY,
+    spawn: { x: doorX, z: DP / 2 + 7, yaw: 0 },
+    // Equipos de la azotea que no se atraviesan (cajas en planta, en coordenadas del edificio).
+    obstacles,
+    door: { x: doorX, zIn: zF - 0.5 },
+    core: { x0: cx0, zF },
+    roofDoor,
+    // Recorrido de la puerta a la azotea (pruebas): puntos x, z en orden.
+    route: [
+      [doorX, DP / 2 + 2],
+      [doorX, (LZ + zF) / 2],
+      ...Array.from({ length: floors }, () => [
+        [(inX0 + midX) / 2, LZ - 0.05],
+        [(inX0 + midX) / 2, (zB - LZ) / 2],
+        [(midX + inX1) / 2, (zB - LZ) / 2],
+        [(midX + inX1) / 2, (LZ + zF) / 2],
+      ]).flat(),
+      [inX0 + 0.3, (roofDoor.z0 + roofDoor.z1) / 2],
+      [cx0 - 0.8, (roofDoor.z0 + roofDoor.z1) / 2],
+    ],
+  };
+  return { group: g, pumps, gauge: gg, windows: winM, pipes: pipeM, sucF, disF, bajF, floatRig, refill, ptRig, panel, tank, tankId: tankDev?.id ?? null, height, roofY: BH + 0.04, size: [W, DP], walk };
 }
 
 /** Montacargas a escala 1:2: pozo de perfiles, cabina con su carga, losas y puertas de piso, máquina arriba. */
@@ -4573,7 +4725,8 @@ function frame(now) {
     }
   }
   orientProbes();
-  V.controls.update();
+  // Caminando (primera persona) la cámara la mueve el caminante, no la órbita.
+  if (!V.walk?.update()) V.controls.update();
   V.renderer.render(V.scene, V.camera);
   // Puntas del multímetro: encima de todo, con su propia profundidad.
   if (V.overlay && V.diagMarks && (V.diagMarks.red.visible || V.diagMarks.black.visible || V.diagMarks.ring.visible)) {
@@ -4586,6 +4739,14 @@ function frame(now) {
 }
 
 window.Jwsim3D = {
+  /** Vista «Caminar» (primera persona en el edificio del bombeo); ver scene3d-caminar.js. */
+  get walk() {
+    return V.walk;
+  },
+  /** Para pruebas: posición de la cámara [x, y, z]. */
+  cameraPos() {
+    return V.camera ? V.camera.position.toArray() : null;
+  },
   /** Para pruebas: coloca la cámara (posición y objetivo en metros). */
   camera(pos, target) {
     if (!V.ready) return;
