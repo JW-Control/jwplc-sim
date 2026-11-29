@@ -77,7 +77,7 @@ export const PIECES = {
  */
 export const CATALOG = [
   { cat: "Transporte", items: [{ name: "Cinta transportadora", type: "jwsim/conveyor" }, { name: "Alimentador de piezas", type: "jwsim/feeder" }, { name: "Caja de llegada", type: "jwsim/bin" }, { name: "Montacargas", type: "jwsim/lift" }, { name: "Puerta automática", type: "jwsim/door" }] },
-  { cat: "Fluidos", items: [{ name: "Tanque", type: "jwsim/tank" }, { name: "Filtro de arena", type: "jwsim/sand-filter" }, { name: "Dosificador de cloro", type: "jwsim/chlorinator" }, { name: "Electroválvula de agua", type: "jwsim/water-valve" }, { name: "Fermentador", type: "jwsim/fermentador" }] },
+  { cat: "Fluidos", items: [{ name: "Tanque", type: "jwsim/tank" }, { name: "Tubería con bomba (tanque a tanque)", tool: "pipe" }, { name: "Filtro de arena", type: "jwsim/sand-filter" }, { name: "Dosificador de cloro", type: "jwsim/chlorinator" }, { name: "Electroválvula de agua", type: "jwsim/water-valve" }, { name: "Fermentador", type: "jwsim/fermentador" }] },
   { cat: "Neumática", items: [{ name: "Cilindro con válvula 5/2 biestable", type: "jwsim/solenoid-valve-2" }, { name: "Cilindro con válvula 5/2 monoestable", type: "jwsim/solenoid-valve" }, { name: "Compresor", type: "jwsim/compressor" }, { name: "Unidad de mantenimiento FR", type: "jwsim/service-unit" }] },
   { cat: "Motores y avisos", items: [{ name: "Motor trifásico", type: "jwsim/motor-3ph" }, { name: "Motor monofásico", type: "jwsim/motor-1ph" }, { name: "Motor de 2 velocidades", type: "jwsim/motor-2v" }, { name: "Sirena", type: "jwsim/buzzer" }] },
   { cat: "Sensores", items: [{ name: "Final de carrera", sensor: "limit" }, { name: "Sensor inductivo", sensor: "inductive" }, { name: "Fotocelda", sensor: "photo" }, { name: "Sensor de nivel", sensor: "level" }] },
@@ -249,10 +249,10 @@ export function setupArmar(ctx) {
       html += `<div class="vb-cat-name">${esc(c.cat)}</div>`;
       for (const it of items) {
         n++;
-        const key = it.type ? `type:${it.type}` : it.piece ? `piece:${it.piece}` : it.sensor ? `sensor:${it.sensor}` : "";
+        const key = it.type ? `type:${it.type}` : it.piece ? `piece:${it.piece}` : it.sensor ? `sensor:${it.sensor}` : it.tool ? `tool:${it.tool}` : "";
         html += it.soon
           ? `<div class="vb-item soon" title="Llega con los anclajes de sensores">${esc(it.name)}<span>Pronto</span></div>`
-          : `<div class="vb-item${A.armed === key ? " armed" : ""}" draggable="true" data-key="${esc(key)}" title="${it.sensor ? `Suéltelo sobre ${SENSOR_HOSTS[it.sensor]}` : "Arrastre a la planta, o clic y luego clic en el piso"}">${esc(it.name)}${it.type || it.sensor ? `<span class="vb-io">E/S</span>` : ""}</div>`;
+          : `<div class="vb-item${A.armed === key ? " armed" : ""}" draggable="true" data-key="${esc(key)}" title="${it.sensor ? `Suéltelo sobre ${SENSOR_HOSTS[it.sensor]}` : it.tool ? "Clic aquí, luego clic en el tanque de origen y en el de destino" : "Arrastre a la planta, o clic y luego clic en el piso"}">${esc(it.name)}${it.type || it.sensor || it.tool ? `<span class="vb-io">E/S</span>` : ""}</div>`;
       }
     }
     $("vb-list").innerHTML = html || `<div class="vb-empty">Nada con ese nombre.</div>`;
@@ -517,10 +517,59 @@ export function setupArmar(ctx) {
     return null;
   }
 
+  /**
+   * Tubería con bomba de un tanque a otro (dos clics: origen y destino). La
+   * bomba del destino succiona del origen: destino.bomba = M.running y
+   * destino.desde = origen; el origen descuenta lo bombeado con
+   * origen.extraccion = destino.caudalEntrada. Si el destino ya tiene un motor
+   * como bomba, se usa ese; si no, se crea uno (sin cablear).
+   */
+  async function pipeTool(key, e) {
+    const g = e ? pickArm(e) : null;
+    const id = g?.userData.arm.kind === "dev" ? g.userData.arm.id : null;
+    const spec = Sc().specForView();
+    const d = id ? spec.devices.find((q) => q.id === id) : null;
+    const rearm = () => {
+      A.armed = key;
+      host.classList.add("poniendo");
+      paintList();
+    };
+    if (d?.type !== "jwsim/tank") {
+      A.msg = A.pipeFrom ? `Haga clic en el tanque de destino (origen: ${A.pipeFrom}).` : "Haga clic en el tanque de origen y luego en el de destino.";
+      rearm();
+      return void paintProps();
+    }
+    if (!A.pipeFrom || A.pipeFrom === id) {
+      A.pipeFrom = id;
+      A.msg = `Origen: ${id}. Ahora haga clic en el tanque de destino.`;
+      rearm();
+      return void paintProps();
+    }
+    const from = A.pipeFrom;
+    A.pipeFrom = null;
+    const src = spec.devices.find((q) => q.id === from);
+    const busy = String(src?.params?.extraccion ?? "");
+    if (busy && !busy.startsWith(`${id}.`)) {
+      A.msg = `${from} ya entrega agua a otro equipo (${busy}). Quite esa conexión antes.`;
+      return void paintProps();
+    }
+    const cur = String(d.params?.bomba ?? "").split(".")[0];
+    const isMotor = cur && spec.devices.some((q) => q.id === cur && /\/motor/.test(q.type));
+    const pump = isMotor ? cur : await Sc().addPlant("jwsim/motor-3ph");
+    if (!pump) return;
+    Sc().setDeviceParam(id, "bomba", `${pump}.running`);
+    Sc().setDeviceParam(id, "desde", from);
+    Sc().setDeviceParam(from, "extraccion", `${id}.caudalEntrada`);
+    A.msg = `${from} → ${pump} → ${id}: la bomba ${pump} pasa agua de ${from} a ${id}. Cablee ${pump} en Esquema eléctrico.`;
+    ctx.refresh();
+    select({ kind: "dev", id });
+  }
+
   /** Crea lo del catálogo en (x, z): un equipo (también en el esquema) o una pieza de ambiente. */
   async function create(key, x, z, e) {
     if (running() || !key) return;
     const [kind, what] = key.split(":");
+    if (kind === "tool") return pipeTool(key, e);
     if (kind === "sensor") {
       const id = await anchorSensor(what, e);
       ctx.refresh();
@@ -668,6 +717,7 @@ export function setupArmar(ctx) {
     else if (e.key === "Delete" || e.key === "Supr") remove();
     else if (e.key === "Escape") {
       A.armed = null;
+      A.pipeFrom = null;
       host.classList.remove("poniendo");
       select(null);
       paintList();

@@ -171,3 +171,20 @@ test("cinta: con el inicio ocupado la pieza que llega espera su turno", () => {
   assert.equal(s.output("C1", "enCinta"), 2);
   assert.equal(s.output("C1", "espera"), 0);
 });
+
+test("tanque a tanque: la bomba pasa agua de T1 a T2 y se queda sin caudal con T1 vacío", () => {
+  const s = scene(
+    ["N:power-230vac", "S:pushbutton-no", "M1:motor",
+      { id: "T1", type: "jwsim/tank", params: { volumen: 100, consumo: 0, nivel0: 10, extraccion: "T2.caudalEntrada" } },
+      { id: "T2", type: "jwsim/tank", params: { volumen: 100, consumo: 0, nivel0: 0, bomba: "M1.running", caudal: 60, desde: "T1" } }],
+    ["N.L - S.13", "S.14 - M1.U1", "N.N - M1.U2"],
+  );
+  s.act("S", "press", true, ms(0));
+  // 10 L a 60 L/min: T1 se vacía en ~10 s y T2 recibe esos 10 L.
+  s.advanceTo(ms(5000));
+  assert.equal(s.output("T2", "caudalEntrada"), 60);
+  s.advanceTo(ms(20000));
+  assert.equal(s.output("T1", "vacio"), true);
+  assert.equal(s.output("T2", "caudalEntrada"), 0);
+  assert.ok(Math.abs(s.output("T2", "volumenL") - 10) < 0.6, `T2 = ${s.output("T2", "volumenL")}`);
+});

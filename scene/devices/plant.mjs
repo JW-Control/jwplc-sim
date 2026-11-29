@@ -290,11 +290,11 @@ function volumeOf(F, x) {
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const tank = {
   type: "jwsim/tank",
-  version: "1.1.0",
+  version: "1.2.0",
   name: "Tanque con bomba",
   category: "Planta",
   description:
-    "Tanque con modelo de balance de volumen discretizado. Forma (cilindro vertical u horizontal, rectangular, cono, prisma en V, cuarto de círculo o esfera): da el área de la sección a cada altura, así el nivel sube más rápido donde el tanque es angosto. Lo llena una bomba de la escena (parámetro Bomba, p. ej. M1.running o la velocidad de un variador) y lo vacían un consumo fijo y, con «Diámetro de la descarga», una descarga por gravedad (Torricelli: más caudal con más altura) que abre otra salida (p. ej. Y1.open de una electroválvula; vacía = siempre abierta). Se integra con RK4 al paso de discretización. El nivel (T1.nivel, fracción de la altura de 0 a 1) acciona los sensores de nivel con Desde/Hasta (p. ej. nivel alto: Desde 0,8 Hasta 1). Avisa si rebalsa o queda vacío.",
+    "Tanque con modelo de balance de volumen discretizado. Forma (cilindro vertical u horizontal, rectangular, cono, prisma en V, cuarto de círculo o esfera): da el área de la sección a cada altura, así el nivel sube más rápido donde el tanque es angosto. Lo llena una bomba de la escena (parámetro Bomba, p. ej. M1.running o la velocidad de un variador) y lo vacían un consumo fijo y, con «Diámetro de la descarga», una descarga por gravedad (Torricelli: más caudal con más altura) que abre otra salida (p. ej. Y1.open de una electroválvula; vacía = siempre abierta). Se integra con RK4 al paso de discretización. El nivel (T1.nivel, fracción de la altura de 0 a 1) acciona los sensores de nivel con Desde/Hasta (p. ej. nivel alto: Desde 0,8 Hasta 1). Avisa si rebalsa o queda vacío. Con «Recibe de» (otro tanque, p. ej. T1) la bomba succiona de ese tanque: no da caudal si el de origen está vacío (y el de origen descuenta lo bombeado con su «Extracción» = T2.caudalEntrada; en Planta 3D lo arma la herramienta «Tubería con bomba»).",
   parameters: [
     { id: "forma", label: "Forma", type: "enum", options: Object.keys(TANK_SHAPES), default: "cilindro vertical", design: true },
     { id: "volumen", label: "Capacidad", type: "number", default: 200, unit: "L" },
@@ -302,6 +302,7 @@ export const tank = {
     { id: "bomba", label: "Bomba", type: "string", default: "", hint: "dispositivo.salida de 0 a 1, p. ej. M1.running" },
     { id: "caudal", label: "Caudal de la bomba", type: "number", default: 40, unit: "L/min" },
     { id: "consumo", label: "Consumo fijo", type: "number", default: 15, unit: "L/min" },
+    { id: "desde", label: "Recibe de", type: "string", default: "", hint: "tanque del que succiona la bomba (p. ej. T1); vacío = toma de la red" },
     { id: "extraccion", label: "Extracción de otro equipo", type: "string", default: "", hint: "dispositivo.salida en L/min, p. ej. RED1.qBombas (las bombas que succionan de este tanque)" },
     { id: "salidaMm", label: "Diámetro de la descarga", type: "number", default: 0, unit: "mm", hint: "0 = sin descarga por gravedad" },
     { id: "valvula", label: "Válvula de descarga", type: "string", default: "", hint: "dispositivo.salida, p. ej. Y1.open (vacía: siempre abierta)" },
@@ -314,6 +315,7 @@ export const tank = {
     ...(p.bomba ? [{ id: "bomba", source: String(p.bomba) }] : []),
     ...(p.valvula ? [{ id: "valvula", source: String(p.valvula) }] : []),
     ...(p.extraccion ? [{ id: "extraccion", source: String(p.extraccion) }] : []),
+    ...(p.desde ? [{ id: "fuenteVacia", source: `${String(p.desde).split(".")[0]}.vacio` }] : []),
   ],
   create(ctx) {
     const p = ctx.params;
@@ -362,7 +364,8 @@ export const tank = {
         lastT = t;
         const valveSrc = p.valvula ? Math.max(0, Math.min(1, Math.abs(num(inp.values.valvula, 0)))) : 1;
         inp0 = {
-          pump: Math.max(0, Math.min(1, Math.abs(num(inp.values.bomba, 0)))),
+          // Succionando de otro tanque vacío, la bomba no da caudal.
+          pump: p.desde && isOn(inp.values.fuenteVacia) ? 0 : Math.max(0, Math.min(1, Math.abs(num(inp.values.bomba, 0)))),
           consumo: Math.max(0, num(inp.actions.consumo ?? p.consumo, 15)) + (p.extraccion ? Math.max(0, num(inp.values.extraccion, 0)) : 0),
           valve: aOut > 0 ? valveSrc : 0,
         };

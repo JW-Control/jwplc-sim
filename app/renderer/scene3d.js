@@ -574,7 +574,7 @@ function buildTank(p, spec) {
   g.add(shell, water, base, rim, ep.group, holder, pipe, pipeTop);
   // Radio de la pared a una altura relativa (0 = fondo, 1 = borde), para montar sensores.
   const wallR = (k) => rb + (R - rb) * Math.max(0, Math.min(1, k));
-  return { group: g, water, impeller, H, R, cone, wallR, size: [2 * R + 0.8, 2 * R] };
+  return { group: g, water, impeller, fan: ep.fan, H, R, cone, wallR, size: [2 * R + 0.8, 2 * R] };
 }
 
 function buildDoor(p) {
@@ -1212,6 +1212,33 @@ function resize() {
 function processPipes(plant) {
   const fieldOf = (ref) => V.field.find((f) => f.id === String(ref ?? "").split(".")[0])?.m;
   const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
+  // Tanque a tanque («Recibe de»): succión desde el pie del tanque de origen,
+  // con su llave, hasta la boca de la bomba del destino; bandas de flujo
+  // mientras esa bomba da caudal.
+  V.pipeFlows = [];
+  for (const d of plant.filter((q) => q.type === "jwsim/tank" && q.params?.desde)) {
+    const src = V.objects.get(String(d.params.desde).split(".")[0]);
+    const dst = V.objects.get(d.id);
+    if (src?.type !== "jwsim/tank" || !dst) continue;
+    const sm = src.model;
+    const dm = dst.model;
+    sm.group.updateMatrixWorld(true);
+    dm.group.updateMatrixWorld(true);
+    const px = dm.R + 0.5;
+    const y = 0.3;
+    const suc = dm.group.localToWorld(new THREE.Vector3(px, y, 0.12 - 0.33 * 0.85));
+    const near = dm.group.localToWorld(new THREE.Vector3(px, y, 0.12 - 0.75));
+    const S = sm.group.getWorldPosition(new THREE.Vector3());
+    const dir = new THREE.Vector3(near.x - S.x, 0, near.z - S.z).normalize();
+    const out = S.clone().addScaledVector(dir, sm.R + 0.06);
+    const fm = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
+    V.root.add(flowRun([[out.x, y, out.z], [near.x, y, out.z], [near.x, y, near.z], [suc.x, y, suc.z]], 0.035, fm));
+    const valve = gateValve(0.035);
+    valve.rotation.z = Math.PI / 2;
+    valve.position.set(out.x + Math.sign(near.x - out.x || 1) * 0.18, y, out.z);
+    V.root.add(valve);
+    V.pipeFlows.push({ fm, id: d.id });
+  }
   for (const d of plant.filter((q) => q.type === "jwsim/sand-filter")) {
     const F = V.objects.get(d.id).model.group.position;
     const pm = fieldOf(d.params?.bomba);
@@ -4381,6 +4408,7 @@ function frame(now) {
   const running = !!window.JwsimScene?.isRunning?.();
   // Tiempo simulado desde la última instantánea (extrapolación).
   const dt = running ? Math.min(0.2, ((performance.now() - V.snapWall) / 1000) * V.simRate) : 0;
+  for (const pf of V.pipeFlows ?? []) flow(pf.fm, Number(outOf(pf.id).caudalEntrada ?? 0) > 0 ? 0.45 : 0, 1 / 60);
   for (const [id, o] of V.objects) {
     const out = outOf(id);
     const m = o.model;
@@ -4401,7 +4429,10 @@ function frame(now) {
       m.water.scale.y = lvl * m.H;
       m.water.position.y = 0.2 + (lvl * m.H) / 2;
       if (m.cone) m.water.scale.x = m.water.scale.z = 0.23 + 0.77 * lvl;
-      if (out.bombeando) m.impeller.rotation.x += 0.4;
+      if (out.bombeando) {
+        m.impeller.rotation.x += 0.2;
+        if (m.fan) m.fan.rotation.z += 0.2;
+      }
       m.water.material.color.setHex(out.rebalse ? COL.warn : COL.water);
     } else if (o.type === "jwsim/door") {
       const pos = Math.max(0, Math.min(1, Number(out.posicionPct ?? 0) / 100));

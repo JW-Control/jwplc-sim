@@ -12,6 +12,8 @@
 //   FLUJO     cinta nueva con un alimentador antes de su inicio y una caja de
 //             llegada tras su final: quedan unidos por lugar; una fotocelda
 //             en la caja detecta «caja llena»
+//   TUBERIA   «Tubería con bomba» de T1 a un tanque nuevo: el destino recibe de
+//             T1 con una bomba nueva y T1 descuenta lo bombeado
 //   ENCADENAR una cinta nueva con su inicio en el final de C1 recibe sus
 //             piezas («Recibe de» = C1, sacado de la geometría)
 //   CATALOGO  equipos de campo nuevos del catálogo (fermentador, PC, motor de
@@ -148,6 +150,31 @@ try {
     criteria.FLUJO.ok &&= fx.added[0]?.params?.source === `${biNow.id}.llena`;
   }
   log(`FLUJO ${JSON.stringify(criteria.FLUJO)}`);
+
+  stage = "TUBERIA";
+  // Tanque nuevo y «Tubería con bomba» de T1 a ese tanque: clic en el origen
+  // y en el destino; la bomba nueva pasa el agua.
+  const tq = await putAt("Tanque", 9, -3);
+  const p0 = await spec();
+  const clickOn = async (id, p) => {
+    const xy = await t(([id, p]) => window.Jwsim3D.localScreen(id, p), [id, p]);
+    await win.mouse.click(xy[0], xy[1]);
+    await sleep(1200);
+  };
+  await win.click('#vb-list .vb-item:has-text("Tubería con bomba")');
+  await sleep(150);
+  await clickOn("T1", [0, 1.0, 0]);
+  const msg1 = await t(() => document.querySelector("#vb-props .vb-hint")?.textContent ?? "");
+  if (tq.nd) await clickOn(tq.nd.id, [0, 1.0, 0]);
+  const p1 = await spec();
+  const t2 = tq.nd && p1.devices.find((d) => d.id === tq.nd.id);
+  const t1 = p1.devices.find((d) => d.id === "T1");
+  const mot = newOnes(p0, p1).find((d) => /motor/.test(d.type));
+  criteria.TUBERIA = {
+    ok: !!t2 && t2.params?.desde === "T1" && !!mot && t2.params?.bomba === `${mot.id}.running` && t1?.params?.extraccion === `${t2.id}.caudalEntrada` && /Origen: T1/.test(msg1),
+    destino: t2?.id, bomba: mot?.id, t2: t2?.params, t1Extraccion: t1?.params?.extraccion, msg1,
+  };
+  log(`TUBERIA ${JSON.stringify(criteria.TUBERIA)}`);
 
   stage = "CATALOGO";
   // Equipos de campo nuevos en el catálogo: quedan donde se sueltan.

@@ -818,6 +818,20 @@ que llega espera (`C1.espera`). Prueba: criterio FLUJO de
 `app/tests/e2e-3d-sensores.mjs` y «alimentador → cinta → caja» en
 `scene/tests/plant.test.mjs`.
 
+**Tubería con bomba de tanque a tanque** (herramienta de Armar, en Fluidos).
+Primero se hace clic en el tanque de origen y después en el de destino. La
+herramienta deja:
+
+- en el destino, `bomba` = `M.running` (el motor que ya tenía, o uno nuevo sin
+  cablear) y `desde` = origen;
+- en el origen, `extraccion` = `<destino>.caudalEntrada`.
+
+En la simulación (tanque 1.2.0), la bomba no da caudal si el tanque de origen
+está vacío. En 3D se dibuja la succión desde el pie del origen, con su llave,
+hasta la boca de la bomba del destino, con bandas de flujo mientras bombea.
+Pruebas: «tanque a tanque» en `scene/tests/plant.test.mjs` y el criterio
+TUBERIA de `app/tests/e2e-3d-sensores.mjs`.
+
 Pruebas: `scene/tests/plant.test.mjs` y `app/tests/e2e-g8-3d.mjs` con el
 proyecto `tests/projects/planta-3d` (cinta con marcha y parada, cilindro al
 llegar la pieza, bomba entre nivel bajo y alto, puerta con fotocelda).
