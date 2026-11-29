@@ -80,10 +80,18 @@ export const CATALOG = [
   { cat: "Fluidos", items: [{ name: "Tanque", type: "jwsim/tank" }, { name: "Filtro de arena", type: "jwsim/sand-filter" }, { name: "Dosificador de cloro", type: "jwsim/chlorinator" }, { name: "Electroválvula de agua", type: "jwsim/water-valve" }] },
   { cat: "Neumática", items: [{ name: "Cilindro con válvula 5/2 biestable", type: "jwsim/solenoid-valve-2" }, { name: "Cilindro con válvula 5/2 monoestable", type: "jwsim/solenoid-valve" }, { name: "Compresor", type: "jwsim/compressor" }, { name: "Unidad de mantenimiento FR", type: "jwsim/service-unit" }] },
   { cat: "Motores y avisos", items: [{ name: "Motor trifásico", type: "jwsim/motor-3ph" }, { name: "Sirena", type: "jwsim/buzzer" }] },
-  { cat: "Sensores", items: [{ name: "Final de carrera", soon: true }, { name: "Sensor inductivo", soon: true }, { name: "Fotocelda", soon: true }, { name: "Sensor de nivel", soon: true }] },
+  { cat: "Sensores", items: [{ name: "Final de carrera", sensor: "limit" }, { name: "Sensor inductivo", sensor: "inductive" }, { name: "Fotocelda", sensor: "photo" }, { name: "Sensor de nivel", sensor: "level" }] },
   { cat: "Estructura", items: ["plataforma", "escalera", "baranda", "cerco", "poste"].map((k) => ({ name: PIECES[k].name, piece: k })) },
   { cat: "Ambiente", items: ["piso", "franja", "paso", "caja", "pallet"].map((k) => ({ name: PIECES[k].name, piece: k })) },
 ];
+
+/** Dónde se ancla cada sensor del catálogo. */
+const SENSOR_HOSTS = {
+  limit: "una cinta, un cilindro o una puerta",
+  inductive: "una cinta, un cilindro o una puerta",
+  photo: "una cinta o una puerta",
+  level: "un tanque",
+};
 
 /** Nombres de las medidas en el panel de propiedades. */
 const DIMS = { ancho: "Ancho (m)", largo: "Largo (m)", alto: "Alto (m)" };
@@ -239,10 +247,10 @@ export function setupArmar(ctx) {
       html += `<div class="vb-cat-name">${esc(c.cat)}</div>`;
       for (const it of items) {
         n++;
-        const key = it.type ? `type:${it.type}` : it.piece ? `piece:${it.piece}` : "";
+        const key = it.type ? `type:${it.type}` : it.piece ? `piece:${it.piece}` : it.sensor ? `sensor:${it.sensor}` : "";
         html += it.soon
           ? `<div class="vb-item soon" title="Llega con los anclajes de sensores">${esc(it.name)}<span>Pronto</span></div>`
-          : `<div class="vb-item${A.armed === key ? " armed" : ""}" draggable="true" data-key="${esc(key)}" title="Arrastre a la planta, o clic y luego clic en el piso">${esc(it.name)}${it.type ? `<span class="vb-io">E/S</span>` : ""}</div>`;
+          : `<div class="vb-item${A.armed === key ? " armed" : ""}" draggable="true" data-key="${esc(key)}" title="${it.sensor ? `Suéltelo sobre ${SENSOR_HOSTS[it.sensor]}` : "Arrastre a la planta, o clic y luego clic en el piso"}">${esc(it.name)}${it.type || it.sensor ? `<span class="vb-io">E/S</span>` : ""}</div>`;
       }
     }
     $("vb-list").innerHTML = html || `<div class="vb-empty">Nada con ese nombre.</div>`;
@@ -253,7 +261,7 @@ export function setupArmar(ctx) {
     const box = $("vb-props");
     const s = A.sel;
     if (!s) {
-      box.innerHTML = `<div class="vb-hint">Arrastre una pieza para moverla. R gira 90°, Supr la quita, Esc suelta.</div>`;
+      box.innerHTML = A.msg ? `<div class="vb-hint vb-warn">${esc(A.msg)}</div>` : `<div class="vb-hint">Arrastre una pieza para moverla. R gira 90°, Supr la quita, Esc suelta. Los sensores se sueltan sobre el equipo que detectan.</div>`;
       return;
     }
     const spec = Sc().specForView();
@@ -269,7 +277,7 @@ export function setupArmar(ctx) {
       html += `<div class="vb-sel">Tablero</div><div class="vb-hint">Sus equipos se editan en el esquema.</div>`;
     } else {
       const d = spec.devices.find((q) => q.id === s.id);
-      html += `<div class="vb-sel">${esc(s.id)} <small>${esc(d?.type?.split("/")[1] ?? "")}</small></div><div class="vb-hint">Equipo con E/S: se cablea y se configura en Esquema eléctrico.</div>`;
+      html += `<div class="vb-sel">${esc(s.id)} <small>${esc(d?.type?.split("/")[1] ?? "")}</small></div><div class="vb-hint">${A.msg ? esc(A.msg) : "Equipo con E/S: se cablea y se configura en Esquema eléctrico."}</div>`;
     }
     html += `<div class="vb-actions"><button type="button" data-act="rot">Girar 90° (R)</button>${s.kind === "panel" ? "" : `<button type="button" data-act="del">Quitar (Supr)</button>`}</div>`;
     box.innerHTML = html;
@@ -332,6 +340,7 @@ export function setupArmar(ctx) {
   }
 
   function select(s) {
+    if (!s || s.id !== A.host) A.msg = "";
     A.sel = s;
     if (A.helper) {
       A.helper.removeFromParent();
@@ -377,10 +386,82 @@ export function setupArmar(ctx) {
     else Sc().editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).filter((q) => q.id !== s.id) }));
   }
 
+  /**
+   * Ancla un sensor al equipo que detecta (como los «mounts» de Open Industry
+   * Project: el sensor se asienta en su anfitrión). Según dónde se suelte:
+   *   cinta    → punto A o B en ese lugar de la cinta (source C1.sensorA/B);
+   *   tanque   → nivel a esa altura (source T1.nivel, Desde = altura);
+   *   cilindro → final magnético en el extremo más cercano (sensor-cylinder);
+   *   puerta   → posición abierta/cerrada, o la fotocelda de paso.
+   * Devuelve el id del sensor creado o null (con el motivo en A.msg).
+   */
+  async function anchorSensor(what, e) {
+    A.msg = "";
+    const host = e ? pickArm(e) : null;
+    const hid = host?.userData.arm.kind === "dev" ? host.userData.arm.id : null;
+    const spec = Sc().specForView();
+    A.host = hid;
+    const hd = hid ? spec.devices.find((d) => d.id === hid) : null;
+    const t = hd?.type ?? "";
+    // Punto del clic en coordenadas del equipo.
+    setPtr(e);
+    const hit = host ? ray.intersectObject(host, true).find((h) => !h.object.userData?.isLabel) : null;
+    const lp = hit ? host.worldToLocal(hit.point.clone()) : null;
+    const sensors = spec.devices.filter((d) => /sensor|limit-switch/.test(d.type));
+    const srcOf = (d) => String(d.params?.source ?? "");
+    const make = async (type, params) => {
+      const id = await Sc().addPlant(type);
+      if (!id) return null;
+      for (const [k, v] of Object.entries(params)) Sc().setDeviceParam(id, k, v);
+      return id;
+    };
+    const typeOf = { limit: "jwsim/limit-switch", inductive: "jwsim/sensor-inductive", photo: "jwsim/sensor-photoelectric", level: "jwsim/sensor-capacitive" };
+    if (t === "jwsim/conveyor" || t === "jwsim/conveyor-physics") {
+      if (what === "level") return (A.msg = "El sensor de nivel va en un tanque."), null;
+      const L = Number(V.objects?.get(hid)?.model?.L ?? 2);
+      const at = Math.round(Math.max(0.1, Math.min(L - 0.1, lp ? lp.x : L / 2)) * 100) / 100;
+      const usedA = sensors.some((d) => srcOf(d) === `${hid}.sensorA`);
+      const usedB = sensors.some((d) => srcOf(d) === `${hid}.sensorB`);
+      if (usedA && usedB) return (A.msg = `La cinta ${hid} ya tiene sus dos puntos de detección (A y B).`), null;
+      const key = usedA ? "sensorB" : "sensorA";
+      Sc().setDeviceParam(hid, key, at);
+      return make(typeOf[what], { source: `${hid}.${key}`, min: 1, max: 1 });
+    }
+    if (t === "jwsim/tank") {
+      const H = Number(V.objects?.get(hid)?.model?.H ?? 1.5);
+      const frac = lp ? Math.round(Math.max(0.05, Math.min(0.95, (lp.y - 0.2) / H)) * 100) / 100 : 0.5;
+      return make(typeOf[what === "photo" ? "level" : what], { source: `${hid}.nivel`, min: frac, max: 1 });
+    }
+    if (t === "jwsim/solenoid-valve" || t === "jwsim/solenoid-valve-2") {
+      if (what === "level" || what === "photo") return (A.msg = "En un cilindro van finales de carrera o sensores inductivos."), null;
+      const taken = sensors.filter((d) => d.type === "jwsim/sensor-cylinder" && d.params?.cylinder === hid).map((d) => d.params?.end ?? "retraído");
+      const end = !taken.includes("retraído") ? "retraído" : !taken.includes("extendido") ? "extendido" : null;
+      if (!end) return (A.msg = `El cilindro de ${hid} ya tiene sus dos finales.`), null;
+      return make("jwsim/sensor-cylinder", { cylinder: hid, end });
+    }
+    if (t === "jwsim/door") {
+      if (what === "photo") return make(typeOf.photo, { source: `${hid}.persona`, min: 1, max: 1 });
+      if (what === "level") return (A.msg = "El sensor de nivel va en un tanque."), null;
+      const open = lp ? lp.x > Number(V.objects?.get(hid)?.model?.A ?? 1) : false;
+      return make(typeOf[what], { source: `${hid}.posicion`, min: open ? 0.98 : 0, max: open ? 1 : 0.02 });
+    }
+    A.msg = hid ? `Ese equipo no admite este sensor. Suéltelo sobre ${SENSOR_HOSTS[what]}.` : `Suelte el sensor sobre ${SENSOR_HOSTS[what]}.`;
+    return null;
+  }
+
   /** Crea lo del catálogo en (x, z): un equipo (también en el esquema) o una pieza de ambiente. */
-  async function create(key, x, z) {
+  async function create(key, x, z, e) {
     if (running() || !key) return;
     const [kind, what] = key.split(":");
+    if (kind === "sensor") {
+      const id = await anchorSensor(what, e);
+      ctx.refresh();
+      if (!id) return void paintProps();
+      // El sensor queda dentro de su anfitrión: se selecciona el anfitrión.
+      A.msg = `${id} quedó anclado a ${A.host}. Cablee su salida en Esquema eléctrico.`;
+      select({ kind: "dev", id: A.host });
+      return;
+    }
     const p = { x: snap(x), z: snap(z) };
     if (kind === "type") {
       const id = await Sc().addPlant(what, p);
@@ -436,7 +517,7 @@ export function setupArmar(ctx) {
     if (!A.on || !key) return;
     e.preventDefault();
     const p = groundAt(e);
-    if (p) create(key, p.x, p.z);
+    if (p) create(key, p.x, p.z, e);
   });
   $("vb-props").addEventListener("click", (e) => {
     const a = e.target.closest("[data-act]")?.dataset.act;
@@ -462,7 +543,7 @@ export function setupArmar(ctx) {
         A.armed = null;
         host.classList.remove("poniendo");
         paintList();
-        if (p) create(key, p.x, p.z);
+        if (p) create(key, p.x, p.z, e);
         return;
       }
       const g = pickArm(e);

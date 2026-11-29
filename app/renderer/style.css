@@ -7683,3 +7683,6 @@ body[data-tab="plant"] .plant-row.left-open .plant-left {
 .ld-side .ld-view {
   min-width: 0;
 }
+.vb-hint.vb-warn {
+  color: var(--warn, #b26b00);
+}

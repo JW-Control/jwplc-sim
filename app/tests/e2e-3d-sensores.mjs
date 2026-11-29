@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: 2026 JW Control
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Prueba E2E de los sensores anclados en el modo «Armar» de la Planta 3D
+// (scene3d-armar.js, anchorSensor), sobre tests/projects/planta-3d:
+//   CINTA     una fotocelda soltada sobre la cinta C1 toma un punto libre (A o B)
+//             en ese lugar de la cinta y detecta C1.sensorA/B
+//   TANQUE    un sensor de nivel soltado sobre el tanque T1 detecta T1.nivel
+//             desde la altura donde se soltó
+//   CILINDRO  un final de carrera sobre el cilindro Y1 es un sensor magnético
+//             (sensor-cylinder) en el extremo libre
+//   PISO      un sensor soltado en el piso no crea nada y explica dónde va
+//   DIBUJO    los sensores nuevos aparecen en 3D sobre su equipo
+//   SIN_ERRORES ningún error en la consola
+// Capturas en build/gates/3d-sensores/.
+// En Linux sin pantalla: xvfb-run -a node app/tests/e2e-3d-sensores.mjs
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { _electron as electron } from "playwright";
+
+const APP = resolve(import.meta.dirname, "..");
+const ROOT = resolve(APP, "..");
+const OUT = join(ROOT, "build", "gates", "3d-sensores");
+mkdirSync(OUT, { recursive: true });
+const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
+const userData = mkdtempSync(join(tmpdir(), "jwsim-ud-"));
+const projDir = join(workspace, "planta-3d");
+cpSync(join(ROOT, "tests", "projects", "planta-3d"), projDir, { recursive: true });
+const log = (m) => console.log(`[e2e] ${m}`);
+const criteria = {};
+const errors = [];
+let stage = "inicio";
+
+createRequire(import.meta.url)("electron");
+const args = [APP, `--user-data-dir=${userData}`];
+if (process.platform === "linux" && process.getuid?.() === 0) args.unshift("--no-sandbox");
+const app = await electron.launch({ args, env: { ...process.env, JWSIM_WORKSPACE: workspace, JWSIM_HOME: join(ROOT, ".jwsim") } });
+const win = await app.firstWindow();
+win.on("console", (m) => m.type() === "error" && errors.push(`[${stage}] ${m.text()}`));
+win.on("pageerror", (e) => errors.push(`[${stage}] ${e.stack ?? e}`));
+await win.setViewportSize?.({ width: 1500, height: 950 }).catch(() => {});
+await win.waitForSelector(".monaco-editor .view-lines", { timeout: 60000 });
+const t = (fn, ...a) => win.evaluate(fn, ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const shot = (n) => win.locator("#view3d").screenshot({ path: join(OUT, n) });
+const spec = () => t(() => JSON.parse(JSON.stringify(window.JwsimScene.specForSave())));
+const newOnes = (before, after) => after.devices.filter((d) => !before.devices.some((q) => q.id === d.id));
+/** Clic en el ítem del catálogo y luego clic en un punto local del equipo (o del piso). */
+const drop = async (name, at) => {
+  const before = await spec();
+  await win.click(`#vb-list .vb-item:has-text("${name}")`);
+  await sleep(150);
+  const xy = Array.isArray(at) ? at : await t(([id, p]) => window.Jwsim3D.localScreen(id, p), [at.id, at.p]);
+  await win.mouse.click(xy[0], xy[1]);
+  await sleep(1200);
+  const after = await spec();
+  const msg = await t(() => document.querySelector("#vb-props .vb-hint")?.textContent ?? "");
+  return { before, after, added: newOnes(before, after), msg };
+};
+
+try {
+  await t((f) => window.jwsimTest.openProjectFile(f), join(projDir, "planta-3d.jwsim"));
+  await t(() => window.jwsimTest.scene.view("3d"));
+  await sleep(2500);
+  const beacons0 = Object.fromEntries((await t(() => window.jwsimTest.scene.view3d())).map((o) => [o.id, o.beacons]));
+  await t(() => window.Jwsim3D.armar(true));
+  await sleep(400);
+  await shot("antes.png");
+
+  stage = "CINTA";
+  const L = (await t(() => window.Jwsim3D.modelSize("C1"))).L;
+  const c = await drop("Fotocelda", { id: "C1", p: [L * 0.75, 0.72, 0] });
+  const ps = c.added[0];
+  const key = String(ps?.params?.source ?? "").split(".")[1];
+  const pos = c.after.devices.find((d) => d.id === "C1")?.params?.[key];
+  criteria.CINTA = { ok: c.added.length === 1 && ps.type === "jwsim/sensor-photoelectric" && /^C1\.sensor[AB]$/.test(ps.params.source) && Math.abs(pos - L * 0.75) < 0.2, sensor: ps, punto: key, pos, L, msg: c.msg };
+  log(`CINTA ${JSON.stringify(criteria.CINTA)}`);
+
+  stage = "TANQUE";
+  const H = (await t(() => window.Jwsim3D.modelSize("T1"))).H;
+  const k = await drop("Sensor de nivel", { id: "T1", p: [0, 0.2 + 0.6 * H, 0] });
+  const lv = k.added[0];
+  criteria.TANQUE = { ok: k.added.length === 1 && lv.params.source === "T1.nivel" && lv.params.min > 0.4 && lv.params.min < 0.8, sensor: lv, H, msg: k.msg };
+  log(`TANQUE ${JSON.stringify(criteria.TANQUE)}`);
+
+  stage = "CILINDRO";
+  const y = await drop("Final de carrera", { id: "Y1", p: [0.4, 1.0, 0.1] });
+  const cs = y.added[0];
+  criteria.CILINDRO = { ok: y.added.length === 1 && cs.type === "jwsim/sensor-cylinder" && cs.params.cylinder === "Y1" && ["retraído", "extendido"].includes(cs.params.end), sensor: cs, msg: y.msg };
+  log(`CILINDRO ${JSON.stringify(criteria.CILINDRO)}`);
+
+  stage = "PISO";
+  const vp = await win.locator("#view3d").boundingBox();
+  const f = await drop("Sensor inductivo", [vp.x + vp.width - 40, vp.y + vp.height - 30]);
+  criteria.PISO = { ok: f.added.length === 0 && /Suelte el sensor|no admite/.test(f.msg), msg: f.msg };
+  log(`PISO ${JSON.stringify(criteria.PISO)}`);
+
+  stage = "DIBUJO";
+  await t(() => window.Jwsim3D.armar(false));
+  await sleep(800);
+  const b1 = Object.fromEntries((await t(() => window.jwsimTest.scene.view3d())).map((o) => [o.id, o.beacons]));
+  criteria.DIBUJO = { ok: b1.C1 === beacons0.C1 + 1 && b1.T1 === beacons0.T1 + 1, antes: beacons0, despues: b1 };
+  log(`DIBUJO ${JSON.stringify(criteria.DIBUJO)}`);
+  await shot("despues.png");
+} catch (e) {
+  errors.push(`excepción: ${e.stack ?? e}`);
+} finally {
+  criteria.SIN_ERRORES = { ok: errors.length === 0, errors: errors.slice(0, 8) };
+  log(`SIN_ERRORES ${JSON.stringify(criteria.SIN_ERRORES)}`);
+  await app.close().catch(() => {});
+}
+const ok = ["CINTA", "TANQUE", "CILINDRO", "PISO", "DIBUJO", "SIN_ERRORES"].every((k) => criteria[k]?.ok);
+writeFileSync(join(ROOT, "build", "gates", "JWSIM_3D_SENSORES_E2E.json"), JSON.stringify({ ok, criteria }, null, 2));
+console.log(`JWSIM_3D_SENSORES_E2E=${ok ? "PASS" : "FAIL"}`);
+process.exit(ok ? 0 : 1);

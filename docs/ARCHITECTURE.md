@@ -759,6 +759,24 @@ equipo sobresalen de su huella sin correrlo.
 «Acomodo automático» borra los `p3` y la posición del tablero en un solo
 paso de deshacer. Prueba: `app/tests/e2e-3d-armar.mjs`.
 
+**Sensores anclados** (como los *mounts* de Open Industry Project: el sensor
+se asienta en su anfitrión, no en el piso). Final de carrera, sensor
+inductivo, fotocelda y sensor de nivel se sueltan sobre el equipo que
+detectan y se crean en el esquema sin cablear:
+
+- cinta: toma el punto libre A o B de la cinta en ese lugar
+  (`C1.sensorA/B` = metros desde el inicio; el sensor detecta
+  `C1.sensorA`, Desde 1 Hasta 1);
+- tanque: sensor capacitivo de nivel (`T1.nivel`, Desde = altura relativa
+  donde se soltó, Hasta 1);
+- cilindro: final magnético `sensor-cylinder` en el extremo libre
+  (retraído y luego extendido);
+- puerta: posición cerrada/abierta según el lado (`P1.posicion`), o la
+  fotocelda de paso (`P1.persona`).
+
+Soltado en el piso o sobre otro equipo no crea nada y el panel dice dónde
+va. Prueba: `app/tests/e2e-3d-sensores.mjs`.
+
 Pruebas: `scene/tests/plant.test.mjs` y `app/tests/e2e-g8-3d.mjs` con el
 proyecto `tests/projects/planta-3d` (cinta con marcha y parada, cilindro al
 llegar la pieza, bomba entre nivel bajo y alto, puerta con fotocelda).

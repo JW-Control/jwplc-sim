@@ -4370,6 +4370,20 @@ window.Jwsim3D = {
     return { x: +g.position.x.toFixed(3), z: +g.position.z.toFixed(3), r: Math.round(THREE.MathUtils.radToDeg(g.rotation.y)), fx: +b.min.x.toFixed(3), fz: +b.min.z.toFixed(3) };
   },
   /** Para pruebas: posición en la escena del origen de un equipo de planta. */
+  /** Para pruebas: punto de pantalla de un punto local (m) del modelo de un equipo. */
+  localScreen(id, p) {
+    const g = V.objects.get(id)?.model.group;
+    if (!g) return null;
+    g.updateMatrixWorld(true);
+    const v = g.localToWorld(new THREE.Vector3(...p)).project(V.camera);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+  },
+  /** Para pruebas: medidas del modelo de un equipo (cinta L, tanque H). */
+  modelSize(id) {
+    const m = V.objects.get(id)?.model;
+    return m ? { L: m.L ?? null, H: m.H ?? null, A: m.A ?? null } : null;
+  },
   objectAt(id) {
     const g = V.objects.get(id)?.model.group;
     if (!g) return null;
