@@ -18,6 +18,8 @@
 //                               nativo del SDK, sdk/native/jwsim_device.h)
 //   <exe> --port stdio   (modo interactivo para la interfaz; ver port.cpp)
 //   --resume <archivo>   (interno: proceso nuevo tras esp_restart; ver restart.h)
+//   --boot-at <ns> --cold  (interno, con --resume: vuelta de los 24 VDC tras un
+//                          corte; arranque en frío en ese instante)
 //
 // Estímulos: "NAME=V@T" o, en archivo, líneas "<T> NAME=V" (T en ms; '#'
 // inicia comentario). NAME es una señal de bornera (I0_0..I0_7).
@@ -135,6 +137,8 @@ int main(int argc, char **argv) {
   std::vector<jwsim::runner::NativeDeviceSpec> devices;
   std::string resume_file;
   bool state_temp = false;
+  jwsim_ns_t boot_at = 0;   // --boot-at: vuelta de la alimentación tras un corte
+  bool cold = false;        // --cold: arranque en frío (sin estado tibio)
   bool seeded = false;
   uint64_t seed = 0;
   bool eth = true;
@@ -168,6 +172,8 @@ int main(int argc, char **argv) {
     }
     else if (a == "--resume") resume_file = next();
     else if (a == "--state-temp") state_temp = true;
+    else if (a == "--boot-at") boot_at = static_cast<jwsim_ns_t>(std::strtoull(next().c_str(), nullptr, 10));
+    else if (a == "--cold") cold = true;
     else if (a == "--eth") eth = true;   // compatibilidad: ya es el valor por defecto
     else if (a == "--no-eth") eth = false;
     else if (a == "--stim") load_stim_file(next().c_str(), stims);
@@ -201,8 +207,11 @@ int main(int argc, char **argv) {
   jwsim::runner::Resume resume;
   if (!resume_file.empty()) {
     resume = jwsim::runner::read_resume(resume_file);
+    // Tras un corte de alimentación, el arranque cae en el tick en que
+    // vuelven los 24 VDC (nunca antes del corte).
+    if (boot_at > resume.boot) resume.boot = (boot_at + JWSIM_TICK_NS - 1) / JWSIM_TICK_NS * JWSIM_TICK_NS;
     jwsim_set_boot(resume.boot, resume.trace_hash, resume.trace_count);
-    jwsim_set_reset_reason(3);   // ESP_RST_SW
+    jwsim_set_reset_reason(cold ? 1 : 3);   // ESP_RST_POWERON : ESP_RST_SW
     jwsim_systime_set_base(resume.systime_base_us);   // el RTC del ESP32 sigue contando
     rtc_mode.clear();            // el RTC tiene batería: no se vuelve a fijar
   }
@@ -245,7 +254,7 @@ int main(int argc, char **argv) {
   });
   if (!resume_file.empty()) {
     jwsim::models::StateReader r(resume.warm.data(), resume.warm.size());
-    if (!board.load_warm(r)) usage("estado tibio inválido en el archivo de reanudación");
+    if (!cold && !board.load_warm(r)) usage("estado tibio inválido en el archivo de reanudación");
     for (uint32_t i : resume.applied) {
       if (i < stims.size()) stims[i].applied = true;
     }

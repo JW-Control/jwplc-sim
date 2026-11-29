@@ -2104,7 +2104,10 @@ function dinPsu() {
     v.position.set(0, -0.05 + i * 0.012, 0.101);
     g.add(v);
   }
-  const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), mat(0x22d33a, { emissive: 0x1f8a46 }));
+  // LED DC OK: verde con salida, apagado sin 230 VAC en la entrada o disparada.
+  const ledOn = mat(0x22d33a, { emissive: 0x1f8a46 });
+  const ledOff = mat(0x2a3a2e, { roughness: 0.6 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), ledOn);
   led.position.set(-0.025, 0.045, 0.102);
   const lb = plate(0.05, 0.016, "24 V", { bg: "#d8dce0", fg: "#1e2226", font: "bold 72px sans-serif" });
   lb.position.set(0.008, 0.045, 0.1015);
@@ -2112,7 +2115,10 @@ function dinPsu() {
   const xs = [-0.027, -0.009, 0.009, 0.027];
   screwRow(g, xs, 0.08, 0.101, 0.005);
   screwRow(g, xs.slice(1), -0.08, 0.101, 0.005);
-  return { group: g, w, h: 0.18, top: xs, bottom: xs.slice(1) };
+  const update = (o) => {
+    led.material = o?.on === false ? ledOff : ledOn;
+  };
+  return { group: g, w, h: 0.18, top: xs, bottom: xs.slice(1), live: [led], update };
 }
 /** JWPLC Basic: cuerpo negro, borneras verdes arriba y abajo, pantalla y teclado. */
 /** PLC genérico mientras carga el dibujo de la placa. */
@@ -3139,7 +3145,11 @@ function buildPanel(spec, { bench = false } = {}) {
       for (const l of m.levers) railHits.push({ mesh: l, id: d.id, act: t === "motor-protector" ? "knob" : "lever" });
       return m;
     }
-    if (t === "power-24vdc") return dinPsu();
+    if (t === "power-24vdc") {
+      const m = dinPsu();
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      return m;
+    }
     if (t === "jwplc-basic") {
       const m = plcBasic();
       plcs.push({ id: d.id, paint: m.screen?.paint, leds: m.leds ?? [], tft: m.tft, tftMesh: m.tftMesh });

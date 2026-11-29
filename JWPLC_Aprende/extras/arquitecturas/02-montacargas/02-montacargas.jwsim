@@ -22,8 +22,8 @@
       {
         "id": "PS1",
         "type": "jwsim/power-24vdc",
-        "x": 0,
-        "y": 0,
+        "x": 1160,
+        "y": 880,
         "params": {
           "model": "MDR-60"
         }
@@ -31,14 +31,14 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 240,
-        "y": 0
+        "x": 1360,
+        "y": 880
       },
       {
         "id": "SQ0",
         "type": "jwsim/limit-switch",
-        "x": 860,
-        "y": 0,
+        "x": 1880,
+        "y": 880,
         "params": {
           "source": "CAB1.altura",
           "min": -0.02,
@@ -48,8 +48,8 @@
       {
         "id": "SQ1",
         "type": "jwsim/limit-switch",
-        "x": 1060,
-        "y": 0,
+        "x": 2040,
+        "y": 880,
         "params": {
           "source": "CAB1.altura",
           "min": 2.98,
@@ -59,8 +59,8 @@
       {
         "id": "SQ2",
         "type": "jwsim/limit-switch",
-        "x": 1260,
-        "y": 0,
+        "x": 2200,
+        "y": 880,
         "params": {
           "source": "CAB1.altura",
           "min": 5.98,
@@ -70,8 +70,8 @@
       {
         "id": "SB0",
         "type": "jwsim/pushbutton-no",
-        "x": 1460,
-        "y": 0,
+        "x": 2360,
+        "y": 880,
         "params": {
           "label": "Llamar PB",
           "color": "azul"
@@ -80,8 +80,8 @@
       {
         "id": "SB1",
         "type": "jwsim/pushbutton-no",
-        "x": 1640,
-        "y": 0,
+        "x": 2540,
+        "y": 880,
         "params": {
           "label": "Llamar P1",
           "color": "azul"
@@ -90,8 +90,8 @@
       {
         "id": "SB2",
         "type": "jwsim/pushbutton-no",
-        "x": 1820,
-        "y": 0,
+        "x": 2720,
+        "y": 880,
         "params": {
           "label": "Llamar P2",
           "color": "azul"
@@ -100,8 +100,8 @@
       {
         "id": "SP0",
         "type": "jwsim/limit-switch",
-        "x": 2000,
-        "y": 0,
+        "x": 2900,
+        "y": 880,
         "params": {
           "model": "compacto",
           "source": "CAB1.puerta0",
@@ -112,8 +112,8 @@
       {
         "id": "SP1",
         "type": "jwsim/limit-switch",
-        "x": 2200,
-        "y": 0,
+        "x": 3060,
+        "y": 880,
         "params": {
           "model": "compacto",
           "source": "CAB1.puerta1",
@@ -124,8 +124,8 @@
       {
         "id": "SP2",
         "type": "jwsim/limit-switch",
-        "x": 2400,
-        "y": 0,
+        "x": 3220,
+        "y": 880,
         "params": {
           "model": "compacto",
           "source": "CAB1.puerta2",
@@ -136,8 +136,8 @@
       {
         "id": "BW",
         "type": "jwsim/limit-switch",
-        "x": 2600,
-        "y": 0,
+        "x": 3380,
+        "y": 880,
         "params": {
           "model": "compacto",
           "source": "CAB1.sobrecarga",
@@ -148,8 +148,8 @@
       {
         "id": "H1",
         "type": "jwsim/lamp",
-        "x": 2800,
-        "y": 0,
+        "x": 3540,
+        "y": 880,
         "params": {
           "color": "amarillo",
           "label": "En movimiento"
@@ -158,8 +158,8 @@
       {
         "id": "H2",
         "type": "jwsim/lamp",
-        "x": 2980,
-        "y": 0,
+        "x": 3720,
+        "y": 880,
         "params": {
           "color": "rojo",
           "label": "Falla"
@@ -168,14 +168,14 @@
       {
         "id": "ES",
         "type": "jwsim/emergency-stop",
-        "x": 0,
-        "y": 560
+        "x": 1360,
+        "y": 1520
       },
       {
         "id": "SQS",
         "type": "jwsim/limit-switch",
-        "x": 200,
-        "y": 560,
+        "x": 1560,
+        "y": 1520,
         "params": {
           "source": "CAB1.altura",
           "min": 6.15,
@@ -185,8 +185,8 @@
       {
         "id": "SQI",
         "type": "jwsim/limit-switch",
-        "x": 400,
-        "y": 560,
+        "x": 1720,
+        "y": 1520,
         "params": {
           "source": "CAB1.altura",
           "min": -99,
@@ -196,8 +196,8 @@
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 640,
-        "y": 560,
+        "x": 400,
+        "y": 880,
         "params": {
           "aux": "01"
         }
@@ -205,8 +205,8 @@
       {
         "id": "KM2",
         "type": "jwsim/contactor",
-        "x": 880,
-        "y": 560,
+        "x": 660,
+        "y": 880,
         "params": {
           "aux": "01"
         }
@@ -214,14 +214,14 @@
       {
         "id": "R",
         "type": "jwsim/power-3ph",
-        "x": 1160,
-        "y": 560
+        "x": 400,
+        "y": 0
       },
       {
         "id": "Q1",
         "type": "jwsim/breaker",
-        "x": 1460,
-        "y": 560,
+        "x": 400,
+        "y": 440,
         "params": {
           "poles": "3P",
           "In": "10",
@@ -231,8 +231,8 @@
       {
         "id": "Q2",
         "type": "jwsim/rcd",
-        "x": 1760,
-        "y": 560,
+        "x": 960,
+        "y": 440,
         "params": {
           "In": "25",
           "idn": "30"
@@ -241,8 +241,8 @@
       {
         "id": "Q3",
         "type": "jwsim/breaker",
-        "x": 1980,
-        "y": 560,
+        "x": 960,
+        "y": 880,
         "params": {
           "poles": "2P",
           "In": "6",
@@ -252,15 +252,15 @@
       {
         "id": "F1",
         "type": "jwsim/overload-relay",
-        "x": 640,
-        "y": 900,
+        "x": 400,
+        "y": 1220,
         "mount": "KM1"
       },
       {
         "id": "M1",
         "type": "jwsim/motor-3ph",
-        "x": 660,
-        "y": 1400,
+        "x": 340,
+        "y": 1660,
         "params": {
           "accelMs": 400,
           "stopMs": 80
@@ -269,8 +269,8 @@
       {
         "id": "CAB1",
         "type": "jwsim/lift",
-        "x": 1200,
-        "y": 1000,
+        "x": 1960,
+        "y": 1520,
         "params": {
           "motor": "M1.speed",
           "pisos": 3,

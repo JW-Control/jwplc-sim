@@ -159,6 +159,7 @@ function setStatus(kind, text) {
   el.className = `status ${kind}`;
   el.textContent = text;
   const live = kind === "running" || kind === "paused" || kind === "break";
+  if (!live) state.plcOff = false;
   const btnRun = $("btn-run");
   const btnPause = $("btn-pause");
   const btnStop = $("btn-stop");
@@ -206,8 +207,8 @@ function setStatus(kind, text) {
       : kind === "break"
         ? text
         : "Pausar / continuar (F6)";
-  $("led-pwr").classList.toggle("on", live);
-  $("led-run").classList.toggle("on", kind === "running");
+  $("led-pwr").classList.toggle("on", live && !state.plcOff);
+  $("led-run").classList.toggle("on", kind === "running" && !state.plcOff);
   $("led-err").classList.toggle("on", kind === "error");
   if (kind !== "running") window.JwsimSound?.buzzerStop();
   if (!live) $("led-buz").classList.remove("on");
@@ -1595,6 +1596,12 @@ function paintBuzSound() {
 function onMessage(m) {
   switch (m.type) {
     case "hello":
+      if (state.plcOff) {
+        state.plcOff = false;
+        consoleWrite(`[jwsim] vuelven los 24 VDC: arranque en frío del JWPLC en ${fmtTime(m.t_ns)}\n`, "sys");
+        $("led-pwr").classList.add("on");
+        $("led-run").classList.toggle("on", state.sim === "running");
+      }
       for (const [name, level] of m.signals ?? []) {
         // Las entradas que la interfaz ya fijó (escena reaplicada al
         // reiniciar) mandan sobre el estado inicial que informa el runner.
@@ -1628,6 +1635,22 @@ function onMessage(m) {
       if (!m.port) serialWrite(m.text, m.lines);
       break;
     case "restart":
+      if (m.cold) {
+        // La escena cortó los 24 VDC: pantalla negra, LED y relés apagados
+        // hasta que vuelva la alimentación (la escena sigue corriendo).
+        state.plcOff = true;
+        consoleWrite(`\n[jwsim] sin 24 VDC en 24VDC/M0: el JWPLC se apaga en ${fmtTime(m.t_ns)}\n`, "sys");
+        clearDisplay();
+        for (const id of ["led-pwr", "led-run", "led-err", "led-buz"]) $(id).classList.remove("on");
+        window.JwsimSound?.buzzerStop();
+        for (const [name, level] of state.levels) {
+          if (name.startsWith("Q0_") && level) {
+            state.levels.set(name, false);
+            renderSignal(name, 0);
+          }
+        }
+        break;
+      }
       // esp_restart(): el runner relanza el firmware conservando lo externo.
       consoleWrite(`\n[jwsim] esp_restart(): reinicio del ESP32 en ${fmtTime(m.boot_ns)}\n`, "sys");
       break;

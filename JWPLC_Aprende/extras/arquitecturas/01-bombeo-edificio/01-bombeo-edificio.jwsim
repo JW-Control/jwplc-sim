@@ -22,8 +22,8 @@
       {
         "id": "PS1",
         "type": "jwsim/power-24vdc",
-        "x": 0,
-        "y": 0,
+        "x": 1500,
+        "y": 880,
         "params": {
           "model": "MDR-60"
         }
@@ -31,14 +31,14 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 240,
-        "y": 0
+        "x": 1700,
+        "y": 880
       },
       {
         "id": "LS1",
         "type": "jwsim/float-switch",
-        "x": 860,
-        "y": 0,
+        "x": 2220,
+        "y": 880,
         "params": {
           "source": "T1.nivel",
           "alto": 12,
@@ -48,8 +48,8 @@
       {
         "id": "S1",
         "type": "jwsim/selector-2",
-        "x": 1060,
-        "y": 0,
+        "x": 2420,
+        "y": 880,
         "params": {
           "label": "Auto"
         }
@@ -57,8 +57,8 @@
       {
         "id": "H1",
         "type": "jwsim/lamp",
-        "x": 1260,
-        "y": 0,
+        "x": 2620,
+        "y": 880,
         "params": {
           "color": "verde",
           "label": "Bombeando"
@@ -67,8 +67,8 @@
       {
         "id": "H2",
         "type": "jwsim/lamp",
-        "x": 1460,
-        "y": 0,
+        "x": 2820,
+        "y": 880,
         "params": {
           "color": "rojo",
           "label": "Alarma"
@@ -77,8 +77,8 @@
       {
         "id": "PT1",
         "type": "jwsim/pressure-rs485",
-        "x": 1660,
-        "y": 0,
+        "x": 3020,
+        "y": 880,
         "params": {
           "address": 3,
           "source": "RED1.presion"
@@ -87,14 +87,14 @@
       {
         "id": "L1",
         "type": "jwsim/power-230vac",
-        "x": 0,
-        "y": 520
+        "x": 400,
+        "y": 0
       },
       {
         "id": "Q1",
         "type": "jwsim/rcd",
-        "x": 240,
-        "y": 580,
+        "x": 400,
+        "y": 440,
         "params": {
           "In": "25",
           "idn": "30"
@@ -103,8 +103,8 @@
       {
         "id": "Q2",
         "type": "jwsim/breaker",
-        "x": 460,
-        "y": 580,
+        "x": 1300,
+        "y": 880,
         "params": {
           "poles": "2P",
           "In": "6",
@@ -114,8 +114,8 @@
       {
         "id": "Q3",
         "type": "jwsim/breaker",
-        "x": 680,
-        "y": 580,
+        "x": 400,
+        "y": 880,
         "params": {
           "poles": "2P",
           "In": "10",
@@ -125,8 +125,8 @@
       {
         "id": "Q4",
         "type": "jwsim/breaker",
-        "x": 900,
-        "y": 580,
+        "x": 1100,
+        "y": 880,
         "params": {
           "poles": "2P",
           "In": "10",
@@ -136,8 +136,8 @@
       {
         "id": "VF1",
         "type": "jwsim/vfd-el",
-        "x": 240,
-        "y": 1000,
+        "x": 40,
+        "y": 1500,
         "params": {
           "02-00": "3: RS-485",
           "02-01": "3: RS-485, STOP/RESET del teclado habilitado",
@@ -154,8 +154,8 @@
       {
         "id": "VF2",
         "type": "jwsim/vfd-el",
-        "x": 940,
-        "y": 1000,
+        "x": 740,
+        "y": 1500,
         "params": {
           "02-00": "3: RS-485",
           "02-01": "3: RS-485, STOP/RESET del teclado habilitado",
@@ -172,20 +172,20 @@
       {
         "id": "M1",
         "type": "jwsim/motor-3ph",
-        "x": 380,
-        "y": 1780
+        "x": 340,
+        "y": 2320
       },
       {
         "id": "M2",
         "type": "jwsim/motor-3ph",
-        "x": 1080,
-        "y": 1780
+        "x": 1040,
+        "y": 2320
       },
       {
         "id": "T1",
         "type": "jwsim/tank",
-        "x": 1660,
-        "y": 560,
+        "x": 3280,
+        "y": 880,
         "params": {
           "volumen": 2000,
           "alto": 1.5,
@@ -199,8 +199,8 @@
       {
         "id": "RED1",
         "type": "jwsim/building-water",
-        "x": 1920,
-        "y": 560,
+        "x": 3540,
+        "y": 880,
         "params": {
           "bombas": "M1, M2",
           "cisterna": "T1.nivel",

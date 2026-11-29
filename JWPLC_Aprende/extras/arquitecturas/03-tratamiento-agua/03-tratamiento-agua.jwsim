@@ -22,8 +22,8 @@
       {
         "id": "PS1",
         "type": "jwsim/power-24vdc",
-        "x": 0,
-        "y": 0,
+        "x": 800,
+        "y": 880,
         "params": {
           "model": "MDR-60"
         }
@@ -31,14 +31,14 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 240,
-        "y": 0
+        "x": 1000,
+        "y": 880
       },
       {
         "id": "LSL",
         "type": "jwsim/float-switch",
-        "x": 860,
-        "y": 0,
+        "x": 1520,
+        "y": 880,
         "params": {
           "source": "T2.nivel",
           "alto": 30,
@@ -48,8 +48,8 @@
       {
         "id": "LSH",
         "type": "jwsim/float-switch",
-        "x": 1060,
-        "y": 0,
+        "x": 1720,
+        "y": 880,
         "params": {
           "source": "T2.nivel",
           "alto": 90,
@@ -59,8 +59,8 @@
       {
         "id": "PDS",
         "type": "jwsim/pressure-switch",
-        "x": 1260,
-        "y": 0,
+        "x": 1920,
+        "y": 880,
         "params": {
           "source": "F1.dp",
           "corte": 1.0,
@@ -70,8 +70,8 @@
       {
         "id": "S1",
         "type": "jwsim/selector-2",
-        "x": 1480,
-        "y": 0,
+        "x": 2140,
+        "y": 880,
         "params": {
           "label": "Auto"
         }
@@ -79,8 +79,8 @@
       {
         "id": "AT1",
         "type": "jwsim/chlorine-rs485",
-        "x": 1680,
-        "y": 0,
+        "x": 2340,
+        "y": 880,
         "params": {
           "address": 4,
           "source": "CL1.cloro"
@@ -89,8 +89,8 @@
       {
         "id": "H1",
         "type": "jwsim/lamp",
-        "x": 1940,
-        "y": 0,
+        "x": 2600,
+        "y": 880,
         "params": {
           "color": "amarillo",
           "label": "Retrolavado"
@@ -99,8 +99,8 @@
       {
         "id": "H2",
         "type": "jwsim/lamp",
-        "x": 2120,
-        "y": 0,
+        "x": 2780,
+        "y": 880,
         "params": {
           "color": "rojo",
           "label": "Alarma"
@@ -109,14 +109,14 @@
       {
         "id": "L1",
         "type": "jwsim/power-230vac",
-        "x": 0,
-        "y": 560
+        "x": 400,
+        "y": 0
       },
       {
         "id": "Q1",
         "type": "jwsim/rcd",
-        "x": 560,
-        "y": 1000,
+        "x": 400,
+        "y": 440,
         "params": {
           "In": "25",
           "idn": "30"
@@ -125,8 +125,8 @@
       {
         "id": "Q2",
         "type": "jwsim/breaker",
-        "x": 780,
-        "y": 1000,
+        "x": 600,
+        "y": 880,
         "params": {
           "poles": "2P",
           "In": "6",
@@ -136,8 +136,8 @@
       {
         "id": "Q3",
         "type": "jwsim/breaker",
-        "x": 1000,
-        "y": 1000,
+        "x": 400,
+        "y": 880,
         "params": {
           "poles": "2P",
           "In": "10",
@@ -147,32 +147,32 @@
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 240,
-        "y": 560
+        "x": 400,
+        "y": 1320
       },
       {
         "id": "M1",
         "type": "jwsim/motor",
-        "x": 240,
-        "y": 980
+        "x": 360,
+        "y": 1760
       },
       {
         "id": "Y1",
         "type": "jwsim/water-valve",
-        "x": 560,
-        "y": 560
+        "x": 1000,
+        "y": 1520
       },
       {
         "id": "Y2",
         "type": "jwsim/water-valve",
-        "x": 760,
-        "y": 560
+        "x": 1180,
+        "y": 1520
       },
       {
         "id": "CL1",
         "type": "jwsim/chlorinator",
-        "x": 980,
-        "y": 560,
+        "x": 1360,
+        "y": 1520,
         "params": {
           "agua": "F1.qServicio"
         }
@@ -180,8 +180,8 @@
       {
         "id": "F1",
         "type": "jwsim/sand-filter",
-        "x": 1240,
-        "y": 560,
+        "x": 1620,
+        "y": 1520,
         "params": {
           "bomba": "M1.speed",
           "servicio": "Y1.open",
@@ -195,8 +195,8 @@
       {
         "id": "T2",
         "type": "jwsim/tank",
-        "x": 1620,
-        "y": 560,
+        "x": 2000,
+        "y": 1520,
         "params": {
           "volumen": 1500,
           "alto": 1.5,

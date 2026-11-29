@@ -85,6 +85,13 @@ export class RunnerProcess extends EventEmitter {
       if (this.child !== child) return;
       const r = this.pendingRestart;
       this.pendingRestart = null;
+      if (code === RESTART_EXIT_CODE && r?.cold) {
+        // Corte de los 24 VDC: el PLC queda apagado hasta powerOn().
+        this.child = null;
+        this.poweredOff = r;
+        this.emit("poweroff", r);
+        return;
+      }
       if (code === RESTART_EXIT_CODE && r) {
         this.#spawn([...this.#baseArgs(r), "--resume", r.resume, ...(r.state_temp ? ["--state", r.state, "--state-temp"] : [])]);
         return;
@@ -110,6 +117,7 @@ export class RunnerProcess extends EventEmitter {
       this.pendingRestart = msg;
       this.queue = [];
       this.emit("message", msg);
+      return;
     } else if (msg.type === "hello" && this.queue) {
       this.emit("message", msg);
       this.emit("restarted", { pid: this.pid, boot_ns: msg.t_ns });
@@ -146,6 +154,23 @@ export class RunnerProcess extends EventEmitter {
     }
     this.#write(msg);
   }
+  // Corte y vuelta de la alimentación del PLC (24 VDC en la escena). El corte
+  // termina el proceso como un reinicio ({"type":"power","on":0} → "restart"
+  // con cold); la vuelta lanza el proceso nuevo en frío en `bootNs`.
+  powerOff() {
+    if (this.child && !this.queue) this.#write({ type: "power", on: 0 });
+  }
+  powerOn(bootNs) {
+    const r = this.poweredOff;
+    if (!r) return;
+    this.poweredOff = null;
+    this.sticky.delete("horizon");
+    this.#spawn([...this.#baseArgs(r), "--resume", r.resume, "--boot-at", String(bootNs), "--cold",
+      ...(r.state_temp ? ["--state", r.state, "--state-temp"] : [])]);
+  }
+  get unpowered() {
+    return !!this.poweredOff;
+  }
   get pid() {
     return this.child?.pid ?? null;
   }
@@ -155,6 +180,11 @@ export class RunnerProcess extends EventEmitter {
   stop() {
     this.pendingRestart = null;
     this.queue = null;
+    if (this.poweredOff) {
+      this.poweredOff = null;
+      this.emit("exit", { code: 0, signal: null });
+      return;
+    }
     if (!this.child) return;
     this.send({ type: "quit" });
     const c = this.child;

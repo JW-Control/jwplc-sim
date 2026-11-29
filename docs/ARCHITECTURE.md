@@ -518,6 +518,8 @@ botones de la interfaz.
 | Tipo | Bornes | Comportamiento |
 |---|---|---|
 | `power-24vdc` 2.1 | +V1 +V2 −V1 −V2 (puenteados), L N PE, DCOK1-DCOK2 | Mean Well MDR-60 (por defecto, con relé DC OK), HDR-60 o NDR-120 (`model`); disparo por cortocircuito o cruce. Fuente ideal: entrega 24 V sin cablear la entrada L/N. Escenas con la 1.x (L+/M) se leen como +V1/−V1 (`migrateScene`) Con L/N cableados (`acInput`), solo da 24 V si su entrada recibe 230 VAC; sin cablearla sigue ideal (proyectos anteriores). |
+
+Corte de los 24 VDC del PLC en la app (`SceneSession`): si el JWPLC Basic tiene 24VDC/M0 cableados y se queda sin tensión, la sesión manda `{"type":"power","on":0}`; el runner termina como en un reinicio (`restart` con `cold`), la interfaz deja la TFT en negro y la escena sigue sola con el reloj de pared. Al volver la tensión, `RunnerProcess.powerOn()` lanza el proceso con `--resume --boot-at <ns> --cold`: arranque en frío (`ESP_RST_POWERON`, sin estado tibio) que conserva FRAM, NVS y RTC. Prueba: `app/tests/corte-24v.test.mjs`.
 | `power-230vac` | L/N | Red con disparo por cortocircuito o cruce. Su interruptor general (`mainSwitch`) se acciona con la acción `lever` (también la red trifásica `power-3ph`): la palanca abajo corta la red; si dispara, la palanca cae y se rearma subiéndola |
 | `power-3ph` | L1/L2/L3 | Red trifásica de 220 V entre fases con interruptor tripolar; dispara por cortocircuito entre fases o cruce |
 | `pushbutton-no`, `pushbutton-nc`, `pushbutton-nono`, `pushbutton-nonc` | 13-14; 11-12; 13-14 + 23-24; 13-14 + 21-22 | Contactos mientras se pulsa |
