@@ -737,6 +737,16 @@ simulación. El encuadre inicial se ajusta al ancho de la planta y respeta
 la órbita que deje el usuario. Sin WebGL por hardware, Electron usa
 SwiftShader; si tampoco hay WebGL, la vista lo avisa.
 
+Acabado (alpha.19): sin sombras en tiempo real (por el umbral de FPS). En su
+lugar hay sombras de contacto: un plano con una textura difuminada compartida
+bajo cada equipo. `box()` bisela con `RoundedBoxGeometry` las piezas de 6 cm o
+más. Las texturas de lienzo (concreto, baldosa de azotea y metal cepillado)
+se generan una vez y se comparten entre materiales, para que `bakeStatic`
+siga uniendo la geometría por material. Paleta: estructura y equipos en tonos
+apagados (azul acero `0x3d6585`, gris, concreto); los colores vivos y el verde
+JW quedan para lo que está activo (pilotos, LEDs, flujo, pulsadores). Los
+rótulos llevan fondo translúcido y borde neutro.
+
 En la Escena 2D los tres equipos tienen un dibujo de proceso en código
 (`app/renderer/scene-symbols.js`): la cinta de costado con las piezas a
 escala y los puntos A y B, el tanque con su nivel y la bomba, y la puerta

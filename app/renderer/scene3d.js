@@ -253,7 +253,7 @@ function buildConveyor(p) {
   let blade = null;
   if (p.tope) {
     const xT = Number(p.puntoTope ?? 1);
-    blade = box(0.02, 0.14, W - 0.04, mat(0xf2b705, { metalness: 0.3 }));
+    blade = box(0.02, 0.14, W - 0.04, mat(0xd9a92a, { metalness: 0.3 }));
     blade.position.set(xT + 0.01, 0.62, 0);
     const body = cyl(0.035, 0.32, mat(COL.rod, { metalness: 0.6 }), 16);
     body.position.set(xT + 0.01, 0.4, 0);
@@ -269,7 +269,7 @@ function buildConveyor(p) {
     const bracket = box(0.08, 0.2, 0.06, mat(COL.frame));
     bracket.position.set(xD, 0.76, -W / 2 - 0.1);
     paddle = new THREE.Group();
-    const plate = box(Number(p.pieza ?? 0.2) * 1.3, 0.12, 0.02, mat(0xf2b705, { metalness: 0.3 }));
+    const plate = box(Number(p.pieza ?? 0.2) * 1.3, 0.12, 0.02, mat(0xd9a92a, { metalness: 0.3 }));
     const rod = cyl(0.012, 0.5, mat(0xdfe3e8, { metalness: 0.8 }), 10);
     rod.rotation.x = Math.PI / 2;
     rod.position.z = -0.25;
@@ -361,7 +361,7 @@ function buildBin(p) {
   const g = new THREE.Group();
   const w = FLOW_W;
   const H = 0.4;
-  const wall = mat(0x2f6fb0, { roughness: 0.7 });
+  const wall = mat(0x3d6585, { roughness: 0.7 });
   // Caja plástica abierta (cuatro paredes y fondo) sobre una tarima.
   const pallet = box(w, 0.1, w, mat(0x9a7b52, { roughness: 0.9 }));
   pallet.position.set(w / 2, 0.05, 0);
@@ -672,7 +672,7 @@ function buildTank(p, spec) {
   impeller.add(hub, key);
   holder.add(impeller);
   const zd = pz - 0.16 * 0.85;
-  const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
+  const pipeM = mat(0x3d6585, { metalness: 0.3 });
   const pipe = run([[px, ep.dischargeY * 0.85, zd], [px, H + 0.35, zd], [R * 0.55, H + 0.35, zd], [R * 0.55, H + 0.15, zd]], 0.035, pipeM);
   const pipeTop = checkValve(0.035);
   pipeTop.position.set(px, 0.75, zd);
@@ -703,7 +703,7 @@ function buildDoor(p) {
   const ray = box(A - 0.12, 0.02, 0.02, new THREE.MeshBasicMaterial({ color: 0xff3b26, transparent: true, opacity: 0.8 }));
   ray.position.set(A / 2, 0.6, -0.2);
   const person = new THREE.Group();
-  const torso = cyl(0.18, 1.1, mat(0x3e7bd6), 16);
+  const torso = cyl(0.18, 1.1, mat(0x4a6f99), 16);
   torso.position.y = 0.95;
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), mat(COL.person));
   head.position.y = 1.65;
@@ -727,7 +727,7 @@ function buildCylinder(p) {
   c.position.y = 1.1 - CYL.K * y;
   const alu = mat(0xc9ced5, { metalness: 0.3, roughness: 0.45 });
   const dark = mat(0x23272d, { roughness: 0.5 });
-  const blue = mat(0x1f6fd1, { roughness: 0.45 });
+  const blue = mat(0x3a5f8f, { roughness: 0.45 });
   const steel = mat(0xd5dbe1, { metalness: 0.35, roughness: 0.3 });
   const chrome = mat(0xf2f4f6, { metalness: 0.45, roughness: 0.15 });
   // Panel ranurado (cubre el hueco hasta el equipo vecino) y su pie.
@@ -1334,7 +1334,7 @@ function resize() {
  */
 function processPipes(plant) {
   const fieldOf = (ref) => V.field.find((f) => f.id === String(ref ?? "").split(".")[0])?.m;
-  const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
+  const pipeM = mat(0x3d6585, { metalness: 0.3 });
   // Tanque a tanque («Recibe de»): succión desde el pie del tanque de origen,
   // con su llave, hasta la boca de la bomba del destino; bandas de flujo
   // mientras esa bomba da caudal.
@@ -1763,7 +1763,7 @@ function buildCompressor() {
   }
   const plate = box(1.0, 0.04, 0.5, mat(0x3a4048));
   plate.position.set(0.85, 0.76, 0);
-  const motor = cyl(0.14, 0.38, mat(0x2f6fb5, { metalness: 0.35 }), 24);
+  const motor = cyl(0.14, 0.38, mat(0x3d6585, { metalness: 0.35 }), 24);
   motor.rotation.z = Math.PI / 2;
   motor.position.set(0.5, 0.92, 0.05);
   const pump = box(0.26, 0.3, 0.26, mat(0xa8b0b8, { metalness: 0.55, roughness: 0.35 }));
@@ -1797,7 +1797,7 @@ function buildServiceUnit() {
   pipe.position.set(0.35, 1.0, 0);
   const bodyR = box(0.16, 0.18, 0.16, mat(0x2c3138));
   bodyR.position.set(0.35, 1.0, 0);
-  const knob = cyl(0.06, 0.1, mat(0x3a7bd5), 20);
+  const knob = cyl(0.06, 0.1, mat(0x45709a), 20);
   knob.position.set(0.35, 1.14, 0);
   const bowl = new THREE.Mesh(
     new THREE.CylinderGeometry(0.06, 0.045, 0.24, 20),
@@ -2495,7 +2495,7 @@ const setLed = (m, on) => {
 function fieldMotor(d) {
   const g = new THREE.Group();
   const three = d.type === "jwsim/motor-3ph" || d.type === "jwsim/motor-2v" || (d.type === "jwsim/motor" && !/DC/i.test(String(d.params?.rating ?? "")));
-  const bodyM = mat(three ? 0x2f6fb5 : 0x8b939c, { metalness: 0.35, roughness: 0.45 });
+  const bodyM = mat(three ? 0x3d6585 : 0x8b939c, { metalness: 0.35, roughness: 0.45 });
   const base = box(0.5, 0.08, 0.36, FM.concrete);
   base.position.y = 0.04;
   const bed = box(0.4, 0.04, 0.26, PUMP.base);
@@ -2524,7 +2524,7 @@ function fieldMotor(d) {
   fan.rotation.z = Math.PI / 2;
   fan.position.set(-0.2, ay, 0);
   g.add(fan);
-  const tb = box(0.1, 0.07, 0.1, mat(three ? 0x24578f : 0x6f7882));
+  const tb = box(0.1, 0.07, 0.1, mat(three ? 0x2f4f6b : 0x6f7882));
   tb.position.set(-0.03, ay + R + 0.035, 0);
   const gland = cyl(0.014, 0.03, FM.dark, 10);
   gland.rotation.x = Math.PI / 2;
@@ -2601,7 +2601,7 @@ function fieldProx(d) {
     n.position.set(x, 0.5, 0.05);
     return n;
   });
-  const face = cyl(0.023, 0.006, cap ? mat(0xf08a24) : mat(0x2f6fb5), 18);
+  const face = cyl(0.023, 0.006, cap ? mat(0xf08a24) : mat(0x3d6585), 18);
   face.rotation.z = Math.PI / 2;
   face.position.set(0.113, 0.5, 0.05);
   const led = statusLed(0.01);
@@ -2637,7 +2637,7 @@ function fieldPhoto() {
   beam.rotation.z = Math.PI / 2;
   beam.position.set(0.465, 0.5, 0.05);
   const person = new THREE.Group();
-  const torso = cyl(0.09, 0.5, mat(0x2f6fb5), 14);
+  const torso = cyl(0.09, 0.5, mat(0x3d6585), 14);
   torso.position.y = 0.55;
   const headM = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 10), mat(COL.person));
   headM.position.y = 0.92;
@@ -2686,7 +2686,7 @@ function fieldBuzzer() {
 /** Electroválvula de agua en un tramo de tubería (cuerpo de bronce y bobina). */
 function fieldWaterValve() {
   const g = fieldStand(0.35);
-  const pipe = cyl(0.03, 0.5, mat(0x2f6fb5, { metalness: 0.3 }), 14);
+  const pipe = cyl(0.03, 0.5, mat(0x3d6585, { metalness: 0.3 }), 14);
   pipe.rotation.z = Math.PI / 2;
   pipe.position.set(0, 0.45, 0.05);
   const bodyV = box(0.1, 0.07, 0.07, FM.brass);
@@ -2711,7 +2711,7 @@ function fieldWaterValve() {
 /** Presostato / termostato / instrumento genérico sobre un tramo de tubería. */
 function fieldInstrument(d) {
   const g = fieldStand(0.4);
-  const pipe = cyl(0.03, 0.4, mat(0x2f6fb5, { metalness: 0.3 }), 14);
+  const pipe = cyl(0.03, 0.4, mat(0x3d6585, { metalness: 0.3 }), 14);
   pipe.rotation.z = Math.PI / 2;
   pipe.position.set(0, 0.45, 0.05);
   const stem = cyl(0.01, 0.08, FM.galv, 8);
@@ -3595,8 +3595,8 @@ function buildPanel(spec, { bench = false } = {}) {
 // Electrobomba y válvulas de la sala de bombas. Eje de la bomba a lo largo de z
 // (motor hacia +z, voluta hacia −z); origen en el centro de la base, sobre la losa.
 const PUMP = {
-  blue: mat(0x2f6fb5, { metalness: 0.35, roughness: 0.45 }),
-  blueDk: mat(0x24578f, { metalness: 0.35, roughness: 0.5 }),
+  blue: mat(0x3d6585, { metalness: 0.35, roughness: 0.45 }),
+  blueDk: mat(0x2f4f6b, { metalness: 0.35, roughness: 0.5 }),
   iron: mat(0x6f7882, { metalness: 0.5, roughness: 0.45 }),
   steel: mat(0xb8c0c8, { metalness: 0.6, roughness: 0.35 }),
   base: mat(0x3a4048, { metalness: 0.4, roughness: 0.55 }),
@@ -3830,7 +3830,7 @@ function buildBuilding(p, spec = { devices: [] }) {
   const W = cx0 + CW;
   const WT = 0.15; // muros de la caja
   const steel = mat(0xb8c0c8, { metalness: 0.6, roughness: 0.35, map: tex("cepillado", 1, 4) });
-  const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
+  const pipeM = mat(0x3d6585, { metalness: 0.3 });
   const conduitM = mat(0x5f6670, { roughness: 0.6 });
   const wallM = mat(0xd9dee4, { roughness: 0.88, map: tex("concreto", 4, 4) });
   const trimM = mat(0xc4cad1, { roughness: 0.85, map: tex("concreto", 6, 1) });
@@ -4053,7 +4053,7 @@ function buildBuilding(p, spec = { devices: [] }) {
     // Succión desde el colector con su válvula de compuerta.
     const zs = pz + ep.suctionZ;
     const suc = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
-    const dis = flowMat(0x2f6fb5, 0x9fd8ff, { metalness: 0.3 });
+    const dis = flowMat(0x3d6585, 0x9fd8ff, { metalness: 0.3 });
     top.add(flowRun([[x, ay, -0.75], [x, ay, zs]], 0.04, suc));
     const sv = gateValve(0.04);
     sv.rotation.x = -Math.PI / 2;
@@ -4072,13 +4072,13 @@ function buildBuilding(p, spec = { devices: [] }) {
   // Colector de succión desde el pie del tanque, de descarga hasta el hidroneumático y la bajada.
   const xEnd = px0 + (n - 1) * 0.9;
   const sucF = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
-  const disF = flowMat(0x2f6fb5, 0x9fd8ff, { metalness: 0.3 });
-  const bajF = flowMat(0x2f6fb5, 0x9fd8ff, { metalness: 0.3 });
+  const disF = flowMat(0x3d6585, 0x9fd8ff, { metalness: 0.3 });
+  const bajF = flowMat(0x3d6585, 0x9fd8ff, { metalness: 0.3 });
   top.add(flowRun([[tank ? tx + 0.55 : px0 - 0.4, ay, -0.75], [xEnd + 0.15, ay, -0.75]], 0.05, sucF));
   const hx = xEnd + 0.75;
   const downX = We - 0.25;
   top.add(flowRun([[px0 - 0.15, 1.05, pz - 0.16], [downX, 1.05, pz - 0.16], [downX, 1.05, DP / 2 + 0.12]], 0.05, disF));
-  const hydro = cyl(0.17, 0.6, mat(0x3a7bd5, { metalness: 0.3, roughness: 0.4 }), 28);
+  const hydro = cyl(0.17, 0.6, mat(0x45709a, { metalness: 0.3, roughness: 0.4 }), 28);
   hydro.position.set(hx, 0.5, -0.6);
   const hfoot = cyl(0.12, 0.2, mat(0x3a4048), 16);
   hfoot.position.set(hx, 0.1, -0.6);
@@ -4302,7 +4302,7 @@ function buildLift(p) {
   const top = (n - 1) * H;
   const tall = top + 1.6;
   const steel = mat(0x4c5561, { metalness: 0.55, roughness: 0.45 });
-  const yellow = mat(0xf2b705, { metalness: 0.2, roughness: 0.55 });
+  const yellow = mat(0xd9a92a, { metalness: 0.2, roughness: 0.55 });
   const concrete = mat(0xa9adb2, { roughness: 0.95, metalness: 0 });
   const beamX = (len, y, z, m = steel) => {
     const b = box(len, 0.05, 0.05, m);
@@ -4390,7 +4390,7 @@ function buildLift(p) {
   const mot = fm.group;
   mot.scale.setScalar(0.75);
   mot.position.set(0.12, tall + 0.03 - 0.06, 0);
-  const gearbox = box(0.2, 0.22, 0.24, mat(0x2f6fb5, { metalness: 0.3 }));
+  const gearbox = box(0.2, 0.22, 0.24, mat(0x3d6585, { metalness: 0.3 }));
   gearbox.position.set(0.5, tall + 0.15, 0);
   const drum = new THREE.Group();
   const dr = cyl(0.11, 0.3, mat(0x9aa3ad, { metalness: 0.5 }), 20);
@@ -4611,7 +4611,7 @@ function buildLift(p) {
 /** Filtro de arena: tanque a presión con su lecho (se oscurece al colmatarse), válvulas y manómetro diferencial. */
 function buildFilter() {
   const g = new THREE.Group();
-  const shell = cyl(0.42, 1.5, mat(0x2f6fb5, { metalness: 0.3, roughness: 0.4, transparent: true, opacity: 0.55 }), 32);
+  const shell = cyl(0.42, 1.5, mat(0x3d6585, { metalness: 0.3, roughness: 0.4, transparent: true, opacity: 0.55 }), 32);
   shell.position.set(0.6, 0.95, 0);
   const capT = new THREE.Mesh(new THREE.SphereGeometry(0.42, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), shell.material);
   capT.position.set(0.6, 1.7, 0);
@@ -4630,7 +4630,7 @@ function buildFilter() {
     leg.position.set(x, 0.12, 0);
     g.add(leg);
   }
-  const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
+  const pipeM = mat(0x3d6585, { metalness: 0.3 });
   const inP = cyl(0.04, 0.6, pipeM, 12);
   inP.rotation.z = Math.PI / 2;
   inP.position.set(0.0, 1.85, 0);
