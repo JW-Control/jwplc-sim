@@ -1111,7 +1111,20 @@ function setupPicking(canvas) {
       if (!Sc?.running?.()) return;
       const h = pick(e);
       if (!h) return;
-      const a = (Sc.actionsOf(h.id) ?? []).find((x) => x.kind !== "value");
+      if (h.key) {
+        // Tecla del JWPLC Basic: apretada mientras se mantiene el clic.
+        e.stopImmediatePropagation();
+        V.controls.enabled = false;
+        window.JwsimBoard?.press(h.key, true);
+        const up = () => {
+          window.JwsimBoard?.press(h.key, false);
+          V.controls.enabled = true;
+          window.removeEventListener("pointerup", up);
+        };
+        window.addEventListener("pointerup", up);
+        return;
+      }
+      const a = (Sc.actionsOf(h.id) ?? []).find((x) => x.kind !== "value" && (!h.act || x.id === h.act));
       if (!a) return;
       e.stopImmediatePropagation();
       V.controls.enabled = false;
@@ -1986,13 +1999,17 @@ function dinBreaker(poles, label) {
   const front = box(w - 0.004, 0.09, 0.016, PM.white);
   front.position.set(0, 0, 0.068);
   g.add(body, front);
+  const levers = [];
+  // Ventanita del estado (IEC): rojo = cerrado (I), verde = abierto (O).
+  const winM = mat(0xd8282d, { roughness: 0.5 });
   for (let i = 0; i < poles; i++) {
     const x = -w / 2 + 0.018 + i * 0.036;
     const lever = box(0.014, 0.03, 0.022, PM.black);
     lever.position.set(x, 0.008, 0.085);
-    const win = box(0.012, 0.008, 0.002, PM.green);
+    const win = box(0.012, 0.008, 0.002, winM);
     win.position.set(x, 0.034, 0.077);
     g.add(lever, win);
+    levers.push(lever);
     if (i) {
       const sep = box(0.001, 0.18, 0.062, PM.grey);
       sep.position.set(-w / 2 + i * 0.036, 0, 0.031);
@@ -2003,6 +2020,7 @@ function dinBreaker(poles, label) {
     const bar = box(w - 0.02, 0.006, 0.012, PM.black);
     bar.position.set(0, 0.008, 0.098);
     g.add(bar);
+    levers.push(bar);
   }
   const xs = Array.from({ length: poles }, (_, i) => -w / 2 + 0.018 + i * 0.036);
   screwRow(g, xs, 0.075, 0.061);
@@ -2010,7 +2028,17 @@ function dinBreaker(poles, label) {
   const lb = plate(Math.min(w - 0.006, 0.06), 0.014, label, { bg: "#eef0f2", fg: "#1e2226", font: "bold 64px sans-serif" });
   lb.position.set(0, -0.032, 0.0765);
   g.add(lb);
-  return { group: g, w, h: 0.18, top: xs, bottom: xs };
+  // Palanca arriba = cerrado (I); abajo = abierto o disparado (O).
+  let state = null;
+  const update = (o) => {
+    const on = o?.on !== false;
+    if (on === state) return;
+    state = on;
+    for (const l of levers) l.position.y = on ? 0.016 : 0;
+    winM.color.setHex(on ? 0xd8282d : 0x2fae4f);
+  };
+  update({ on: true });
+  return { group: g, w, h: 0.18, top: xs, bottom: xs, levers, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
 }
 function dinContactor(overload) {
   const g = new THREE.Group();
@@ -2148,7 +2176,7 @@ function vfdModel() {
   lb.position.set(0, -0.03, 0.1315);
   g.add(pad, sc.plane, knob, run, stop, ent, led, cover, lb);
   const xs = [-0.045, -0.015, 0.015, 0.045];
-  return { group: g, w, h, top: xs.slice(0, 3), bottom: xs, screen: sc, led };
+  return { group: g, w, h, top: xs.slice(0, 3), bottom: xs, screen: sc, led, keys: [[run, "run"], [stop, "stop"], [ent, "enter"]] };
 }
 /** Controlador de temperatura (48×96): PV en rojo, SV en verde y LED de salida. */
 function tempCtrlModel() {
@@ -2313,7 +2341,7 @@ function dinOverload() {
   const xs = [-0.03, 0, 0.03];
   screwRow(g, xs, 0.055, 0.081, 0.005);
   screwRow(g, xs, -0.055, 0.081, 0.005);
-  return { group: g, w, h: 0.13, top: xs, bottom: xs };
+  return { group: g, w, h: 0.13, top: xs, bottom: xs, keys: [[test, "test"], [reset, "reset"]] };
 }
 function dinRelay() {
   const g = new THREE.Group();
@@ -2357,6 +2385,10 @@ function loadBoard() {
           entry: Number(b.dataset.entrada) - vy,
         };
       });
+      const keys = [...svg.querySelectorAll(".tecla")].map((k) => {
+        const r = k.querySelector("rect");
+        return { sig: k.dataset.btn, x: Number(r.getAttribute("x")) - vx, y: Number(r.getAttribute("y")) - vy, w: Number(r.getAttribute("width")), h: Number(r.getAttribute("height")) };
+      });
       const leds = [...svg.querySelectorAll(".led-ancla")].map((c) => ({ sig: c.dataset.senal, x: Number(c.getAttribute("cx")) - vx, y: Number(c.getAttribute("cy")) - vy }));
       const t = svg.querySelector("#tft");
       const tft = { x: Number(t.getAttribute("x")) - vx, y: Number(t.getAttribute("y")) - vy, w: Number(t.getAttribute("width")), h: Number(t.getAttribute("height")) };
@@ -2367,7 +2399,7 @@ function loadBoard() {
         c.width = Math.round(vw * k);
         c.height = Math.round(vh * k);
         c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        Object.assign(BOARD, { ready: true, canvas: c, vw, vh, bornes, leds, tft });
+        Object.assign(BOARD, { ready: true, canvas: c, vw, vh, bornes, leds, tft, keys });
         // Si la vista ya está armada, se rearma con el PLC fiel.
         if (V.visible) {
           V.sig = null;
@@ -2445,11 +2477,19 @@ function plcBasic() {
     g.add(m);
     return { sig: l.sig, mesh: m };
   });
+  // Teclas de la botonera: una tapa apenas en relieve sobre el dibujo (se hunde al apretar).
+  const keyM = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const keys = (BOARD.keys ?? []).map((k) => {
+    const m = box(k.w * S, k.h * S, 0.004, keyM);
+    m.position.set(X(k.x + k.w / 2), Y(k.y + k.h / 2), zU + 0.004);
+    g.add(m);
+    return { sig: k.sig, mesh: m };
+  });
   // Bornes: el cable entra por el borde de la bornera (arriba, o abajo en relés y RS-485).
   const terms = {};
   // (el cable del RS-485 baja por delante de la base, como en la placa real).
   for (const b of BOARD.bornes) terms[b.id] = [X(b.x), Y(b.entry < b.y ? b.y - 50 : b.y + 50), b.block === "med" ? zL + 0.012 : (b.y < 990 ? zU : zL) - 0.01, b.entry < b.y];
-  return { group: g, w, h, up: h / 2, down: h / 2, terms, leds, tft: !!TFT_TEX, tftMesh, top: [], bottom: [] };
+  return { group: g, w, h, up: h / 2, down: h / 2, terms, leds, keys, tft: !!TFT_TEX, tftMesh, top: [], bottom: [] };
 }
 
 // ------------------------------------------------------------------ campo
@@ -3071,21 +3111,34 @@ function buildPanel(spec, { bench = false } = {}) {
   const plcs = [];
   const contactors = [];
   const mods = []; // equipos del riel con indicadores vivos (pantallas, LED)
+  // Mandos del riel que se accionan con clic (palancas, teclas): { mesh, id, act }.
+  const railHits = [];
+  const keysOf = (m, id) => {
+    for (const [mesh, act] of m.keys ?? []) railHits.push({ mesh, id, act });
+  };
   const make = (d) => {
     const t = base(d.type);
     if (t === "power-3ph" || t === "breaker" || t === "power-230vac" || t === "motor-protector") {
       const poles = t === "power-230vac" ? 2 : t === "breaker" ? Number(String(d.params?.poles ?? "1").replace(/\D/g, "") || 1) : 3;
-      return dinBreaker(poles, t === "power-3ph" ? "3×380" : t === "power-230vac" ? "230 V" : t === "motor-protector" ? "QM" : "C16");
+      const m = dinBreaker(poles, t === "power-3ph" ? "3×380" : t === "power-230vac" ? "230 V" : t === "motor-protector" ? "QM" : "C16");
+      // La palanca sigue al estado (también la de la red, que baja si dispara);
+      // la del termomagnético y del guardamotor se acciona con clic.
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      if (t === "breaker" || t === "motor-protector") for (const l of m.levers) railHits.push({ mesh: l, id: d.id, act: t === "breaker" ? "lever" : "knob" });
+      return m;
     }
     if (t === "power-24vdc") return dinPsu();
     if (t === "jwplc-basic") {
       const m = plcBasic();
       plcs.push({ id: d.id, paint: m.screen?.paint, leds: m.leds ?? [], tft: m.tft, tftMesh: m.tftMesh });
+      // Botonera de la placa: cada tecla es su señal BTN_* (se mantiene mientras se aprieta).
+      for (const k of m.keys ?? []) railHits.push({ mesh: k.mesh, id: k.sig, key: k.sig });
       return m;
     }
     if (t === "vfd-el") {
       const m = vfdModel();
       vfds.push({ id: d.id, paint: m.screen.paint, led: m.led, plane: m.screen.plane });
+      keysOf(m, d.id);
       return m;
     }
     if (["ammeter", "voltmeter", "energy-meter", "signal-source", "potentiometer", "usb-rs485"].includes(t)) {
@@ -3093,7 +3146,11 @@ function buildPanel(spec, { bench = false } = {}) {
       mods.push({ id: d.id, update: m.update, live: m.live });
       return m;
     }
-    if (t === "overload-relay") return dinOverload();
+    if (t === "overload-relay") {
+      const m = dinOverload();
+      keysOf(m, d.id);
+      return m;
+    }
     if (t === "temp-controller" || t === "remote-io" || t === "remote-io-tcp") {
       const m = t === "temp-controller" ? tempCtrlModel() : remoteIoModel(t === "remote-io-tcp");
       mods.push({ id: d.id, update: m.update, live: m.live });
@@ -3264,7 +3321,7 @@ function buildPanel(spec, { bench = false } = {}) {
   }
   const lamps = [];
   const doorAt = new Map();
-  const hits = [];
+  const hits = [...railHits];
   const controls = [];
   if (bench && door.length) {
     const top = yLow - y0 - 0.14 + 0.065;
@@ -3877,7 +3934,8 @@ function buildBuilding(p, spec = { devices: [] }) {
   g.add(sign);
   // Techo de la caseta y su puerta hacia la azotea (muro izquierdo, en el descanso de adelante).
   wall(CW + 0.1, 0.15, DP, cx0 + CW / 2, CH + 0.075, 0, mat(0xc4cad1, { emissive: 0x34373b }));
-  const roofDoor = { z0: 1.75, z1: 2.75, h: BH + 0.04 + 2.1 };
+  const roofDoorZ0 = 1.75;
+  const roofDoor = { z0: roofDoorZ0, z1: 2.75, h: BH + 0.04 + 2.1 };
   // Muro izquierdo (lado departamentos): entero hasta la azotea; en la caseta, con el vano de la puerta.
   wall(WT, BH + 0.04, DP, cx0 + WT / 2, (BH + 0.04) / 2, 0);
   const capH = CH - (BH + 0.04);
@@ -3905,13 +3963,17 @@ function buildBuilding(p, spec = { devices: [] }) {
   const tread = (2 * LZ) / NS;
   for (let f = 0; f < floors; f++) {
     const y0 = f * FH;
+    // Peldaños en diente de sierra apoyados en la losa inclinada: cada uno baja
+    // solo hasta la losa (rise + 8 cm), así bajo el tramo queda la altura libre
+    // del piso (antes eran bloques macizos que colgaban 1,4 m bajo el tramo).
+    const SH = rise + 0.08;
     for (let k = 0; k < NS; k++) {
       // Tramo A: de adelante (z = +LZ) hacia el fondo.
-      const sa = box(midX - 0.05 - inX0, rise * (k + 1), tread, stepM);
-      sa.position.set((inX0 + midX - 0.05) / 2, y0 + (rise * (k + 1)) / 2, LZ - tread * (k + 0.5));
+      const sa = box(midX - 0.05 - inX0, SH, tread, stepM);
+      sa.position.set((inX0 + midX - 0.05) / 2, y0 + rise * (k + 1) - SH / 2, LZ - tread * (k + 0.5));
       // Tramo B: del fondo hacia adelante, sobre el descanso de atrás.
-      const sb = box(inX1 - midX - 0.05, rise * (k + 1), tread, stepM);
-      sb.position.set((midX + 0.05 + inX1) / 2, y0 + FH / 2 + (rise * (k + 1)) / 2, -LZ + tread * (k + 0.5));
+      const sb = box(inX1 - midX - 0.05, SH, tread, stepM);
+      sb.position.set((midX + 0.05 + inX1) / 2, y0 + FH / 2 + rise * (k + 1) - SH / 2, -LZ + tread * (k + 0.5));
       g.add(sa, sb);
     }
     // Losas inclinadas bajo cada tramo (se ven desde el tramo de abajo).
@@ -3978,8 +4040,13 @@ function buildBuilding(p, spec = { devices: [] }) {
   let refill = null;
   let ptRig = null;
   const dyn = []; // piezas que se mueven: no entran al horneado estático
+  // Distribución de la azotea: los equipos van atrás (tanque, bombas,
+  // colectores e hidroneumático) y adelante queda el pasillo libre que viene
+  // de la caseta, con el tablero de frente a él. Ninguna tubería cruza el
+  // pasillo a la altura de la cabeza: la descarga sube por el muro de la
+  // caseta y pasa sobre la puerta a 2,45 m.
   const tx = 1.05;
-  const tz = -0.35;
+  const tz = -1.45;
   if (tankDev) {
     tank = buildRoofTank();
     tank.group.position.set(tx, 0, tz);
@@ -4023,7 +4090,8 @@ function buildBuilding(p, spec = { devices: [] }) {
   // Electrobombas sobre su base de concreto: motor (con caja de bornes y
   // ventilador), acople a la vista (gira con la velocidad) y voluta.
   const px0 = 2.35;
-  const pz = 0.15;
+  const pz = -0.95;
+  const zSuc = pz - 0.9; // colector de succión
   const skidW = 0.9 * n + 0.3;
   const skid = box(skidW, 0.12, 1.0, mat(0x9aa0a6, { roughness: 0.9, map: tex("concreto", 2, 1) }));
   skid.position.set(px0 - 0.45 + skidW / 2, 0.06, pz);
@@ -4054,10 +4122,10 @@ function buildBuilding(p, spec = { devices: [] }) {
     const zs = pz + ep.suctionZ;
     const suc = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
     const dis = flowMat(0x3d6585, 0x9fd8ff, { metalness: 0.3 });
-    top.add(flowRun([[x, ay, -0.75], [x, ay, zs]], 0.04, suc));
+    top.add(flowRun([[x, ay, zSuc], [x, ay, zs]], 0.04, suc));
     const sv = gateValve(0.04);
     sv.rotation.x = -Math.PI / 2;
-    sv.position.set(x, ay, (zs - 0.75) / 2);
+    sv.position.set(x, ay, (zs + zSuc) / 2);
     // Descarga vertical: retención y compuerta bridadas.
     const zd = pz - 0.16;
     top.add(flowRun([[x, ep.dischargeY, zd], [x, 1.05, zd]], 0.04, dis));
@@ -4074,18 +4142,30 @@ function buildBuilding(p, spec = { devices: [] }) {
   const sucF = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
   const disF = flowMat(0x3d6585, 0x9fd8ff, { metalness: 0.3 });
   const bajF = flowMat(0x3d6585, 0x9fd8ff, { metalness: 0.3 });
-  top.add(flowRun([[tank ? tx + 0.55 : px0 - 0.4, ay, -0.75], [xEnd + 0.15, ay, -0.75]], 0.05, sucF));
+  top.add(flowRun([[tank ? tx + 0.55 : px0 - 0.4, ay, zSuc], [xEnd + 0.15, ay, zSuc]], 0.05, sucF));
   const hx = xEnd + 0.75;
-  const downX = We - 0.25;
-  top.add(flowRun([[px0 - 0.15, 1.05, pz - 0.16], [downX, 1.05, pz - 0.16], [downX, 1.05, DP / 2 + 0.12]], 0.05, disF));
+  const hz = pz - 0.75;
+  // Descarga: colector detrás de las bombas, sube por el muro de la caseta,
+  // pasa sobre su puerta (2,45 m) y sale por el parapeto a la bajada.
+  const downX = cx0 - 0.2;
+  const zd0 = pz - 0.16;
+  const zUp = roofDoorZ0 - 0.35;
+  const yOver = 2.45;
+  top.add(flowRun([[px0 - 0.15, 1.05, zd0], [downX, 1.05, zd0], [downX, 1.05, zUp], [downX, yOver, zUp], [downX, yOver, DP / 2 + 0.12], [downX, 1.09, DP / 2 + 0.12]], 0.05, disF));
+  // Soportes de la tubería alta (sobre la puerta y en el parapeto).
+  for (const z of [zUp + 0.6, DP / 2 - 0.15]) {
+    const brk = box(0.2, 0.04, 0.06, steel);
+    brk.position.set(downX + 0.08, yOver - 0.07, z);
+    top.add(brk);
+  }
   const hydro = cyl(0.17, 0.6, mat(0x45709a, { metalness: 0.3, roughness: 0.4 }), 28);
-  hydro.position.set(hx, 0.5, -0.6);
+  hydro.position.set(hx, 0.5, hz);
   const hfoot = cyl(0.12, 0.2, mat(0x3a4048), 16);
-  hfoot.position.set(hx, 0.1, -0.6);
+  hfoot.position.set(hx, 0.1, hz);
   top.add(hfoot);
   const dome = new THREE.Mesh(new THREE.SphereGeometry(0.17, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), hydro.material);
-  dome.position.set(hx, 0.8, -0.6);
-  top.add(hydro, dome, run([[hx, 0.9, -0.6], [hx, 1.05, -0.6], [hx, 1.05, pz - 0.16]], 0.03, pipeM));
+  dome.position.set(hx, 0.8, hz);
+  top.add(hydro, dome, run([[hx, 0.9, hz], [hx, 1.05, hz], [hx, 1.05, pz - 0.16]], 0.03, pipeM));
   const gg = gauge(0.11);
   gg.position.set(hx - 0.25, 1.23, pz - 0.1);
   top.add(gg, run([[hx - 0.25, 1.05, pz - 0.16], [hx - 0.25, 1.12, pz - 0.16]], 0.012, steel));
@@ -4172,10 +4252,11 @@ function buildBuilding(p, spec = { devices: [] }) {
     };
   }
 
-  // Tablero en la azotea, adelante a la derecha, con canalizaciones a los motores.
+  // Tablero en la azotea, junto a la salida de la caseta y de frente al
+  // pasillo (con 2 m libres delante), con canalizaciones a los motores.
   const panel = buildPanel(spec);
-  const cx = Math.min(We - 0.3 - panel.W / 2, hx + 0.2 + panel.W / 2);
-  const cz = DP / 2 - 1.05;
+  const cx = Math.max(hx - 0.1, cx0 - 0.55 - panel.W / 2);
+  const cz = pz + 1.0;
   panel.group.position.set(cx, 0, cz);
   top.add(panel.group);
   const yc = 0.06; // canalización apoyada en la losa
@@ -4196,6 +4277,8 @@ function buildBuilding(p, spec = { devices: [] }) {
     const b = new THREE.Box3().setFromObject(o);
     return [b.min.x, b.max.x, b.min.z, b.max.z];
   });
+  // Tuberías a la altura del cuerpo: colector de descarga y su subida por el muro de la caseta.
+  obstacles.push([px0 - 0.2, downX + 0.06, zd0 - 0.06, zd0 + 0.06], [downX - 0.06, cx0, zd0 - 0.06, zUp + 0.06]);
   // Sombras de contacto de los equipos sobre la losa de la azotea.
   for (const o of [panel.group, tank?.group, skid, hydro, ...pumps.map((pm) => pm.grp)].filter(Boolean)) {
     const b = new THREE.Box3().setFromObject(o);
@@ -4231,6 +4314,7 @@ function buildBuilding(p, spec = { devices: [] }) {
     door: { x: doorX, zIn: zF - 0.5 },
     core: { x0: cx0, zF },
     roofDoor,
+    panel: { x: cx, z: cz, d: panel.D },
     // Recorrido de la puerta a la azotea (pruebas): puntos x, z en orden.
     route: [
       [doorX, DP / 2 + 2],

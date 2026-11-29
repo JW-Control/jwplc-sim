@@ -501,6 +501,9 @@ function pressKey(signal, down) {
   setInput(signal, down);
 }
 
+// Para la Planta 3D: las teclas de la placa dibujada en el tablero.
+window.JwsimBoard = { press: (signal, down) => pressKey(signal, !!down) };
+
 function wireKeypad() {
   for (const k of document.querySelectorAll("#keypad .key")) {
     const sig = k.dataset.btn;

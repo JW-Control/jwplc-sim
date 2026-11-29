@@ -714,6 +714,24 @@ Cada equipo de la azotea se dibuja con su propio estado:
 - el transmisor de presión (p. ej. PT1), junto al manómetro, con un visor que
   muestra la lectura, «Err» con el sensor abierto (Diagnóstico) y nada sin
   24 V.
+
+Distribución de la azotea (pensada para la vista «Caminar»): tanque, bombas,
+colectores e hidroneumático van hacia el fondo; adelante queda un pasillo
+libre desde la caseta. La descarga sube por el muro de la caseta y cruza
+sobre su puerta a 2,45 m antes de bajar por la fachada; el tablero está
+junto a la caseta, de frente al pasillo, con 2 m libres delante. Las
+tuberías a la altura del cuerpo cuentan como obstáculos. Los peldaños de la
+escalera se apoyan en su losa inclinada (diente de sierra), de modo que bajo
+cada tramo queda la altura libre del piso; `e2e-3d-caminar` mide la altura
+libre en todo el recorrido (criterio CABEZA, mínimo 2,0 m).
+
+Mandos que se accionan con clic en el tablero 3D (en órbita o con la mira al
+caminar): pulsadores, selectores y paro de emergencia de la puerta; palanca
+del termomagnético (`lever`) y perilla del guardamotor (`knob`), que además
+bajan cuando disparan (también la de la red); teclas RUN, STOP y ENTER del
+variador; TEST y RESET del relé térmico suelto; y las seis teclas del
+JWPLC Basic (BTN_*, apretadas mientras se mantiene el clic). Los
+contactores no tienen accionamiento manual en el simulador.
 | `jwsim/lift` (montacargas, `scene/devices/lift.mjs`) | `motor` (positivo sube; `velocidad` m/s a speed 1) | `altura` (m, segmento: los finales de piso y de sobrerrecorrido se enlazan aquí), `piso`, `enPiso` (−1 entre pisos), `pisoTxt`, `puerta0`… (true = abierta), `puertasCerradas`, `sobrecarga`, `movimiento`, `tope` | `puerta0`…`puerta5`, `sobrecarga` (toggles, también con clic en el símbolo) |
 | `jwsim/sand-filter` (filtro de arena, `scene/devices/treatment.mjs`) | `bomba`, `servicio` (p. ej. `Y1.open`), `retrolavado` (p. ej. `Y2.open`) | `dp` (bar, para el presostato diferencial), `qServicio`, `qRetrolavado` (L/min), `qRel` (0-1, Bomba del reservorio), `colmatacion` (%), `turbidez`, `turbidezSalida` (NTU), `lavando`, `cerrado` | `turbidez` (perilla), `colmatar` |
 

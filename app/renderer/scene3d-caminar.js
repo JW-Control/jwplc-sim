@@ -6,7 +6,8 @@
 // piso hasta la caseta y se sale a la azotea, donde están las bombas y el
 // tablero. Con el mouse capturado (clic en la vista) se mira alrededor; WASD o
 // las flechas caminan, Mayús corre y el clic acciona lo que está en la mira
-// (selector, pulsadores, válvulas) igual que en el esquema. Esc suelta el
+// (selector, pulsadores, palanca del termomagnético y del guardamotor, teclas
+// del variador y del térmico, botonera del JWPLC Basic) igual que en el esquema. Esc suelta el
 // mouse; Esc otra vez (o «Salir») vuelve a la vista de siempre.
 //
 // El edificio declara por dónde se camina (model.walk, en sus coordenadas):
@@ -22,6 +23,7 @@ const WALK = 1.5; // m/s
 const RUN = 3.2;
 const STEP_UP = 0.45; // desnivel máximo de un paso a otro
 const REACH = 2.6; // distancia para accionar un mando
+const ACT = { lever: "palanca", knob: "perilla", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
 
 export function setupCaminar({ V, host, canvas }) {
   const st = { active: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, keys: new Set(), saved: null, last: 0 };
@@ -106,6 +108,16 @@ export function setupCaminar({ V, host, canvas }) {
     return `Escalera · piso ${Math.min(5, Math.floor((st.y + 0.3) / 2.8) + 1)}`;
   }
 
+  // Caminando, los rótulos respetan los muros (no se ven a través de ellos).
+  function labelsDepth(on) {
+    V.root?.traverse((o) => {
+      if (o.userData?.isLabel && o.material.depthTest !== on) {
+        o.material.depthTest = on;
+        o.material.needsUpdate = true;
+      }
+    });
+  }
+
   // ---- entrar y salir
   function start() {
     const model = building();
@@ -117,6 +129,7 @@ export function setupCaminar({ V, host, canvas }) {
     V.walking = true;
     V.controls.enabled = false;
     hud.hidden = false;
+    labelsDepth(true);
     btn.classList.add("on");
     btn.setAttribute("aria-pressed", "true");
     place(model);
@@ -129,6 +142,7 @@ export function setupCaminar({ V, host, canvas }) {
     V.walking = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock?.();
     hud.hidden = true;
+    labelsDepth(false);
     btn.classList.remove("on");
     btn.setAttribute("aria-pressed", "false");
     if (st.saved) {
@@ -261,10 +275,11 @@ export function setupCaminar({ V, host, canvas }) {
     st.last = now;
     step(model, dt, st.keys);
     place(model);
+    if ((st.frame = (st.frame ?? 0) + 1) % 30 === 0) labelsDepth(true); // rótulos nuevos tras reconstruir
     const h = locked() ? aimed() : null;
     const tg = $("vw-target");
     tg.hidden = !h;
-    if (h) tg.textContent = `Clic: ${h.id}`;
+    if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
     $("vw-where").textContent = where(model);
     return true;
   }
@@ -279,6 +294,22 @@ export function setupCaminar({ V, host, canvas }) {
     const route = model.walk.route;
     let i = 0;
     let stuck = 0;
+    // Altura libre sobre la cabeza en cada paso (pruebas: no atravesar la losa de arriba).
+    const up = new THREE.Raycaster();
+    const meshes = [];
+    model.group.traverse((o) => o.isMesh && !o.material?.transparent && meshes.push(o));
+    let libre = { h: Infinity };
+    let libreEsc = { h: Infinity };
+    const medir = () => {
+      const g = model.group;
+      up.set(g.localToWorld(new THREE.Vector3(st.x, st.y + 0.05, st.z)), new THREE.Vector3(0, 1, 0));
+      up.far = 4;
+      const h = (up.intersectObjects(meshes, false)[0]?.distance ?? 4) + 0.05;
+      const m = { h: +h.toFixed(2), x: +st.x.toFixed(2), y: +st.y.toFixed(2), z: +st.z.toFixed(2) };
+      if (h < libre.h) libre = m;
+      if (st.y < model.walk.roofY - 0.3 && h < libreEsc.h) libreEsc = m;
+    };
+    model.group.updateMatrixWorld(true);
     while (i < route.length && t < maxSeconds) {
       const [tx, tz] = route[i];
       const d = Math.hypot(tx - st.x, tz - st.z);
@@ -292,9 +323,10 @@ export function setupCaminar({ V, host, canvas }) {
       step(model, dt, new Set(["KeyW"]));
       if (Math.hypot(st.x - before[0], st.z - before[1]) < 1e-4 && ++stuck > 10) return { ok: false, punto: i, x: st.x, y: st.y, z: st.z, t };
       t += dt;
+      medir();
     }
     place(model);
-    return { ok: i >= route.length, punto: i, x: st.x, y: st.y, z: st.z, t, roofY: model.walk.roofY, donde: where(model) };
+    return { ok: i >= route.length, punto: i, x: st.x, y: st.y, z: st.z, t, roofY: model.walk.roofY, donde: where(model), libre, libreEsc };
   }
 
   return {
@@ -335,7 +367,8 @@ export function setupCaminar({ V, host, canvas }) {
         ["03-escalera", w.core.x0 + 0.5, w.core.zF - 0.4, 0.15, 0.35, 2.8],
         ["05-caseta", w.core.x0 + 1.6, (w.roofDoor.z0 + w.roofDoor.z1) / 2, Math.PI / 2, 0, w.roofY],
         ["06-azotea", w.core.x0 - 1.0, 0.9, Math.PI / 2 - 0.35, -0.2, w.roofY],
-        ["07-azotea-bombas", w.core.x0 - 0.9, -2.2, Math.atan2(w.core.x0 - 0.9 - 2.8, -2.2 - 0.15), -0.3, w.roofY],
+        ["07-azotea-bombas", w.core.x0 - 2.2, 1.7, 0.25, -0.3, w.roofY],
+        ["08-tablero", w.panel.x, w.panel.z + 1.3, 0, -0.15, w.roofY],
       ];
     },
     /** Para pruebas: se para frente a un mando de la azotea y lo pone en la mira. Devuelve lo que queda en la mira. */

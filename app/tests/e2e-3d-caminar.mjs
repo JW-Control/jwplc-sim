@@ -90,6 +90,8 @@ try {
     return w.followRoute(300);
   });
   criteria.RECORRIDO = { pass: !!res.ok && Math.abs(res.y - res.roofY) < 0.1, detail: `${res.ok ? "llegó" : "se trabó en el punto " + res.punto} · y = ${res.y?.toFixed(2)} m (azotea ${res.roofY?.toFixed(2)}) · ${res.t?.toFixed(0)} s caminando · ${res.donde ?? ""}` };
+  // Altura libre: en todo el recorrido la losa o el tramo de arriba quedan sobre la cabeza.
+  criteria.CABEZA = { pass: (res.libre?.h ?? 0) >= 2.0, detail: `altura libre mínima ${res.libre?.h} m en x ${res.libre?.x}, y ${res.libre?.y}, z ${res.libre?.z} (mínimo 2,0 m) · escalera ${res.libreEsc?.h} m en y ${res.libreEsc?.y}, z ${res.libreEsc?.z}` };
   await sleep(400);
   await shot("04-azotea-llegada");
 
