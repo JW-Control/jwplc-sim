@@ -1172,7 +1172,7 @@ function rebuild(spec) {
   if (!plant.some((d) => d.type === "jwsim/building-water") && spec.devices.some((d) => d.type === "jwsim/jwplc-basic")) {
     // Sin planta y solo con equipos de riel y de frente (las prácticas del
     // curso): banco de trabajo en vez de tablero. plant3d.banco lo fuerza.
-    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
+    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
     const bench = spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
     const panel = buildPanel(spec, { bench });
     panel.bench = bench;
@@ -1914,6 +1914,72 @@ function remoteIoModel(tcp) {
     },
   };
 }
+/** Equipo de riel con pantalla: instrumentos, fuente de señal, potenciómetro y adaptador. */
+function dinMeter(t) {
+  const g = new THREE.Group();
+  const spec = {
+    ammeter: { w: 0.072, label: "A", fg: "#ff3b30" },
+    voltmeter: { w: 0.072, label: "V", fg: "#ff3b30" },
+    "energy-meter": { w: 0.108, label: "kWh", fg: "#7dff9a" },
+    "signal-source": { w: 0.072, label: "Señal", fg: "#ffcc00" },
+    potentiometer: { w: 0.054, label: "Pot", fg: "#7dff9a" },
+    "usb-rs485": { w: 0.054, label: "USB/485", fg: "#ffffff" },
+  }[t];
+  const w = spec.w;
+  const body = box(w, 0.18, 0.07, PM.white);
+  body.position.z = 0.035;
+  g.add(body);
+  let sc = null;
+  if (t !== "usb-rs485") {
+    sc = screen(w - 0.012, 0.03, { bg: "#0b0d10", fg: spec.fg, font: "bold 90px monospace" });
+    sc.plane.position.set(0, 0.035, 0.0705);
+    g.add(sc.plane);
+  }
+  const lb = plate(w - 0.012, 0.014, spec.label, { bg: "#eef0f2", fg: "#1e2226", font: "bold 60px sans-serif" });
+  lb.position.set(0, 0.06, 0.0705);
+  g.add(lb);
+  if (t === "potentiometer" || t === "signal-source") {
+    const knob = cyl(0.014, 0.012, mat(0x3a4048), 20);
+    knob.rotation.x = Math.PI / 2;
+    knob.position.set(0, -0.012, 0.076);
+    g.add(knob);
+  }
+  if (t === "usb-rs485") {
+    const usb = box(0.014, 0.008, 0.012, mat(0x9aa3ad, { metalness: 0.5 }));
+    usb.position.set(0, 0.02, 0.074);
+    const led = statusLed(0.003, 0x2fd05a);
+    led.position.set(0, -0.005, 0.071);
+    g.add(usb, led);
+  }
+  const xs = w > 0.1 ? [-0.036, -0.012, 0.012, 0.036] : [-0.012, 0.012];
+  screwRow(g, xs, 0.075, 0.071, 0.005);
+  screwRow(g, xs, -0.075, 0.071, 0.005);
+  const text = (o) =>
+    t === "energy-meter" ? (o.powered ? `${Math.round(o.watts ?? 0)} W` : "----")
+    : t === "potentiometer" ? `${Number(o.pos ?? 0).toFixed(0)} %`
+    : String(o.texto ?? o.lcd ?? "---").replace(/ (V|A|mA)$/, "");
+  return { group: g, w, h: 0.18, top: xs, bottom: xs, live: sc ? [sc.plane] : [], update: (o) => sc?.paint(text(o)) };
+}
+/** Relé térmico suelto (no acoplado a un contactor): dial azul, TEST rojo y RESET. */
+function dinOverload() {
+  const g = new THREE.Group();
+  const w = 0.09;
+  const body = box(w, 0.13, 0.08, PM.white);
+  body.position.z = 0.04;
+  const dial = cyl(0.012, 0.006, mat(0x2f8be0), 16);
+  dial.rotation.x = Math.PI / 2;
+  dial.position.set(-0.02, 0.01, 0.083);
+  const test = box(0.012, 0.008, 0.006, PM.red);
+  test.position.set(0.02, 0.02, 0.083);
+  const reset = cyl(0.008, 0.008, PM.blueBtn, 14);
+  reset.rotation.x = Math.PI / 2;
+  reset.position.set(0.02, -0.01, 0.084);
+  g.add(body, dial, test, reset);
+  const xs = [-0.03, 0, 0.03];
+  screwRow(g, xs, 0.055, 0.081, 0.005);
+  screwRow(g, xs, -0.055, 0.081, 0.005);
+  return { group: g, w, h: 0.13, top: xs, bottom: xs };
+}
 function dinRelay() {
   const g = new THREE.Group();
   const w = 0.036;
@@ -2057,8 +2123,8 @@ function plcBasic() {
 // soporte en la fila de campo, con su canalización desde el tablero, y se
 // acciona con clic (como en el esquema) cuando la simulación corre.
 const FIELD = {
-  motor: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph"]),
-  kinds: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph", "jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-capacitive", "jwsim/buzzer", "jwsim/water-valve", "jwsim/pressure-switch", "jwsim/float-switch", "jwsim/chlorine-rs485", "jwsim/pressure-rs485", "jwsim/thermostat", "jwsim/level-electrodes", "jwsim/pc-modbus-tcp"]),
+  motor: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph", "jwsim/motor-2v"]),
+  kinds: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph", "jwsim/motor-2v", "jwsim/pt100-rs485", "jwsim/ph-rs485", "jwsim/fermentador", "jwsim/usb-pc", "jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-capacitive", "jwsim/buzzer", "jwsim/water-valve", "jwsim/pressure-switch", "jwsim/float-switch", "jwsim/chlorine-rs485", "jwsim/pressure-rs485", "jwsim/thermostat", "jwsim/level-electrodes", "jwsim/pc-modbus-tcp"]),
 };
 const FM = {
   post: mat(0x4b5563, { metalness: 0.4, roughness: 0.5 }),
@@ -2093,7 +2159,7 @@ const setLed = (m, on) => {
 /** Motor de campo sobre su base, con un volante pintado para ver el giro y el sentido. */
 function fieldMotor(d) {
   const g = new THREE.Group();
-  const three = d.type === "jwsim/motor-3ph" || (d.type === "jwsim/motor" && !/DC/i.test(String(d.params?.rating ?? "")));
+  const three = d.type === "jwsim/motor-3ph" || d.type === "jwsim/motor-2v" || (d.type === "jwsim/motor" && !/DC/i.test(String(d.params?.rating ?? "")));
   const bodyM = mat(three ? 0x2f6fb5 : 0x8b939c, { metalness: 0.35, roughness: 0.45 });
   const base = box(0.5, 0.08, 0.36, FM.concrete);
   base.position.y = 0.04;
@@ -2322,7 +2388,7 @@ function fieldInstrument(d) {
   const led = statusLed(0.009);
   led.position.set(0.035, 0.585, 0.087);
   g.add(pipe, stem, head, sc.plane, led);
-  const q = { "jwsim/pressure-switch": "presion", "jwsim/thermostat": "temperatura", "jwsim/chlorine-rs485": "cloro", "jwsim/pressure-rs485": "presion" }[d.type];
+  const q = { "jwsim/pressure-switch": "presion", "jwsim/thermostat": "temperatura", "jwsim/chlorine-rs485": "cloro", "jwsim/pressure-rs485": "presion", "jwsim/pt100-rs485": "temp", "jwsim/ph-rs485": "ph" }[d.type];
   return {
     group: g,
     anchor: [0, 0.62, 0.0],
@@ -2335,7 +2401,7 @@ function fieldInstrument(d) {
   };
 }
 /** PC con JW Modbus Tool: laptop sobre una mesita; la pantalla muestra holding y bobinas. */
-function fieldLaptop() {
+function fieldLaptop(_d, mode = "modbus") {
   const g = new THREE.Group();
   const top = box(0.6, 0.03, 0.4, mat(0xc9a77c, { roughness: 0.7 }));
   top.position.y = 0.72;
@@ -2370,6 +2436,7 @@ function fieldLaptop() {
   g.add(lap);
   let last = "";
   const paint = (o) => {
+    if (mode === "serial") return paintSerial(o);
     const on = !!o.connected;
     const hs = Array.from({ length: 8 }, (_, k) => o[`h${k}`]);
     const cs = Array.from({ length: 8 }, (_, k) => !!o[`c${k}`]);
@@ -2415,12 +2482,69 @@ function fieldLaptop() {
     });
     tex.needsUpdate = true;
   };
+  // PC por USB: monitor serie del puerto COM.
+  const paintSerial = (o) => {
+    const key = String(o.com ?? "");
+    if (key === last) return;
+    last = key;
+    const x = c.getContext("2d");
+    x.fillStyle = "#1e2226";
+    x.fillRect(0, 0, 512, 320);
+    x.fillStyle = "#2b2f35";
+    x.fillRect(0, 0, 512, 44);
+    x.fillStyle = "#ffffff";
+    x.font = "bold 24px sans-serif";
+    x.textBaseline = "middle";
+    x.fillText(`Monitor serie · ${key || "COM"}`, 14, 22);
+    x.fillStyle = "#7dff9a";
+    x.font = "20px monospace";
+    ["115200 baudios", "> _"].forEach((l, i) => x.fillText(l, 14, 80 + i * 34));
+    tex.needsUpdate = true;
+  };
   paint({});
   return {
     group: g,
     anchor: [0, 0.72, -0.18],
     hit: [shell, base],
     update: paint,
+  };
+}
+/** Fermentador: tanque de acero inoxidable con camisa, válvula y lectura de temperatura. */
+function fieldFermenter() {
+  const g = new THREE.Group();
+  const steel = mat(0xd5dae0, { metalness: 0.45, roughness: 0.3 });
+  for (const [x, z] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]]) {
+    const leg = cyl(0.02, 0.4, steel, 10);
+    leg.position.set(x, 0.2, z);
+    g.add(leg);
+  }
+  const shell = cyl(0.34, 0.9, steel, 32);
+  shell.position.y = 0.85;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.25, 32), steel);
+  cone.rotation.x = Math.PI;
+  cone.position.y = 0.275;
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.34, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), steel);
+  dome.position.y = 1.3;
+  const jacket = cyl(0.348, 0.45, mat(0x9aa3ad, { metalness: 0.6, roughness: 0.4 }), 32);
+  jacket.position.y = 0.75;
+  const valve = box(0.08, 0.06, 0.06, FM.galv);
+  valve.position.set(0, 0.13, 0);
+  const head = box(0.14, 0.08, 0.03, mat(0xe7ebef));
+  head.position.set(0, 1.05, 0.35);
+  const sc = screen(0.12, 0.05, { bg: "#0b1a10", fg: "#7dff9a", font: "bold 80px monospace" });
+  sc.plane.position.set(0, 1.05, 0.3655);
+  const led = statusLed(0.012, 0x2f8be0);
+  led.position.set(0.1, 0.13, 0.04);
+  g.add(shell, cone, dome, jacket, valve, head, sc.plane, led);
+  return {
+    group: g,
+    anchor: [0, 0.6, 0.0],
+    hit: [shell],
+    update(o) {
+      const v = o.tMosto ?? o.tMasa;
+      sc.paint(v == null ? "---" : `${Number(v).toFixed(1)}°C`);
+      setLed(led, !!o.valvula);
+    },
   };
 }
 /** Flotador colgado de su cable en una cámara (pozo) abierta. */
@@ -2477,6 +2601,8 @@ function buildField(d, role) {
   if (t === "jwsim/water-valve") return fieldWaterValve(d);
   if (t === "jwsim/float-switch") return fieldFloat(d);
   if (t === "jwsim/pc-modbus-tcp") return fieldLaptop(d);
+  if (t === "jwsim/usb-pc") return fieldLaptop(d, "serial");
+  if (t === "jwsim/fermentador") return fieldFermenter(d);
   return fieldInstrument(d);
 }
 /** Semáforo de poste para los pilotos rojo/ámbar/verde del ejercicio. */
@@ -2601,7 +2727,7 @@ function buildPanel(spec, { bench = false } = {}) {
   const devOfType = (id) => devs.find((d) => d.id === id)?.type ?? "";
   const mounted = new Set(devs.filter((d) => d.mount).map((d) => d.mount));
   const lift = devs.some((d) => d.type === "jwsim/lift");
-  const door = of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null));
+  const door = of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null));
   // Banco: los mandos van en filas de hasta 8 al frente del tablero didáctico.
   const benchCols = Math.max(1, Math.min(8, door.length));
   const benchRows = Math.max(1, Math.ceil(door.length / benchCols));
@@ -2627,6 +2753,12 @@ function buildPanel(spec, { bench = false } = {}) {
       vfds.push({ id: d.id, paint: m.screen.paint, led: m.led, plane: m.screen.plane });
       return m;
     }
+    if (["ammeter", "voltmeter", "energy-meter", "signal-source", "potentiometer", "usb-rs485"].includes(t)) {
+      const m = dinMeter(t);
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      return m;
+    }
+    if (t === "overload-relay") return dinOverload();
     if (t === "temp-controller" || t === "remote-io" || t === "remote-io-tcp") {
       const m = t === "temp-controller" ? tempCtrlModel() : remoteIoModel(t === "remote-io-tcp");
       mods.push({ id: d.id, update: m.update, live: m.live });
@@ -2640,8 +2772,8 @@ function buildPanel(spec, { bench = false } = {}) {
     return dinRelay();
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
-  const row1 = [...of("power-230vac", "power-3ph", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("jwplc-basic")].map(withId);
-  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp"), ...of("contactor"), ...of("relay", "timer-relay", "ssr", "level-relay")].map(withId);
+  const row1 = [...of("power-230vac", "power-3ph", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
+  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay")].map(withId);
   const gap = 0.025;
   const rowW = (r) => r.reduce((a, m) => a + m.w + gap, -gap);
   const W = Math.max(0.6, Math.min(1.7, Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.17 : 0) + 0.24));
@@ -2812,7 +2944,7 @@ function buildPanel(spec, { bench = false } = {}) {
     const cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : H * 0.72 - Math.floor(i / cols) * 0.22;
     doorAt.set(d.id, { cx, cy });
     const t = base(d.type);
-    const isPush = t === "pushbutton-no" || t === "pushbutton-nc" || t === "pushbutton-lit";
+    const isPush = t.startsWith("pushbutton");
     if (isPush || t.startsWith("selector")) {
       // Mando de 22 mm: marco cuadrado oscuro y aro claro (así no se confunde con un piloto).
       const frame = box(0.058, 0.058, 0.012, PM.black);
