@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/jwsim-test-1.json",
+  "$comment": "Lección 59: sin hora todavía la bomba no se bloquea por hora punta (la consulta NTP real la prueba JWSIM_PROTOCOLOS).",
+  "sketch": "../../../JWPLC_Aprende/examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/59.La_hora_de_internet",
+  "runs": [
+    {
+      "until_ms": 25000,
+      "args": [
+        "--set",
+        "I0_0=1@1000"
+      ],
+      "expect": {
+        "console": [
+          "^Lección 59: horario punta del pozo$",
+          {
+            "match": "ESPERANDO HORA \\| normal \\| bomba: SÍ$",
+            "min": 3
+          }
+        ],
+        "console_absent": [
+          "PUNTA"
+        ]
+      }
+    }
+  ]
+}

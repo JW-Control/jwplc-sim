@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/jwsim-test-1.json",
+  "$comment": "Lección 63: sin red JW Cloud guarda las muestras para mandarlas al volver (la conexión real se prueba con scripts/cloud-dev.mjs).",
+  "sketch": "../../../JWPLC_Aprende/examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/63.Proyecto_el_pozo_en_JW_Cloud",
+  "runs": [
+    {
+      "until_ms": 25000,
+      "args": [
+        "--set",
+        "I0_1=1@0",
+        "--set",
+        "I0_2=1@0",
+        "--set",
+        "I0_0=1@1000"
+      ],
+      "expect": {
+        "console": [
+          "^Lección 63: el pozo en JW Cloud$",
+          {
+            "match": "^JW Cloud: SIN RED, 0 envíos, \\d+ esperando red$",
+            "min": 2
+          }
+        ],
+        "console_absent": []
+      }
+    }
+  ]
+}

@@ -160,6 +160,7 @@ const UNIT_NAMES = {
   "Analogicas y control": "Analógicas y control",
   "Ethernet y Modbus TCP": "Ethernet y Modbus TCP",
   "Oficio industrial": "Oficio industrial",
+  "Conectividad e IoT": "Conectividad e IoT",
   "Reloj memoria y registro": "Reloj, memoria y registro",
   Comunicaciones: "Comunicaciones",
   Proyectos: "Proyectos",

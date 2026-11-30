@@ -89,4 +89,4 @@ Horómetro: 0 s de marcha
 - Las protecciones van juntas, en orden de importancia.
 - Cada evento deja su hora.
 
-Con esta lección terminas la **Unidad 9** y la ruta C++ del curso hasta aquí. Vuelve al [temario](https://jw-control.com/wiki/curso-jwplc-basic/) para ver lo que viene.
+Con esta lección terminas la **Unidad 9**. En la [Unidad 10](https://jw-control.com/wiki/curso-jwplc-basic/unidad-10/58-cable-o-wifi/), este mismo pozo se conecta a la red: hora de internet, MQTT, avisos y JW Cloud.

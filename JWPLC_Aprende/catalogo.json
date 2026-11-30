@@ -3670,6 +3670,240 @@
           }
         }
       ]
+    },
+    {
+      "unidad": 10,
+      "nombre": "Conectividad e IoT",
+      "lecciones": [
+        {
+          "id": "curso-58",
+          "numero": 58,
+          "titulo": "Cable o WiFi: una sola red para todo",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/58.Cable_o_WiFi",
+          "aprende": [
+            "`JWPLC_Red` es la red de todas las librerías de esta unidad.",
+            "`useEthernet()`, `useWiFi()` o `useAuto()` eligen el camino; el resto del programa no cambia.",
+            "La máquina nunca depende de la red para parar o arrancar."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: selector S1 de la bomba, contacto NA desde +24 V.",
+                "Q0.0: bobina del contactor KM1.",
+                "Cable de red al router o al switch (o nada, si vas por WiFi)."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**: el JWPLC simulado tiene red por cable y sale «Red lista por Ethernet». El WiFi no se simula todavía; en el Sim se usa siempre `useEthernet()`.",
+                "Lección 58: la red del pozo\nRed lista por Ethernet: 192.168.250.10"
+              ]
+            }
+          ],
+          "pasos": [
+            "Sube el programa y abre el Monitor Serie a 115200.",
+            "Con el cable conectado sale «Red lista por Ethernet» y la IP.",
+            "Desconecta el cable: sale «Sin red: la bomba sigue en local» y S1 sigue manejando KM1."
+          ],
+          "practica": [
+            "Agrega `JWPLC_WiFi` con tu red, cambia a `useAuto()` y desconecta el cable con el programa corriendo: la línea de estado debe pasar a «sale por: WiFi» sin reiniciar el equipo."
+          ]
+        },
+        {
+          "id": "curso-59",
+          "numero": 59,
+          "titulo": "La hora de internet: horario punta sin poner en hora",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/59.La_hora_de_internet",
+          "aprende": [
+            "`JWPLC_NTP` trae la hora exacta de internet y corrige la zona horaria.",
+            "`isSynced()` dice si ya hay hora; sin ella, el programa no bloquea por horario.",
+            "Un horario que cruza la medianoche se escribe con «o»: `h >= 18 || h < 6`."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: flotador B1, pide agua (NA desde +24 V).",
+                "I0.1: flotador B2, nivel crítico (NA desde +24 V).",
+                "Q0.0: contactor KM1 de la bomba.",
+                "Q0.1: contactor de la iluminación.",
+                "Cable de red a un router con internet."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**: la consulta sale a internet por la PC y en segundos aparece EN HORA. Activa **B1** y **B2** desde sus símbolos para ver la bomba en punta.",
+                "Lección 59: horario punta del pozo\n30/11/2026 10:15:00 EN HORA | normal | bomba: SÍ"
+              ]
+            }
+          ],
+          "pasos": [
+            "Sube el programa con el cable a internet y abre el Monitor Serie a 115200.",
+            "En pocos segundos pasa de ESPERANDO HORA a EN HORA con la fecha correcta.",
+            "Cambia `PUNTA_DESDE` a la hora actual y súbelo de nuevo: con B1 activo la bomba espera, con B2 arranca igual."
+          ],
+          "practica": [
+            "Cuando `isSynced()` pase a verdadero, ajusta también el RTC del JWPLC (ejemplo `02.NTP_Ajustar_RTC` de la librería), para que la hora siga correcta aunque se vaya la red."
+          ]
+        },
+        {
+          "id": "curso-60",
+          "numero": 60,
+          "titulo": "Un nombre en la red: pozo1.local",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/60.Un_nombre_en_la_red",
+          "aprende": [
+            "`JWPLC_MDNS.begin(\"pozo1\")` hace que el equipo responda a `pozo1.local`.",
+            "El panel se abre por nombre aunque el router cambie la IP.",
+            "Cada equipo de la misma red necesita un nombre distinto."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: selector S1 de la bomba.",
+                "Q0.0: contactor KM1.",
+                "Cable de red al router."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**: el nombre `pozo1.local` funciona dentro del Sim, y el panel se abre en la dirección que indica el panel **Compilación** («puerto 80 del PLC en …»).",
+                "Lección 60: el pozo con nombre\n[JWPLC_Web] Primer ingreso: abrir el panel y escribir el codigo 534141\nPanel web: http://pozo1.local"
+              ]
+            }
+          ],
+          "pasos": [
+            "Sube el programa y abre el Monitor Serie a 115200.",
+            "En el navegador de la PC o del celular escribe `http://pozo1.local`.",
+            "Entra con el código de primer ingreso y mueve S1: «Bomba en marcha» y «Arranques» cambian en vivo."
+          ],
+          "practica": [
+            "Si tienes dos equipos (o el Sim y la placa), dale a cada uno su nombre y su título de panel, y abre los dos a la vez desde el celular."
+          ]
+        },
+        {
+          "id": "curso-61",
+          "numero": 61,
+          "titulo": "MQTT: la bomba en el sistema de la planta",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/61.MQTT_la_bomba_en_la_planta",
+          "aprende": [
+            "MQTT junta a todos los equipos en un broker, por temas.",
+            "`publish()` manda un dato; con `true` queda retenido. `subscribe()` y `received()` traen las órdenes.",
+            "El último deseo avisa si el equipo se cae; la seguridad sigue siendo por cable."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: selector S1 de marcha local.",
+                "Q0.0: contactor KM1.",
+                "Cable de red a la red del broker."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "En la PC instala Mosquitto (o abre Node-RED) y pulsa **Ejecutar**: el JWPLC simulado ve a la PC como `192.168.250.1`, que es el valor de `BROKER`. Los mensajes se ven con `mosquitto_sub` igual que con la placa.",
+                "Lección 61: la bomba por MQTT\nMQTT: CONECTADO\nBomba en marcha"
+              ]
+            }
+          ],
+          "pasos": [
+            "Cambia `BROKER` por la IP de la PC con Mosquitto y sube el programa.",
+            "En la PC: `mosquitto_sub -h <broker> -t \"pozo1/#\" -v` muestra lo que publica el JWPLC.",
+            "Manda `mosquitto_pub -h <broker> -t pozo1/bomba/orden -m ON`: KM1 arranca y se publica `pozo1/bomba/marcha 1`."
+          ],
+          "practica": [
+            "Agrega el térmico F1 en `I0.1` (NC) y publica `pozo1/bomba/falla` retenido cuando cambie; con falla, ignora la orden remota."
+          ]
+        },
+        {
+          "id": "curso-62",
+          "numero": 62,
+          "titulo": "Avisos por HTTP: el térmico avisa solo",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/62.Avisos_por_HTTP",
+          "aprende": [
+            "Un webhook recibe avisos por HTTP y los pasa a WhatsApp, correo o una planilla.",
+            "`post()` manda sin detener el programa; `done()`, `ok()` y `code()` dicen cómo terminó.",
+            "Se avisa en el flanco y se reintenta si no hubo respuesta."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: selector S1 de marcha.",
+                "I0.1: contacto 95-96 (NC) del térmico F1, desde +24 V.",
+                "Q0.0: contactor KM1.",
+                "Cable de red a la red del servidor."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Abre Node-RED en la PC y pulsa **Ejecutar**: el JWPLC simulado ve a la PC como `192.168.250.1`, así que `WEBHOOK` ya apunta a ella. Abre el contacto del térmico **F1** desde su símbolo.",
+                "Lección 62: avisos del pozo por HTTP\nFALLA: térmico disparado\nAviso enviado: HTTP 200"
+              ]
+            }
+          ],
+          "pasos": [
+            "Arma en Node-RED el flujo «http in» (POST /alarma) → «debug» → «http response» y pon su dirección en `WEBHOOK`.",
+            "Sube el programa, arranca con S1 y abre el contacto del térmico.",
+            "En la pestaña debug de Node-RED aparece el JSON; el Monitor Serie dice «Aviso enviado: HTTP 200»."
+          ],
+          "practica": [
+            "Agrega al JSON las horas de trabajo de la bomba (como en la lección 54), para que el aviso diga cuánto venía trabajando cuando falló."
+          ]
+        },
+        {
+          "id": "curso-63",
+          "numero": 63,
+          "titulo": "Proyecto: el pozo en JW Cloud",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/63.Proyecto_el_pozo_en_JW_Cloud",
+          "aprende": [
+            "JW Cloud muestra el equipo desde cualquier lugar sin abrir puertos en el router.",
+            "`addBool()`, `addNumber()` y `addAlarm()` declaran; `set()` y `alarm()` actualizan.",
+            "Sin red, las muestras esperan y se mandan al volver."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: flotador B1, pide agua (NA).",
+                "I0.1: térmico F1, contacto 95-96 (NC).",
+                "I0.2: parada de emergencia ES (NC).",
+                "Q0.0: contactor KM1.",
+                "Q0.1: piloto H1 de falla.",
+                "Cable de red a un router con internet."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pega el token de un equipo de prueba y pulsa **Ejecutar**: el Sim sale a internet por la PC (el cifrado TLS lo hace la PC) y el pozo simulado aparece en la app igual que la placa. Mueve **B1**, **F1** y **ES** desde sus símbolos. Sin token válido, el Monitor Serie lo dice y las muestras quedan esperando.",
+                "Lección 63: el pozo en JW Cloud\nJW Cloud: EN LINEA, 3 envíos"
+              ]
+            }
+          ],
+          "pasos": [
+            "Pega el token del equipo en `TOKEN` y sube el programa con el cable a internet.",
+            "El Monitor Serie pasa a «JW Cloud: EN LINEA» y los envíos suben cada 10 s.",
+            "En la app JW Cloud, entra a Equipos JWPLC: mueve B1 y abre el térmico; la alarma llega al celular."
+          ],
+          "practica": [
+            "Suma a este proyecto la hora de internet de la lección 59 (bomba en espera en hora punta) y publica en la nube una variable «En hora punta»."
+          ]
+        }
+      ]
     }
   ],
   "curso_iec": [

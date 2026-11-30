@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/jwsim-test-1.json",
+  "$comment": "Lección 61: sin red el cliente MQTT dice SIN RED y la bomba sigue en local con S1 (broker real: JWSIM_PROTOCOLOS).",
+  "sketch": "../../../JWPLC_Aprende/examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/61.MQTT_la_bomba_en_la_planta",
+  "runs": [
+    {
+      "until_ms": 25000,
+      "args": [
+        "--set",
+        "I0_0=1@1000",
+        "--set",
+        "I0_0=0@5000"
+      ],
+      "expect": {
+        "console": [
+          "^Lección 61: la bomba por MQTT$",
+          "^MQTT: SIN RED$",
+          {
+            "match": "^Bomba en marcha$",
+            "count": 1
+          },
+          {
+            "match": "^Bomba parada$",
+            "count": 1
+          }
+        ],
+        "console_absent": [
+          "Orden remota"
+        ]
+      }
+    }
+  ]
+}
