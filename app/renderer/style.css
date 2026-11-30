@@ -7773,3 +7773,65 @@ body[data-tab="plant"] .plant-row.left-open .plant-left {
 .vb-hint.vb-warn {
   color: var(--warn, #b26b00);
 }
+
+/* Modo «Presentación» de la Planta 3D: botón arriba al centro, sin el resto de la interfaz. */
+.view3d-show {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  background: var(--surface-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  opacity: 0.92;
+  z-index: 3;
+}
+.view3d-show.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.showcase > :not(canvas):not(.view3d-show):not(.view3d-brand) {
+  visibility: hidden;
+}
+.showcase .view3d-show {
+  opacity: 0.55;
+}
+.armando .view3d-show {
+  display: none;
+}
+.showcase .view3d-show:hover {
+  opacity: 1;
+}
+.view3d-brand {
+  position: absolute;
+  left: 22px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #fff;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  animation: view3d-brand-in 1.2s ease-out;
+}
+.view3d-brand[hidden] {
+  display: none;
+}
+.view3d-brand b {
+  font-size: 22px;
+  letter-spacing: 0.12em;
+}
+.view3d-brand span {
+  font-size: 13px;
+  opacity: 0.9;
+}
+@keyframes view3d-brand-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

@@ -294,6 +294,11 @@ export function setupArmar(ctx) {
   const boardGrid = () => Number(Sc()?.specForView?.()?.plant3d?.panel?.grid ?? 0.05) || 0.05;
   const boardOf = () => Sc()?.specForView?.()?.plant3d?.panel ?? {};
   const plateOf = () => V.panel?.group?.userData?.plate ?? null;
+  const doorOf = () => V.panel?.group?.userData?.door ?? null;
+  const DOOR_GRID = 0.025;
+  /** Equipos que van en el riel DIN (se pegan al vecino de la misma fila). */
+  const DIN = /\/(rcd|breaker|motor-protector|contactor|relay|timer-relay|ssr|overload-relay|level-relay|feedthrough|power-24vdc|ammeter|voltmeter|energy-meter|signal-source|potentiometer|usb-rs485)$/;
+  const typeOf = (id) => Sc()?.specForView?.()?.devices?.find((d) => d.id === id)?.type ?? "";
   const fmt = (v) => String(+v.toFixed(3)).replace(".", ",");
 
   function paintBoard(box) {
@@ -302,20 +307,23 @@ export function setupArmar(ctx) {
     const g = boardGrid();
     const plate = plateOf();
     let html = `<div class="vb-sel">Armar el tablero</div>`;
-    html += `<div class="vb-hint">${A.msg ? esc(A.msg) : "Arrastre cada equipo sobre la placa de montaje: cae en la malla. Los rieles DIN y las canaletas se ponen solos por fila."}</div>`;
+    html += `<div class="vb-hint">${A.msg ? esc(A.msg) : "Arrastre cada equipo sobre la placa de montaje: cae en la malla. Los equipos de riel DIN se pegan al vecino (como en el riel). Los rieles y las canaletas se ponen solos por fila. En la puerta, los mandos y pilotos van en una malla de 2,5 cm."}</div>`;
+    html += `<div class="vb-actions"><button type="button" data-act="board-plate">Ver la placa</button><button type="button" data-act="board-door" ${doorOf() ? "" : "disabled"}>Ver la puerta</button></div>`;
     if (P) {
       html += `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="0.4" max="2.4" data-board="w" value="${+P.W.toFixed(3)}"></label>`;
       html += `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.4" max="2.2" data-board="h" value="${+P.H.toFixed(3)}"></label>`;
     }
     html += `<label class="vb-dim">Malla <select data-board="grid"><option value="0.05" ${g === 0.05 ? "selected" : ""}>5 cm</option><option value="0.025" ${g === 0.025 ? "selected" : ""}>2,5 cm</option></select></label>`;
-    if (A.boardSel && plate) html += `<div class="vb-hint">${esc(A.boardSel)} en x ${fmt(A.boardAt?.[0] ?? 0)} m, y ${fmt(A.boardAt?.[1] ?? 0)} m</div>`;
-    html += `<div class="vb-actions"><button type="button" data-act="board-auto" ${pb.layout || pb.size ? "" : "disabled"}>Acomodo automático del tablero</button><button type="button" data-act="board-done">Listo</button></div>`;
+    if (A.boardSel && plate) html += `<div class="vb-hint">${esc(A.boardSel)} ${A.boardDoor ? "en la puerta, centro en" : "en"} x ${fmt(A.boardAt?.[0] ?? 0)} m, y ${fmt(A.boardAt?.[1] ?? 0)} m</div>`;
+    html += `<div class="vb-actions"><button type="button" data-act="board-auto" ${pb.layout || pb.size || pb.door ? "" : "disabled"}>Acomodo automático del tablero</button><button type="button" data-act="board-done">Listo</button></div>`;
     box.innerHTML = html;
   }
 
   /** Malla de la placa de montaje, dentro del tablero (cada 5 cm y marcada cada 25 cm). */
   function paintBoardGrid() {
     if (A.boardGrid) {
+      A.boardGrid.userData.door?.removeFromParent();
+      A.boardGrid.userData.door?.traverse((o) => o.geometry?.dispose());
       A.boardGrid.removeFromParent();
       A.boardGrid.traverse((o) => o.geometry?.dispose());
       A.boardGrid = null;
@@ -346,6 +354,24 @@ export function setupArmar(ctx) {
     grp.renderOrder = 2;
     V.panel.group.add(grp);
     A.boardGrid = grp;
+    // Malla de la puerta (2,5 cm, marcada cada 10 cm), sobre su cara exterior.
+    const door = doorOf();
+    if (door) {
+      const dp = [];
+      const ds = [];
+      const n = (v) => Math.round(v / DOOR_GRID);
+      for (let i = 0; i <= n(door.w); i++) (i % 4 === 0 ? ds : dp).push(i * DOOR_GRID, 0, 0, i * DOOR_GRID, door.h, 0);
+      for (let j = 0; j <= n(door.h); j++) (j % 4 === 0 ? ds : dp).push(0, j * DOOR_GRID, 0, door.w, j * DOOR_GRID, 0);
+      const dg = new THREE.Group();
+      for (const [arr, color, op] of [[dp, 0x3d6585, 0.35], [ds, 0x37d67a, 0.7]]) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
+        dg.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false })));
+      }
+      dg.position.z = door.z + 0.0015;
+      door.hinge.add(dg);
+      grp.userData.door = dg;
+    }
   }
 
   /** Cámara de frente a la placa del tablero. */
@@ -360,6 +386,19 @@ export function setupArmar(ctx) {
     V.controls.target.copy(c);
     V.controls.update();
     // Una cámara puesta a mano: el ajuste al tamaño de la ventana no la mueve.
+    V.userMoved = true;
+  }
+
+  /** Cámara de frente a la cara exterior de la puerta abierta. */
+  function lookAtDoor() {
+    const d = doorOf();
+    if (!d) return;
+    d.hinge.updateMatrixWorld(true);
+    const c = d.hinge.localToWorld(new THREE.Vector3(d.w / 2, d.h / 2, d.z));
+    const front = d.hinge.localToWorld(new THREE.Vector3(d.w / 2, d.h / 2, d.z + Math.max(d.w, d.h) * 1.25 + 0.4));
+    V.camera.position.copy(front);
+    V.controls.target.copy(c);
+    V.controls.update();
     V.userMoved = true;
   }
 
@@ -381,20 +420,21 @@ export function setupArmar(ctx) {
     paintProps();
   }
 
-  /** Punto (x, y) de la placa bajo el puntero, en coordenadas del tablero. */
-  const plateAt = (e) => {
-    const P = V.panel;
-    const plate = plateOf();
-    if (!P || !plate) return null;
+  /** Punto (x, y) bajo el puntero en el plano z de un grupo (la placa en el tablero, o la puerta). */
+  const planeAt = (e, parent, z) => {
     setPtr(e);
-    P.group.updateMatrixWorld(true);
-    const inv = P.group.matrixWorld.clone().invert();
+    parent.updateMatrixWorld(true);
+    const inv = parent.matrixWorld.clone().invert();
     const r = ray.ray.clone().applyMatrix4(inv);
     const p = new THREE.Vector3();
-    return r.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -plate.z), p) ? p : null;
+    return r.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), p) ? p : null;
+  };
+  const plateAt = (e) => {
+    const plate = plateOf();
+    return V.panel && plate ? planeAt(e, V.panel.group, plate.z) : null;
   };
   const panelDevOf = (o) => {
-    for (let q = o; q && q !== V.panel?.group; q = q.parent) if (q.userData?.panelDev) return q;
+    for (let q = o; q && q !== V.panel?.group; q = q.parent) if (q.userData?.panelDev || q.userData?.doorDev) return q;
     return null;
   };
   const pickBoard = (e) => {
@@ -406,14 +446,39 @@ export function setupArmar(ctx) {
     }
     return null;
   };
-  /** Otro equipo del tablero con el que se cruza q (un milímetro de holgura), o "". */
+  /** Centro (x, y) pegado al vecino DIN más cercano de la misma fila, o null. */
+  function dinNeighbor(q, x, y, w) {
+    let best = null;
+    let bd = 0.015;
+    V.panel.group.traverse((o) => {
+      const sz = o.userData?.panelSize;
+      if (o === q || !o.userData?.panelDev || o.userData.doorDev || !sz || !DIN.test(typeOf(o.userData.panelDev))) return;
+      if (Math.abs(o.position.y - y) > 0.035) return;
+      const right = o.position.x + sz[0] / 2;
+      const left = o.position.x - sz[0] / 2;
+      const dl = Math.abs(x - w / 2 - right); // mi lado izquierdo contra su derecho
+      const dr = Math.abs(x + w / 2 - left);
+      if (dl < bd) [bd, best] = [dl, [right + w / 2, o.position.y]];
+      if (dr < bd) [bd, best] = [dr, [left - w / 2, o.position.y]];
+    });
+    return best;
+  }
+  /** Centro de cada mando de la puerta (m, desde su esquina inferior izquierda). */
+  function doorLayout() {
+    const out = {};
+    V.panel.group.traverse((o) => {
+      if (o.userData?.doorDev) out[o.userData.doorDev] = [+o.position.x.toFixed(4), +o.position.y.toFixed(4)];
+    });
+    return out;
+  }
+  /** Otro equipo del tablero (o de la puerta) con el que se cruza q (un milímetro de holgura), o "". */
   function overlapOf(q) {
     const [w, h] = q.userData.panelSize;
     let hit = "";
     V.panel.group.traverse((o) => {
       const sz = o.userData?.panelSize;
-      if (hit || o === q || !o.userData?.panelDev || !sz) return;
-      if (Math.abs(o.position.x - q.position.x) < (sz[0] + w) / 2 - 0.001 && Math.abs(o.position.y - q.position.y) < (sz[1] + h) / 2 - 0.001) hit = o.userData.panelDev;
+      if (hit || o === q || !(o.userData?.panelDev || o.userData?.doorDev) || !sz || o.parent !== q.parent) return;
+      if (Math.abs(o.position.x - q.position.x) < (sz[0] + w) / 2 - 0.001 && Math.abs(o.position.y - q.position.y) < (sz[1] + h) / 2 - 0.001) hit = o.userData.panelDev ?? o.userData.doorDev;
     });
     return hit;
   }
@@ -424,7 +489,7 @@ export function setupArmar(ctx) {
     V.panel.group.traverse((o) => {
       const id = o.userData?.panelDev;
       const sz = o.userData?.panelSize;
-      if (!id || !sz) return;
+      if (!id || !sz || o.userData.doorDev) return;
       out[id] = [+(o.position.x - sz[0] / 2 - plate.left).toFixed(4), +(o.position.y - sz[1] / 2 - plate.bottom).toFixed(4)];
     });
     return out;
@@ -829,7 +894,9 @@ export function setupArmar(ctx) {
   $("vb-props").addEventListener("click", (e) => {
     const a = e.target.closest("[data-act]")?.dataset.act;
     if (a === "board-done") return setBoard(false);
-    if (a === "board-auto") return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), layout: undefined, size: undefined } }));
+    if (a === "board-plate") return lookAtBoard();
+    if (a === "board-door") return lookAtDoor();
+    if (a === "board-auto") return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), layout: undefined, size: undefined, door: undefined } }));
     if (a === "rot") rotate();
     if (a === "del") remove();
   });
@@ -858,12 +925,14 @@ export function setupArmar(ctx) {
       if (!A.on || e.button !== 0 || running()) return;
       if (A.board) {
         const q = pickBoard(e);
-        const p0 = q && plateAt(e);
+        const door = !!q?.userData.doorDev;
+        const p0 = q && (door ? planeAt(e, q.parent, doorOf().z) : plateAt(e));
         if (!q || !p0) return;
         e.stopImmediatePropagation();
         const sz = q.userData.panelSize;
-        A.boardSel = q.userData.panelDev;
-        A.drag = { board: true, g: q, p0, x0: q.position.x, y0: q.position.y, w: sz[0], h: sz[1], moved: false };
+        A.boardSel = q.userData.panelDev ?? q.userData.doorDev;
+        A.boardDoor = door;
+        A.drag = { board: true, door, din: !door && DIN.test(typeOf(A.boardSel)), g: q, p0, x0: q.position.x, y0: q.position.y, w: sz[0], h: sz[1], moved: false };
         V.controls.enabled = false;
         canvas.setPointerCapture(e.pointerId);
         paintProps();
@@ -903,6 +972,23 @@ export function setupArmar(ctx) {
       if (A.on && !e.buttons) canvas.style.cursor = A.armed ? "crosshair" : (A.board ? V.panel && pickBoard(e) : pickArm(e)) ? "move" : "";
       return;
     }
+    if (d.board && d.door) {
+      // Puerta: el centro del mando cae en la malla de 2,5 cm, dentro de la puerta.
+      const dr = doorOf();
+      const p = dr && planeAt(e, d.g.parent, dr.z);
+      if (!p) return;
+      const q = (v) => Math.round(+(v / DOOR_GRID).toFixed(6)) * DOOR_GRID;
+      const x = Math.max(0.05, Math.min(q(d.x0 + p.x - d.p0.x), dr.w - 0.05));
+      const y = Math.max(0.075, Math.min(q(d.y0 + p.y - d.p0.y), dr.h - 0.05));
+      if (x !== d.g.position.x || y !== d.g.position.y) {
+        d.g.position.x = x;
+        d.g.position.y = y;
+        d.moved = true;
+        A.boardAt = [x, y];
+        paintProps();
+      }
+      return;
+    }
     if (d.board) {
       const p = plateAt(e);
       const plate = plateOf();
@@ -915,8 +1001,17 @@ export function setupArmar(ctx) {
       // A la izquierda baja la canaleta vertical (5 cm): los equipos quedan a su derecha.
       lx = Math.max(0.05, Math.min(lx, plate.w - d.w));
       ly = Math.max(0, Math.min(ly, plate.h - d.h));
-      const x = plate.left + lx + d.w / 2;
-      const y = plate.bottom + ly + d.h / 2;
+      let x = plate.left + lx + d.w / 2;
+      let y = plate.bottom + ly + d.h / 2;
+      // Riel DIN: si queda a menos de 1,5 cm de un vecino de la misma fila, se pega a él.
+      if (d.din) {
+        const near = dinNeighbor(d.g, x, y, d.w);
+        if (near) {
+          [x, y] = near;
+          lx = x - d.w / 2 - plate.left;
+          ly = y - d.h / 2 - plate.bottom;
+        }
+      }
       if (x !== d.g.position.x || y !== d.g.position.y) {
         d.g.position.x = x;
         d.g.position.y = y;
@@ -945,6 +1040,21 @@ export function setupArmar(ctx) {
     if (d.board) {
       if (d.moved) {
         // Dos equipos no ocupan el mismo lugar: si se cruza con otro, vuelve.
+        if (d.door) {
+          const hit = overlapOf(d.g);
+          if (hit) {
+            d.g.position.x = d.x0;
+            d.g.position.y = d.y0;
+            A.msg = `Se cruza con ${hit}: ${d.g.userData.doorDev} vuelve a su lugar.`;
+            A.boardAt = null;
+            paintProps();
+            return;
+          }
+          A.msg = "";
+          const door = doorLayout();
+          Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), door } }));
+          return;
+        }
         const hit = overlapOf(d.g);
         if (hit) {
           d.g.position.x = d.x0;
@@ -996,5 +1106,7 @@ export function setupArmar(ctx) {
     create,
     state: () => ({ on: A.on, sel: A.sel, armed: A.armed, grid: grid(), gridShown: A.gridMesh?.userData.step ?? null, board: A.board, boardGrid: boardGrid(), boardSel: A.boardSel ?? "" }),
     setBoard,
+    lookAtDoor,
+    lookAtBoard,
   };
 }

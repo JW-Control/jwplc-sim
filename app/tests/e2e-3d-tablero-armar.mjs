@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: 2026 JW Control
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Prueba E2E del tablero armable a mano en la Planta 3D («Armar el tablero»):
+//   BORNES     los bornes de paso (bloque de 4, 2,5 cm) se montan en el riel
 //   ENTRAR     «Armar» → «Armar el tablero» muestra la malla de 5 cm sobre la
 //              placa de montaje, con la cámara de frente
 //   MOVER      arrastrar un equipo sobre la placa lo deja con su esquina en la
 //              malla de 5 cm; el lugar queda en plant3d.panel.layout
 //   CRUCE      soltar un equipo encima de otro lo devuelve a su lugar y avisa
+//   RIEL_DIN   un equipo de riel DIN a menos de 1,5 cm de su vecino se pega a él
+//   PUERTA     los mandos y pilotos de la puerta se mueven en una malla de 2,5 cm
 //   MALLA_25   con la malla de 2,5 cm los lugares caen cada 2,5 cm
 //   MEDIDA     cambiar el ancho del tablero (múltiplo de 5 cm) lo agranda y
 //              los equipos guardan su lugar
@@ -98,6 +101,17 @@ try {
   criteria.CRUCE = { ok: Math.abs(v1.x - v0.x) < 0.001 && /Se cruza con VF2/.test(msg) && (!lay3 || Math.abs(lay3[0] - v0.x) < 0.001), v0: [v0.x, v0.y], v1: [v1.x, v1.y], msg };
   log(`CRUCE ${JSON.stringify(criteria.CRUCE)}`);
 
+  stage = "RIEL_DIN";
+  // Un termomagnético a 1 cm del vecino en el riel: se pega a él (sin hueco).
+  const q3 = await t(() => window.Jwsim3D.boardDev("Q3"));
+  const q4 = await t(() => window.Jwsim3D.boardDev("Q4"));
+  const to4 = await t(([x, y]) => window.Jwsim3D.plateScreen(x, y), [q4.x + q4.w / 2 - 0.02, q4.y + q4.h / 2]);
+  await drag(q4.screen, to4);
+  const q4b = await t(() => window.Jwsim3D.boardDev("Q4"));
+  const lq4 = (await spec()).plant3d?.panel?.layout?.Q4;
+  criteria.RIEL_DIN = { ok: Math.abs(q4b.x - (q3.x + q3.w)) < 0.002 && Math.abs(q4b.y - q3.y) < 0.002 && !!lq4 && Math.abs(lq4[0] - q4b.x) < 0.001, q3: [q3.x, q3.w], q4: [q4.x, q4.y], q4b: [q4b.x, q4b.y], lq4 };
+  log(`RIEL_DIN ${JSON.stringify(criteria.RIEL_DIN)}`);
+
   stage = "MALLA_25";
   await win.selectOption('#vb-props select[data-board="grid"]', "0.025");
   await sleep(1500);
@@ -119,6 +133,26 @@ try {
   const e1 = await t((i) => window.Jwsim3D.boardDev(i), id);
   criteria.MEDIDA = { ok: Math.abs(pan3.size?.[0] - nw) < 0.001 && Math.abs(e1.x - lay2[0]) < 0.001, w0, nw, size: pan3.size, at: [e1.x, e1.y] };
   log(`MEDIDA ${JSON.stringify(criteria.MEDIDA)}`);
+
+  stage = "PUERTA";
+  // El piloto H1 de la puerta, 11 cm a la derecha y 5 cm abajo: centro en la malla de 2,5 cm.
+  await win.click('#vb-props button[data-act="board-door"]');
+  await sleep(800);
+  const h0 = await t(() => window.Jwsim3D.boardDev("H1"));
+  const toH = await t(([x, y]) => window.Jwsim3D.doorScreen(x, y), [h0.x + 0.11, h0.y - 0.05]);
+  await drag(h0.screen, toH);
+  const h1 = await t(() => window.Jwsim3D.boardDev("H1"));
+  const dl = (await spec()).plant3d?.panel?.door?.H1;
+  await shot("puerta.png");
+  // H2 encima de H1: no se cruzan.
+  const g0 = await t(() => window.Jwsim3D.boardDev("H2"));
+  const toG = await t(([x, y]) => window.Jwsim3D.doorScreen(x, y), [h1.x + 0.01, h1.y]);
+  await drag(g0.screen, toG);
+  const g1 = await t(() => window.Jwsim3D.boardDev("H2"));
+  criteria.PUERTA = { ok: !!h1?.door && !!dl && onGrid(dl[0], 0.025) && onGrid(dl[1], 0.025) && Math.abs(dl[0] - h0.x - 0.11) < 0.013 && Math.abs(g1.x - g0.x) < 0.001 && Math.abs(g1.y - g0.y) < 0.001, h0: [h0.x, h0.y], dl, g0: [g0.x, g0.y], g1: [g1.x, g1.y] };
+  log(`PUERTA ${JSON.stringify(criteria.PUERTA)}`);
+  await win.click('#vb-props button[data-act="board-plate"]');
+  await sleep(500);
 
   stage = "RIELES";
   const rr = await t(() => window.Jwsim3D.boardRails());
@@ -146,9 +180,25 @@ try {
   await sleep(1500);
   const pan4 = (await spec()).plant3d?.panel ?? {};
   const e3 = await t((i) => window.Jwsim3D.boardDev(i), id);
-  criteria.AUTO = { ok: !pan4.layout && !pan4.size && Math.abs(e3.x - d0.x) < 0.01, pan4, back: [e3.x, e3.y], d0: [d0.x, d0.y] };
+  criteria.AUTO = { ok: !pan4.layout && !pan4.size && !pan4.door && Math.abs(e3.x - d0.x) < 0.01, pan4, back: [e3.x, e3.y], d0: [d0.x, d0.y] };
   log(`AUTO ${JSON.stringify(criteria.AUTO)}`);
   await win.keyboard.press("Escape");
+
+  stage = "BORNES";
+  // Dos bloques de bornes de paso (uno con puente 1-2-3-4) se montan en el riel del tablero.
+  const sp0 = await spec();
+  sp0.devices.push({ id: "X1", type: "jwsim/feedthrough", params: { puente: "1-2-3-4", color: "azul" } }, { id: "X2", type: "jwsim/feedthrough", params: {} });
+  await t((sc) => window.JwsimScene.load(sc, { preserveView: true }), sp0);
+  await sleep(2500);
+  const x1 = await t(() => window.Jwsim3D.boardDev("X1"));
+  const x2 = await t(() => window.Jwsim3D.boardDev("X2"));
+  criteria.BORNES = { ok: !!x1 && !!x2 && Math.abs(x1.w - 0.026) < 0.002 && x1.h < 0.07, x1, x2 };
+  log(`BORNES ${JSON.stringify(criteria.BORNES)}`);
+  await t(() => window.Jwsim3D.armar(true));
+  await sleep(200);
+  await win.click("#vb-board");
+  await sleep(800);
+  await shot("bornes.png");
 } catch (e) {
   errors.push(`excepción: ${e.stack ?? e}`);
 } finally {
@@ -156,6 +206,6 @@ try {
   log(`SIN_ERRORES ${JSON.stringify(criteria.SIN_ERRORES)}`);
   await app.close().catch(() => {});
 }
-const ok = ["ENTRAR", "MOVER", "CRUCE", "MALLA_25", "MEDIDA", "RIELES", "GUARDAR", "AUTO", "SIN_ERRORES"].every((k) => criteria[k]?.ok);
+const ok = ["BORNES", "ENTRAR", "MOVER", "CRUCE", "RIEL_DIN", "MALLA_25", "MEDIDA", "PUERTA", "RIELES", "GUARDAR", "AUTO", "SIN_ERRORES"].every((k) => criteria[k]?.ok);
 writeFileSync(join(ROOT, "build", "gates", "JWSIM_3D_TABLERO_ARMAR_E2E.json"), JSON.stringify({ ok, criteria }, null, 2));
 console.log(`JWSIM_3D_TABLERO_ARMAR_E2E=${ok ? "PASS" : "FAIL"}`);

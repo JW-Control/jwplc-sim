@@ -902,9 +902,10 @@ function softShadowTex() {
 }
 let SHADOW_MAT = null;
 function softShadow(w, d, strength = 1) {
-  SHADOW_MAT ??= new THREE.MeshBasicMaterial({ map: softShadowTex(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  // Más tenue que antes: el sol ya proyecta sombras reales; esta solo asienta el equipo en la losa.
+  SHADOW_MAT ??= new THREE.MeshBasicMaterial({ map: softShadowTex(), transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
   const m = strength === 1 ? SHADOW_MAT : SHADOW_MAT.clone();
-  if (strength !== 1) m.opacity = strength;
+  if (strength !== 1) m.opacity = 0.6 * strength;
   // La mancha ocupa el 56 % central del lienzo: se agranda para que el
   // centro oscuro cubra la huella y el borde difuso la rodee.
   const sh = new THREE.Mesh(new THREE.PlaneGeometry(w / 0.62 + 0.15, d / 0.62 + 0.15), m);
@@ -912,6 +913,21 @@ function softShadow(w, d, strength = 1) {
   sh.userData.isShadow = true;
   sh.renderOrder = -1;
   return sh;
+}
+/** true si el objeto es solo tubos o cables (grupos hechos con run/flowRun). */
+function onlyRuns(obj) {
+  let any = false;
+  let other = false;
+  const walk = (o, inRun) => {
+    const r = inRun || !!o.userData?.isRun;
+    if (o.isMesh) {
+      if (r) any = true;
+      else other = true;
+    }
+    for (const c of o.children) walk(c, r);
+  };
+  walk(obj, false);
+  return any && !other;
 }
 function contactShadows(root) {
   const box3 = new THREE.Box3();
@@ -924,11 +940,53 @@ function contactShadows(root) {
     const h = box3.max.y - box3.min.y;
     // Tuberías y canalizaciones a ras de piso no proyectan sombra.
     if (!(w > 0.05 && d > 0.05) || h < 0.25) continue;
+    // Recorridos largos y angostos (canalizaciones con soportes): la mancha
+    // sería una franja negra; los soportes ya proyectan la sombra del sol.
+    if (Math.max(w, d) / Math.min(w, d) > 5 && Math.min(w, d) < 1.2) continue;
+    // Solo tubos y cables (recorridos): su caja es casi toda aire.
+    if (onlyRuns(obj)) continue;
     // Lo muy grande (el edificio) lleva una sombra más tenue, solo de borde.
     const sh = softShadow(w, d, w > 8 || d > 8 ? 0.7 : 1);
     sh.position.set((box3.min.x + box3.max.x) / 2, 0.004, (box3.min.z + box3.max.z) / 2);
     root.add(sh);
   }
+}
+
+/**
+ * Sombras del sol: los equipos las proyectan sobre la losa y entre ellos. El
+ * tablero solo las proyecta (por dentro se ve con la luz ambiente, sin la
+ * sombra de su propio techo). La cámara de sombra encuadra la planta.
+ */
+function sunShadows(root) {
+  const sun = V.sun;
+  if (!sun) return;
+  root.traverse((o) => {
+    if (!o.isMesh || o.userData.isLabel || o.userData.isShadow) return;
+    const m = o.material;
+    o.castShadow = !(m?.transparent && (m.opacity ?? 1) < 0.6);
+    o.receiveShadow = true;
+  });
+  V.panel?.group.traverse((o) => {
+    if (o.isMesh) o.receiveShadow = false;
+  });
+  const bb = new THREE.Box3();
+  for (const o of root.children) if (!o.userData.isLabel && !o.userData.isShadow) bb.expandByObject(o);
+  if (bb.isEmpty()) return;
+  const c = bb.getCenter(new THREE.Vector3());
+  const sz = bb.getSize(new THREE.Vector3());
+  const r = Math.min(30, Math.max(3, Math.hypot(sz.x, sz.z) / 2 + sz.y * 0.4 + 0.5));
+  const dir = V.sunDir;
+  sun.target.position.copy(c);
+  sun.position.copy(c).addScaledVector(dir, r * 2 + sz.y);
+  const cam = sun.shadow.camera;
+  cam.left = -r;
+  cam.right = r;
+  cam.top = r;
+  cam.bottom = -r;
+  cam.near = 0.1;
+  cam.far = r * 4 + sz.y * 2;
+  cam.updateProjectionMatrix();
+  sun.shadow.needsUpdate = true;
 }
 
 /**
@@ -944,6 +1002,65 @@ function normalizeLabels(root) {
     const [bw, bh] = o.userData.base;
     o.scale.set(bw / (Math.abs(ws.x) || 1), bh / (Math.abs(ws.y) || 1), 1);
   });
+}
+
+/**
+ * Modo «Presentación» (para mostrarle la planta a un cliente): la cámara gira
+ * despacio alrededor de la planta, sin rótulos ni botones, con la marca abajo.
+ * Cualquier clic, rueda o tecla lo termina.
+ */
+function setupShowcase(canvas) {
+  const host = canvas.parentElement;
+  const btn = document.createElement("button");
+  btn.id = "view3d-show";
+  btn.type = "button";
+  btn.className = "view3d-show";
+  btn.textContent = "▶ Presentación";
+  btn.title = "Presentación: la cámara recorre la planta sola, sin rótulos (clic o Esc para salir)";
+  btn.setAttribute("aria-pressed", "false");
+  const brand = document.createElement("div");
+  brand.className = "view3d-brand";
+  brand.hidden = true;
+  brand.innerHTML = `<b>JW CONTROL</b><span>JWPLC Sim · Planta 3D</span>`;
+  host.append(btn, brand);
+  let labelsBefore = true;
+  const set = (on) => {
+    if (on === !!V.showcase) return;
+    if (on && V.walk?.active) return;
+    V.showcase = on;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-pressed", String(on));
+    btn.textContent = on ? "■ Salir" : "▶ Presentación";
+    host.classList.toggle("showcase", on);
+    brand.hidden = !on;
+    if (on) {
+      labelsBefore = V.labelsOn;
+      setLabels(false);
+      V.armarUi?.setOn(false);
+      V.userMoved = true;
+      // Centro de la planta (o del tablero si es un banco de trabajo).
+      const bb = V.fitBox ?? new THREE.Box3().setFromObject(V.root);
+      if (!bb.isEmpty()) {
+        const c = bb.getCenter(new THREE.Vector3());
+        const sz = bb.getSize(new THREE.Vector3());
+        V.controls.target.set(c.x, V.focus ? V.focus - 0.4 : Math.min(c.y, Math.max(0.8, sz.y * 0.35)), c.z);
+      }
+    } else setLabels(labelsBefore);
+    V.controls.autoRotate = on;
+    V.controls.autoRotateSpeed = 0.55;
+    V.controls.update();
+  };
+  btn.addEventListener("click", () => set(!V.showcase));
+  const stop = () => V.showcase && set(false);
+  canvas.addEventListener("pointerdown", stop, { capture: true });
+  canvas.addEventListener("wheel", stop, { passive: true });
+  window.addEventListener("keydown", (e) => {
+    if (V.showcase && e.key === "Escape") {
+      set(false);
+      e.preventDefault();
+    }
+  });
+  V.setShowcase = set;
 }
 
 /** Muestra u oculta todos los rótulos de la planta. */
@@ -986,10 +1103,10 @@ function init() {
   const pal = (dark) =>
     dark
       ? { top: "#0b0e12", horizon: "#1d232b", fog: 0x1d232b, slab: "#2a2f36", joint: "rgba(0,0,0,0.35)", grain: 0.10, hemi: 0.55, sun: 1.1, env: 0.35 }
-      : { top: "#9fc0e3", horizon: "#e6edf4", fog: 0xe6edf4, slab: "#c9ccd0", joint: "rgba(70,75,82,0.35)", grain: 0.07, hemi: 0.9, sun: 2.2, env: 0.6 };
+      : { top: "#8db4de", horizon: "#e3eaf2", fog: 0xe3eaf2, slab: "#c3c6ca", joint: "rgba(70,75,82,0.35)", grain: 0.07, hemi: 0.45, sun: 2.8, env: 0.32 };
   const c0 = pal(isDark());
   V.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  V.renderer.toneMappingExposure = 0.95;
+  V.renderer.toneMappingExposure = 0.82;
   V.scene = new THREE.Scene();
   V.scene.background = skyTexture(c0);
   V.scene.fog = new THREE.Fog(c0.fog, 26, 70);
@@ -1009,11 +1126,25 @@ function init() {
   const hemi = new THREE.HemisphereLight(0xe8f0fa, 0x3a3f46, c0.hemi);
   V.scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e2, c0.sun);
-  sun.position.set(6, 12, 8);
-  V.scene.add(sun);
+  // Sol de media mañana, adelante a la izquierda: ilumina el frente de los
+  // equipos y la sombra cae hacia atrás a la derecha, donde se ve.
+  V.sunDir = new THREE.Vector3(-5, 11, 7).normalize();
+  sun.position.copy(V.sunDir).multiplyScalar(14);
+  V.scene.add(sun, sun.target);
+  // Sombras del sol en tiempo real (suaves); si la vista no llega a 24 FPS se
+  // apagan junto con los reflejos (checkQuality).
+  V.renderer.shadowMap.enabled = true;
+  V.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3;
+  V.sun = sun;
   const floorMat = new THREE.MeshStandardMaterial({ map: slabTexture(c0), roughness: 0.92, metalness: 0 });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), floorMat);
   floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
   V.scene.add(floor);
   const apply3dTheme = (dark) => {
     const p = pal(dark);
@@ -1039,6 +1170,7 @@ function init() {
   setLabels(V.labelsOn);
   new ResizeObserver(resize).observe(canvas.parentElement);
   setupPicking(canvas);
+  setupShowcase(canvas);
   V.armarUi = setupArmar({ V, refresh: () => window.Jwsim3D.show(true) });
   V.walk = setupCaminar({ V, host: canvas.parentElement, canvas });
   V.ready = true;
@@ -1721,6 +1853,7 @@ function rebuild(spec) {
   V.focus = roof ? roof.model.roofY + 0.5 : null;
   V.height = Math.max(0, ...[...V.objects.values()].map((o) => o.model.height ?? 0));
   contactShadows(V.root);
+  sunShadows(V.root);
   normalizeLabels(V.root);
   if (!V.keepCamera) fitView();
   V.armarUi?.afterRebuild();
@@ -1876,6 +2009,7 @@ function flow(fm, v, dt) {
 /** Como run(), pero con el material de flujo: las bandas avanzan de un punto al siguiente. */
 function flowRun(points, r, fm) {
   const g = new THREE.Group();
+  g.userData.isRun = true;
   for (let i = 1; i < points.length; i++) {
     const sg = segment(points[i - 1], points[i], r, fm.mat);
     const len = new THREE.Vector3(...points[i - 1]).distanceTo(new THREE.Vector3(...points[i]));
@@ -1902,6 +2036,7 @@ function aim(mesh, a, b) {
 /** Recorrido de tubo por varios puntos, con un codo en cada quiebre. */
 function run(points, r, m) {
   const g = new THREE.Group();
+  g.userData.isRun = true;
   for (let i = 1; i < points.length; i++) g.add(segment(points[i - 1], points[i], r, m));
   for (const q of points.slice(1, -1)) {
     const k = new THREE.Mesh(new THREE.SphereGeometry(r * 1.25, 12, 8), m);
@@ -2381,6 +2516,58 @@ function earthBarModel() {
   const terms = {};
   xs.forEach((x, i) => (terms[`PE${i + 1}`] = [x, 0.006, 0.04, true]));
   return { group: g, w, h: 0.03, terms };
+}
+
+/**
+ * Bloque de 4 bornes de paso (6,2 mm cada uno: 2,5 cm el bloque), con su tapa
+ * final, marcador blanco numerado y el puente enchufable rojo si lo lleva.
+ */
+function feedthroughModel(p = {}) {
+  const g = new THREE.Group();
+  const pitch = 0.0062;
+  const w = pitch * 4 + 0.0012; // + tapa final
+  const h = 0.056;
+  const col = { azul: 0x2f6fd0, "verde-amarillo": 0x3fae49 }[p.color] ?? 0x9aa3ad;
+  const bodyM = mat(col, { roughness: 0.55 });
+  const xs = [0, 1, 2, 3].map((i) => -w / 2 + pitch / 2 + i * pitch);
+  for (const x of xs) {
+    const b = box(pitch * 0.94, h, 0.036, bodyM);
+    b.position.set(x, 0, 0.018);
+    // Escalón del medio (donde va el marcador) un poco más alto.
+    const mid = box(pitch * 0.94, 0.018, 0.006, bodyM);
+    mid.position.set(x, 0, 0.039);
+    g.add(b, mid);
+    if (p.color === "verde-amarillo") {
+      const st = box(pitch * 0.95, 0.006, 0.0365, mat(0xf2cf1d));
+      st.position.set(x, 0.012, 0.018);
+      g.add(st);
+    }
+  }
+  const cap = box(0.0012, h, 0.036, mat(0x7c848d));
+  cap.position.set(w / 2 - 0.0006, 0, 0.018);
+  g.add(cap);
+  xs.forEach((x, i) => {
+    const mk = plate(pitch * 0.85, 0.012, String(i + 1), { bg: "#ffffff", fg: "#1a1d21", font: "bold 150px sans-serif" });
+    mk.position.set(x, 0, 0.0425);
+    g.add(mk);
+  });
+  screwRow(g, xs, 0.02, 0.037, 0.0024);
+  screwRow(g, xs, -0.02, 0.037, 0.0024);
+  // Puente: barra roja enchufada en el canal central de los bornes unidos.
+  const groups = p.puente && p.puente !== "sin puente" ? String(p.puente).split(" y ").map((q) => q.split("-").map(Number)) : [];
+  for (const gr of groups) {
+    const a = xs[gr[0] - 1];
+    const z = xs[gr.at(-1) - 1];
+    const br = box(z - a + pitch * 0.7, 0.005, 0.004, mat(0xd8282d, { roughness: 0.4 }));
+    br.position.set((a + z) / 2, 0.009, 0.043);
+    g.add(br);
+  }
+  const terms = {};
+  xs.forEach((x, i) => {
+    terms[`${i + 1}A`] = [x, 0.02, 0.04, true];
+    terms[`${i + 1}B`] = [x, -0.02, 0.04, false];
+  });
+  return { group: g, w, h, terms };
 }
 
 function dinRelay() {
@@ -3192,6 +3379,7 @@ function buildPanel(spec, { bench = false } = {}) {
       mods.push({ id: d.id, update: m.update, live: m.live });
       return m;
     }
+    if (t === "feedthrough") return feedthroughModel(d.params ?? {});
     if (t === "overload-relay") {
       const m = dinOverload();
       keysOf(m, d.id);
@@ -3211,7 +3399,7 @@ function buildPanel(spec, { bench = false } = {}) {
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
   const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
-  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay")].map(withId);
+  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay"), ...of("feedthrough")].map(withId);
   const gap = 0.025;
   const rowW = (r) => r.reduce((a, m) => a + m.w + gap, -gap);
   // Tablero armado a mano (modo Armar › Tablero): medidas propias y el lugar
@@ -3219,6 +3407,7 @@ function buildPanel(spec, { bench = false } = {}) {
   const PL = bench ? null : spec.plant3d?.panel ?? null;
   const LAY = PL?.layout && Object.keys(PL.layout).length ? PL.layout : null;
   const SIZE = Array.isArray(PL?.size) ? PL.size : null;
+  const DOOR = PL?.door && typeof PL.door === "object" ? PL.door : null;
   const W = SIZE ? Math.max(0.4, Math.min(2.4, Number(SIZE[0]) || 0.8)) : Math.max(0.6, Math.min(1.7, Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.17 : 0) + 0.24));
   // Banco sin segunda fila (sin contactores ni relés): un solo riel.
   const oneRail = bench && !row2.length;
@@ -3442,6 +3631,7 @@ function buildPanel(spec, { bench = false } = {}) {
   }
   const lamps = [];
   const doorAt = new Map();
+  const doorGroups = [];
   const hits = [...railHits];
   const controls = [];
   if (bench && door.length) {
@@ -3453,38 +3643,50 @@ function buildPanel(spec, { bench = false } = {}) {
   }
   door.forEach((d, i) => {
     const cols = bench ? benchCols : Math.max(1, Math.min(4, door.length));
-    const cx = ((i % cols) + 0.5) * (W / cols);
-    const cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : H * 0.72 - Math.floor(i / cols) * 0.22;
+    let cx = ((i % cols) + 0.5) * (W / cols);
+    let cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : H * 0.72 - Math.floor(i / cols) * 0.22;
+    // Puerta armada a mano: centro de cada mando, en metros desde la esquina inferior izquierda de la puerta.
+    const dxy = DOOR?.[d.id];
+    if (Array.isArray(dxy)) [cx, cy] = [Number(dxy[0]), Number(dxy[1])];
     doorAt.set(d.id, { cx, cy });
+    // Cada mando es un grupo (se arrastra entero en «Armar el tablero»).
+    const dg = new THREE.Group();
+    dg.position.set(cx, cy, 0);
+    if (!bench) {
+      dg.userData.doorDev = d.id;
+      dg.userData.panelSize = [0.07, 0.07];
+    }
+    hinge.add(dg);
+    doorGroups.push(dg);
     const t = base(d.type);
     const isPush = t.startsWith("pushbutton");
     if (isPush || t.startsWith("selector")) {
       // Mando de 22 mm: marco cuadrado oscuro y aro claro (así no se confunde con un piloto).
       const frame = box(0.058, 0.058, 0.012, PM.black);
-      frame.position.set(cx, cy, 0.017);
+      frame.position.set(0, 0, 0.017);
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0255, 0.0045, 10, 28), mat(0xd9dde2, { metalness: 0.55, roughness: 0.3 }));
-      ring.position.set(cx, cy, 0.024);
-      hinge.add(frame, ring);
+      ring.position.set(0, 0, 0.024);
+      dg.add(frame, ring);
     } else if (t === "lamp") {
       // Piloto: cuerpo angosto con aro negro y lente en cúpula.
       const ring = cyl(0.026, 0.016, PM.black, 24);
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(cx, cy, 0.019);
-      hinge.add(ring);
+      ring.position.set(0, 0, 0.019);
+      dg.add(ring);
     } else if (t !== "emergency-stop" && t !== "buzzer") {
       const ring = cyl(0.036, 0.02, mat(0x8b929b, { metalness: 0.6, roughness: 0.3 }), 24);
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(cx, cy, 0.02);
-      hinge.add(ring);
+      ring.position.set(0, 0, 0.02);
+      dg.add(ring);
     }
     if (t === "lamp" || t === "pushbutton-lit") {
       const hex = LAMP_HEX[d.params?.color] ?? LAMP_HEX.verde;
       const r = t === "lamp" ? 0.02 : 0.021;
       const lens = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat(dimHex(hex), { emissive: 0x000000, transparent: true, opacity: 0.95, roughness: 0.25 }));
       lens.rotation.x = Math.PI / 2;
-      lens.position.set(cx, cy, t === "lamp" ? 0.027 : 0.026);
+      lens.position.set(0, 0, t === "lamp" ? 0.027 : 0.026);
       if (t === "pushbutton-lit") lens.scale.set(1, 0.35, 1); // casi plano: es un botón
-      hinge.add(lens);
+      dg.add(lens);
       lamps.push({ id: d.id, lens, hex });
       if (t === "pushbutton-lit") {
         hits.push({ mesh: lens, id: d.id });
@@ -3492,32 +3694,32 @@ function buildPanel(spec, { bench = false } = {}) {
       }
     } else if (t === "emergency-stop") {
       const yb = box(0.09, 0.09, 0.004, mat(0xf2cf1d));
-      yb.position.set(cx, cy, 0.013);
+      yb.position.set(0, 0, 0.013);
       const mush = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), PM.red);
       mush.rotation.x = Math.PI / 2;
-      mush.position.set(cx, cy, 0.035);
-      hinge.add(yb, mush);
+      mush.position.set(0, 0, 0.035);
+      dg.add(yb, mush);
       hits.push({ mesh: mush, id: d.id });
       controls.push({ id: d.id, action: "press", kind: "push", mesh: mush, z0: 0.035 });
     } else if (t === "buzzer") {
       // Zumbador: cuerpo negro con rejilla.
       const bz = cyl(0.03, 0.03, PM.black, 20);
       bz.rotation.x = Math.PI / 2;
-      bz.position.set(cx, cy, 0.03);
-      hinge.add(bz);
+      bz.position.set(0, 0, 0.03);
+      dg.add(bz);
       for (const r of [0.008, 0.016]) {
         const gr = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0018, 6, 20), PM.grey);
-        gr.position.set(cx, cy, 0.046);
-        hinge.add(gr);
+        gr.position.set(0, 0, 0.046);
+        dg.add(gr);
       }
     } else if (t.startsWith("selector")) {
       const knob = cyl(0.026, 0.02, PM.black, 20);
       knob.rotation.x = Math.PI / 2;
-      knob.position.set(cx, cy, 0.034);
+      knob.position.set(0, 0, 0.034);
       const bar = box(0.012, 0.045, 0.02, PM.black);
-      bar.position.set(cx, cy, 0.05);
+      bar.position.set(0, 0, 0.05);
       bar.rotation.z = -0.6;
-      hinge.add(knob, bar);
+      dg.add(knob, bar);
       hits.push({ mesh: knob, id: d.id }, { mesh: bar, id: d.id });
       controls.push({ id: d.id, action: "position", kind: "rot", mesh: bar });
     } else {
@@ -3526,30 +3728,32 @@ function buildPanel(spec, { bench = false } = {}) {
       const nc = t === "pushbutton-nc";
       const btn = cyl(0.021, 0.012, bc != null ? mat(bc, { roughness: 0.45 }) : nc ? PM.red : PM.green, 28);
       btn.rotation.x = Math.PI / 2;
-      btn.position.set(cx, cy, 0.027);
+      btn.position.set(0, 0, 0.027);
       const glyph = plate(0.026, 0.026, nc ? "O" : "I", { bg: "rgba(0,0,0,0)", fg: "#ffffff", font: "bold 120px sans-serif" });
       glyph.rotation.x = -Math.PI / 2;
       glyph.position.y = 0.0062;
       btn.add(glyph);
-      hinge.add(btn);
+      dg.add(btn);
       hits.push({ mesh: btn, id: d.id });
       controls.push({ id: d.id, action: "press", kind: "push", mesh: btn, z0: 0.027 });
     }
     // Por dentro de la puerta: los bloques de contacto del mando, con sus cables.
     const blk = box(0.05, 0.05, 0.04, PM.white);
-    blk.position.set(cx, cy, -0.035);
+    blk.position.set(0, 0, -0.035);
     const blkScr = box(0.04, 0.008, 0.004, PM.screw);
-    blkScr.position.set(cx, cy + 0.02, -0.056);
-    hinge.add(blk, blkScr);
+    blkScr.position.set(0, 0.02, -0.056);
+    dg.add(blk, blkScr);
     const tag = plate(0.1, 0.024, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
-    tag.position.set(cx, cy - 0.06, 0.012);
-    hinge.add(tag);
+    tag.position.set(0, -0.06, 0.012);
+    dg.add(tag);
   });
   const brand = plate(0.24, 0.05, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" });
   brand.position.set(W / 2, H - 0.08, 0.012);
   if (!bench) hinge.add(brand);
   hinge.rotation.y = bench ? 0 : -1.7;
   g.add(hinge);
+  // Puerta (para armar a mano los mandos): su grupo y medidas; origen abajo a la izquierda, cara exterior en z = 0,011.
+  if (!bench) g.userData.door = { hinge, w: W, h: H, z: 0.011 };
   const termPts = new Map();
   wirePanel();
   // Modo Diagnóstico: un punto por borne (se ven con el multímetro abierto),
@@ -3766,7 +3970,7 @@ function buildPanel(spec, { bench = false } = {}) {
     g.add(tw);
   });
   const glandX = (k, n) => -W / 2 + 0.12 + (k * (W - 0.24)) / Math.max(1, n - 1);
-  bakeStatic(g, [...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live)]);
+  bakeStatic(g, [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live)]);
   return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio };
 }
 
@@ -4872,7 +5076,7 @@ const outOf = (id) => V.snap?.devices.find((d) => d.id === id)?.outputs ?? {};
  * hasta reabrir la app.
  */
 function checkQuality(now) {
-  if (V.lowQuality || !V.envMap) return;
+  if (V.lowQuality || V.forceHigh || !V.envMap) return;
   V.qualityFrom ??= now;
   if (now - V.qualityFrom < 3000) return;
   if (V.frames.length >= 24) {
@@ -4881,6 +5085,7 @@ function checkQuality(now) {
   }
   V.lowQuality = true;
   V.scene.environment = null;
+  if (V.sun) V.sun.castShadow = false;
   const p = V.palette(V.isDark());
   V.scene.children.forEach((o) => {
     if (o.isHemisphereLight) o.intensity = p.hemi * 1.6;
@@ -5153,6 +5358,37 @@ window.Jwsim3D = {
   fps: () => V.frames.length,
   /** Para pruebas: true si la vista bajó la calidad por falta de cuadros. */
   lowQuality: () => !!V.lowQuality,
+  /** Modo Presentación (giro lento de la cámara, sin rótulos). */
+  showcase(on) {
+    if (on !== undefined) V.setShowcase?.(!!on);
+    return !!V.showcase;
+  },
+  /** Para pruebas: caja de cada objeto de la planta (para revisar sombras). */
+  rootBoxes() {
+    const b = new THREE.Box3();
+    return V.root.children.filter((o) => !o.userData.isLabel && !o.userData.isShadow).map((o) => {
+      b.setFromObject(o, true);
+      return { n: o.name || o.userData.arm?.id || o.type, min: b.min.toArray().map((v) => +v.toFixed(2)), max: b.max.toArray().map((v) => +v.toFixed(2)) };
+    });
+  },
+  /** Para pruebas: estado de las sombras del sol. */
+  shadowInfo() {
+    const c = V.sun?.shadow.camera;
+    let cast = 0;
+    V.root?.traverse((o) => o.castShadow && cast++);
+    return { on: !!V.sun?.castShadow, map: V.renderer.shadowMap.enabled, r: c?.right, far: c?.far, sun: V.sun?.position.toArray().map((v) => +v.toFixed(2)), target: V.sun?.target.position.toArray().map((v) => +v.toFixed(2)), cast };
+  },
+  /** Para capturas: calidad alta fija (reflejos y sombras), aunque haya pocos FPS. */
+  forceHighQuality() {
+    V.forceHigh = true;
+    V.lowQuality = false;
+    V.scene.environment = V.envMap;
+    if (V.sun) V.sun.castShadow = true;
+    const p = V.palette(V.isDark());
+    V.scene.children.forEach((o) => {
+      if (o.isHemisphereLight) o.intensity = p.hemi;
+    });
+  },
   /** Para pruebas: rótulos visibles y su escala en pantalla. */
   labels: () => {
     const out = [];
@@ -5224,10 +5460,17 @@ window.Jwsim3D = {
     const pl = P?.group.userData.plate;
     let q = null;
     P?.group.traverse((o) => {
-      if (!q && o.userData?.panelDev === id) q = o;
+      if (!q && (o.userData?.panelDev === id || o.userData?.doorDev === id)) q = o;
     });
     if (!q || !pl) return null;
     const [w, h] = q.userData.panelSize;
+    if (q.userData.doorDev) {
+      const dr = P.group.userData.door;
+      dr.hinge.updateMatrixWorld(true);
+      const v = dr.hinge.localToWorld(new THREE.Vector3(q.position.x, q.position.y, dr.z)).project(V.camera);
+      const r = V.renderer.domElement.getBoundingClientRect();
+      return { door: true, x: +q.position.x.toFixed(4), y: +q.position.y.toFixed(4), w, h, screen: [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height] };
+    }
     P.group.updateMatrixWorld(true);
     const v = P.group.localToWorld(new THREE.Vector3(q.position.x, q.position.y, pl.z)).project(V.camera);
     const r = V.renderer.domElement.getBoundingClientRect();
@@ -5245,6 +5488,15 @@ window.Jwsim3D = {
   },
   /** Para pruebas: rieles y canaletas del tablero armado a mano. */
   boardRails: () => V.panel?.group.userData.board ?? null,
+  /** Para pruebas: punto de pantalla de un punto (x, y) de la cara exterior de la puerta. */
+  doorScreen(x, y) {
+    const dr = V.panel?.group.userData.door;
+    if (!dr) return null;
+    dr.hinge.updateMatrixWorld(true);
+    const v = dr.hinge.localToWorld(new THREE.Vector3(x, y, dr.z)).project(V.camera);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+  },
   /** Para pruebas: equipos montados en la placa del tablero. */
   boardIds() {
     const out = [];

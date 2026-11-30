@@ -97,3 +97,11 @@ test("tierra: motor con variador, la fuga del motor la corta el diferencial de l
   assert.ok(s.output("Q1", "tripped") || s.output("M", "running"), "arrancó");
   assert.equal(s.output("Q1", "tripped"), true, "en marcha: la fuga del motor vuelve por tierra y dispara");
 });
+
+test("bornes de paso: cada borne une arriba con abajo y el puente une vecinos", () => {
+  const s = scene([{ id: "X2", type: "jwsim/feedthrough", params: { puente: "1-2-3" } }], []);
+  s.lockout(true, ms(1));
+  assert.equal(s.measure("X2.1A", "X2.1B", "OHM").value, 0, "borne 1: paso");
+  assert.equal(s.measure("X2.1A", "X2.3B", "OHM").value, 0, "puente 1-2-3");
+  assert.equal(s.measure("X2.1A", "X2.4A", "OHM").value, Infinity, "el 4 queda aparte");
+});

@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **71** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **72** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -123,6 +123,7 @@ Total de tipos integrados: **71** · Grilla obligatoria: **20 px**.
 | `jwsim/breaker` | `Q` | 80×360 | `1`, `2` | var: por defecto, poles=2P, poles=3P<br>salidas: on, tripped, corriente, calor, rating | Interruptor termomagnético (IEC 60898-1) de 1, 2 o 3 polos: entrada 1/3/5 arriba y salida 2/4/6 abajo. Mide la corriente de la salida: di... |
 | `jwsim/rcd` | `Q` | 160×360 | `1`, `2`, `3`, `4` | salidas: on, tripped, rating, fuga | Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la ... |
 | `jwsim/earth-bar` | `XE` | 200×140 | `PE1`, `PE5`, `PE2`, `PE6`, `PE3`, `PE7`, `PE4`, `PE8` | — | Barra de cobre de puesta a tierra del tablero, unida al pozo de tierra: sus 8 bornes (PE1-PE4 arriba, PE5-PE8 abajo) son el mismo punto. ... |
+| `jwsim/feedthrough` | `X` | 200×140 | `1A`, `1B`, `2A`, `2B`, `3A`, `3B`, `4A`, `4B` | — | Bloque de 4 bornes de paso para riel DIN (como el UT 2,5 o el WDU 2,5: unos 6 mm cada uno, el bloque mide 2,5 cm). Cada borne une su torn... |
 | `jwsim/motor-protector` | `QM` | 320×360 | `1`, `2`, `3`, `4`, `5`, `6`, `13`, `14`, `21`, `22` | salidas: on, tripped, knob, faltaFase, corriente, calor… | Guardamotor (disyuntor de motor) con contacto auxiliar 13-14 / 21-22: polos 1-2, 3-4 y 5-6 con protección térmica de clase 10 ajustable (... |
 
 ## Instrumentación

@@ -72,6 +72,7 @@ export const PREFIX_BY_TYPE = {
   breaker: "Q",
   rcd: "Q",
   "earth-bar": "XE",
+  feedthrough: "X",
   "motor-protector": "QM",
   "vfd-el": "VF",
   potentiometer: "RP",

@@ -370,6 +370,36 @@ export const earthBar = {
   }),
 };
 
+// ------------------------------------------------------------- bornes de paso
+const FT_N = [1, 2, 3, 4];
+const FT_BRIDGES = ["sin puente", "1-2", "3-4", "1-2 y 3-4", "1-2-3", "2-3-4", "1-2-3-4"];
+/** Grupos de bornes unidos por el puente (p. ej. «1-2 y 3-4» → [[1,2],[3,4]]). */
+const ftGroups = (b) => (b && b !== "sin puente" ? String(b).split(" y ").map((g) => g.split("-").map(Number)) : []);
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const feedthrough = {
+  type: "jwsim/feedthrough",
+  version: "1.0.0",
+  name: "Bornes de paso (bloque de 4)",
+  category: "Protección",
+  description:
+    "Bloque de 4 bornes de paso para riel DIN (como el UT 2,5 o el WDU 2,5: unos 6 mm cada uno, el bloque mide 2,5 cm). Cada borne une su tornillo de arriba (1A…4A) con el de abajo (1B…4B): un cable entra por un lado y sale por el otro, por ejemplo del tablero al campo. El puente enchufable une bornes vecinos para repartir un mismo potencial (común de 24 V, neutro). Color gris (fase o señal), azul (neutro o 0 V) o verde-amarillo (tierra).",
+  parameters: [
+    { id: "puente", label: "Puente", type: "enum", options: FT_BRIDGES, default: "sin puente", hint: "une bornes vecinos" },
+    { id: "color", label: "Color", type: "enum", options: ["gris", "azul", "verde-amarillo"], default: "gris" },
+  ],
+  terminals: [...FT_N.map((n) => ({ id: `${n}A`, label: `${n} arriba` })), ...FT_N.map((n) => ({ id: `${n}B`, label: `${n} abajo` }))],
+  electrical: (p) => ({
+    contacts: Object.fromEntries([
+      ...FT_N.map((n) => [`${n}`, [`${n}A`, `${n}B`]]),
+      ...ftGroups(p?.puente).flatMap((g) => g.slice(1).map((n) => [`P${g[0]}-${n}`, [`${g[0]}A`, `${n}A`]])),
+    ]),
+  }),
+  create: (ctx) => {
+    const keys = [...FT_N.map(String), ...ftGroups(ctx.params?.puente).flatMap((g) => g.slice(1).map((n) => `P${g[0]}-${n}`))];
+    return { update: () => ({ contacts: Object.fromEntries(keys.map((k) => [k, true])) }) };
+  },
+};
+
 // ------------------------------------------------------------------ guardamotor
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const motorProtector = {
