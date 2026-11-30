@@ -18,7 +18,9 @@ const args = [APP, `--user-data-dir=${mkdtempSync(join(tmpdir(), "jwsim-fps-"))}
 if (process.platform === "linux" && process.getuid?.() === 0) args.unshift("--no-sandbox");
 const app = await electron.launch({ args, env: { ...process.env, JWSIM_WORKSPACE: mkdtempSync(join(tmpdir(), "jwsim-ws-")), JWSIM_HOME: join(ROOT, ".jwsim") } });
 const win = await app.firstWindow();
-await win.setViewportSize?.({ width: 1500, height: 950 }).catch(() => {});
+// Ventana real maximizada (sin emular un viewport): mide con la resolución y la
+// escala de pantalla del equipo, como la ve el usuario.
+await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.maximize()).catch(() => {});
 await win.waitForSelector(".monaco-editor .view-lines", { timeout: 90000 });
 await win.waitForFunction(() => window.jwsimTest.archs().length > 0, null, { timeout: 30000 });
 const t = (fn, ...a) => win.evaluate(fn, ...a);
@@ -49,8 +51,10 @@ const gpu = await t(() => {
   const ext = gl?.getExtension("WEBGL_debug_renderer_info");
   return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "desconocida";
 });
+const pantalla = await t(() => `${innerWidth}x${innerHeight} a escala ${devicePixelRatio}`);
 await app.close().catch(() => {});
 console.log(`GPU: ${gpu}`);
+console.log(`Ventana: ${pantalla}`);
 console.table(rows);
 console.log(`JWSIM_FPS_3D=${JSON.stringify(rows)}`);
 process.exit(0);
