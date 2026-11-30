@@ -62,6 +62,7 @@ const MAX_EVENTS = 20000;
  * @typedef {{ kind: "stuck", device: string, value?: boolean }
  *   | { kind: "welded", device: string }
  *   | { kind: "burnt", device: string }
+ *   | { kind: "insulation", device: string }
  *   | { kind: "open", wire: string }} InjectedFault
  */
 
@@ -73,6 +74,15 @@ const MAX_EVENTS = 20000;
 export function faultKey(f) {
   if (f.kind === "open") return `open:${wireKey(f.wire)}`;
   return `${f.kind}:${f.device}`;
+}
+
+/** Resistencia entre la fase y la carcasa con el aislamiento dañado (Ω). */
+const INSULATION_FAULT_OHMS = 2000;
+
+/** Borne de fase de un equipo que toca la carcasa en una falla de aislamiento. */
+function livePart(dev) {
+  for (const t of ["L", "R", "U1", "1U", "L1", "U"]) if (dev.terms.has(t)) return t;
+  return [...dev.terms].find((t) => t !== "PE");
 }
 
 /** Cable por sus extremos ("PS1.+V1 KM1.13"), sin importar el orden. */
@@ -150,6 +160,10 @@ export class Scene {
   #probeOf = new Map();
   /** @type {ReturnType<typeof solve> | null} */
   #sol = null;
+  /** @type {[string, string][]} cables virtuales de las fallas de aislamiento sin tierra (fase → carcasa) */
+  #leakWires = [];
+  /** Equipo cuya carcasa toca una persona en este instante (Scene.touch). */
+  #touching = "";
 
   /**
    * @param {SceneSpec} spec
@@ -222,6 +236,7 @@ export class Scene {
       }
     }
     this.findings = analyze(this.#netlist(true), this.wired, (l) => !own.has(l.id));
+    this.findings.push(...this.#earthFindings());
     this.evaluate(0n);
   }
 
@@ -275,7 +290,147 @@ export class Scene {
       }
     }
     const wires = allContacts ? this.wires : this.wires.filter(([a, b]) => !this.injected.has(`open:${[a, b].sort().join(" ")}`));
-    return { wires, sources, loads, switches };
+    // Falla de aislamiento en un equipo sin tierra: la fase toca la carcasa
+    // y la carcasa (su borne PE) queda con tensión.
+    this.#leakWires = [];
+    if (!allContacts) {
+      for (const dev of this.#insulationFaults()) {
+        if (this.#earthed(dev)) continue;
+        this.#leakWires.push([`${dev.id}.${livePart(dev)}`, `${dev.id}.PE`]);
+      }
+    }
+    return { wires: this.#leakWires.length ? [...wires, ...this.#leakWires] : wires, sources, loads, switches };
+  }
+
+  // ------------------------------------------------------------ tierra (PE)
+  /** Bornes de las barras de tierra (unidas al pozo de tierra). */
+  #earthTerms() {
+    const out = [];
+    for (const dev of this.devices.values()) if (dev.def.earth) for (const t of dev.terms) out.push(`${dev.id}.${t}`);
+    return out;
+  }
+
+  /** ¿El borne PE del equipo llega a una barra de tierra por cables (sin cortar)? */
+  #earthed(dev) {
+    if (!dev.terms.has("PE")) return false;
+    const earth = this.#earthTerms();
+    if (!earth.length) return false;
+    const parent = new Map();
+    const find = (x) => {
+      while (parent.has(x) && parent.get(x) !== x) x = parent.get(x);
+      return x;
+    };
+    const join = (a, b) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent.set(ra, rb);
+    };
+    for (const [a, b] of this.wires) if (!this.injected.has(`open:${[a, b].sort().join(" ")}`)) join(a, b);
+    for (const t of earth) join(t, earth[0]);
+    return find(`${dev.id}.PE`) === find(earth[0]);
+  }
+
+  /** Equipos con una falla de aislamiento inyectada. */
+  #insulationFaults() {
+    const out = [];
+    for (const [key, f] of this.injected) if (key.startsWith("insulation:")) out.push(this.devices.get(/** @type {any} */ (f).device));
+    return out.filter(Boolean);
+  }
+
+  /**
+   * Corriente de fuga (mA) que ve cada diferencial en este instante: la de
+   * una carcasa con falla de aislamiento unida a la barra de tierra (o tocada
+   * por una persona) cuya fase pasa por los polos del diferencial. Avisa si
+   * la fuga no la corta nadie y si una carcasa queda con tensión.
+   * @param {ReturnType<typeof solve>} sol
+   * @param {{ sources: import("./netlist.mjs").Source[] }} net
+   */
+  #leaks(sol, net) {
+    /** @type {Map<string, number>} */
+    const leaks = new Map();
+    /** @type {import("./netlist.mjs").Finding[]} */
+    const warns = [];
+    const srcById = new Map(net.sources.map((x) => [x.id, x]));
+    // Fuente de alterna (red o salida de un variador) que llega a un borne.
+    const acAt = (term) => {
+      for (const m of sol.poles(term)) {
+        const i = m.indexOf("~");
+        const id = i >= 0 ? m.slice(0, i) : m.endsWith("+") ? m.slice(0, -1) : null;
+        const src = id && srcById.get(id);
+        if (src && src.kind !== "DC") return src;
+      }
+      return null;
+    };
+    const rcds = [...this.devices.values()].filter((d) => d.def.type === "jwsim/rcd");
+    for (const dev of this.#insulationFaults()) {
+      const earthed = this.#earthed(dev);
+      const touched = this.#touching === dev.id;
+      let src = null;
+      let term = "";
+      for (const t of dev.terms) {
+        if (t === "PE") continue;
+        src = acAt(`${dev.id}.${t}`);
+        if (src) {
+          term = `${dev.id}.${t}`;
+          break;
+        }
+      }
+      if (!src) continue; // sin tensión no hay fuga
+      if (!earthed && !touched) {
+        warns.push({
+          type: "live-enclosure",
+          load: dev.id,
+          message: `Carcasa de ${dev.id} con tensión: falla de aislamiento y su PE no llega a la barra de tierra. El diferencial no la ve hasta que alguien la toca.`,
+        });
+        continue;
+      }
+      // La fuga sale de la fase que alimenta al equipo; si es la salida de
+      // un variador (o de otra fuente), sale de la entrada de ese equipo.
+      const groups = new Set([sol.groupOf(term)]);
+      const owner = this.devices.get(src.id.split(".")[0]);
+      if (owner && owner !== dev) {
+        for (const t of owner.terms) {
+          const up = acAt(`${owner.id}.${t}`);
+          if (up && up.id !== src.id) groups.add(sol.groupOf(`${owner.id}.${t}`));
+        }
+      }
+      const mA = touched && !earthed ? 230 : 5000; // por el cuerpo (≈ 1 kΩ) o franca por el PE
+      let cut = false;
+      for (const r of rcds) {
+        if (!["2", "4"].some((t) => groups.has(sol.groupOf(`${r.id}.${t}`)))) continue;
+        leaks.set(r.id, Math.max(leaks.get(r.id) ?? 0, mA));
+        cut = true;
+      }
+      if (!cut && earthed) {
+        warns.push({
+          type: "earth-leak",
+          load: dev.id,
+          message: `Fuga a tierra en ${dev.id}: la carcasa está aterrada, pero ningún diferencial corta la fuga.`,
+        });
+      }
+    }
+    return { leaks, warns };
+  }
+
+  /**
+   * Validación de puesta a tierra (análisis estático): con barra de tierra o
+   * diferencial en la escena, cada equipo con borne PE que se alimenta debe
+   * tener su PE unido a la barra.
+   */
+  #earthFindings() {
+    const devs = [...this.devices.values()];
+    if (!devs.some((d) => d.def.earth || d.def.type === "jwsim/rcd")) return [];
+    const out = [];
+    if (!devs.some((d) => d.def.earth)) {
+      out.push({ type: "no-earth", message: "Hay diferencial pero no hay barra de tierra: sin tierra (PE) el diferencial no ve las fugas de las carcasas." });
+    }
+    for (const d of devs) {
+      if (!d.terms.has("PE") || d.def.earth) continue;
+      if (![...d.wired].some((t) => t !== "PE")) continue; // sin cablear
+      if (this.#earthed(d)) continue;
+      out.push({ type: "no-earth", load: d.id, terminals: [`${d.id}.PE`], message: `${d.id} sin puesta a tierra: su borne PE no llega a la barra de tierra.` });
+    }
+    return out;
   }
 
   #linkValue(link, t) {
@@ -387,7 +542,10 @@ export class Scene {
         break;
       }
       const off = this.#mainSwitches();
-      sol = solve(this.#netlist(), new Set([...this.tripped, ...off]));
+      const net = this.#netlist();
+      sol = solve(net, new Set([...this.tripped, ...off]));
+      const earth = this.#insulationFaults().length ? this.#leaks(sol, net) : { leaks: new Map(), warns: [] };
+      sol.warnings.push(...earth.warns);
       for (const f of sol.faults) {
         if (f.type === "overvoltage") this.damaged.add(f.load);
         this.#log({ t, kind: "fault", type: f.type, device: (f.load ?? f.source ?? "").split(".")[0], message: f.message });
@@ -467,7 +625,8 @@ export class Scene {
         const signals = {};
         for (const s of dev.def.signals?.in ?? []) signals[s] = this.signals[s] ? 1 : 0;
         const tripped = this.#sourcesOf(dev).some((id) => this.tripped.has(id) || this.switchedOff.has(id));
-        const step = dev.inst.update(t, { loads, phases, links, values, actions, signals, wired: dev.wired, tripped, currents }) ?? {};
+        const leak = earth.leaks.get(dev.id) ?? 0;
+        const step = dev.inst.update(t, { loads, phases, links, values, actions, signals, wired: dev.wired, tripped, currents, leak }) ?? {};
         // Soldado (relé, contactor): los contactos se pegan en la primera
         // vez que cierra y ya no abren aunque la bobina caiga.
         const welded = this.injected.get(`welded:${dev.id}`);
@@ -573,8 +732,9 @@ export class Scene {
     } else {
       const dev = this.devices.get(fault.device);
       if (!dev) throw new Error(`dispositivo inexistente: ${fault.device}`);
-      const kinds = ["stuck", "welded", "burnt"];
-      if (!kinds.includes(fault.kind)) throw new Error(`falla desconocida: ${fault.kind} (stuck, welded, burnt u open)`);
+      const kinds = ["stuck", "welded", "burnt", "insulation"];
+      if (!kinds.includes(fault.kind)) throw new Error(`falla desconocida: ${fault.kind} (stuck, welded, burnt, insulation u open)`);
+      if (fault.kind === "insulation" && (!dev.terms.has("PE") || dev.def.earth)) throw new Error(`${dev.id} no tiene carcasa con borne PE`);
       if (fault.kind === "stuck" && !(dev.def.actions ?? []).some((a) => a.kind !== "select") && !dev.links.length)
         throw new Error(`${dev.id} no tiene accionamiento que se pueda pegar`);
       if (fault.kind === "welded" && !("closed" in (dev.step.outputs ?? {}))) throw new Error(`${dev.id} no tiene contactos que se puedan soldar`);
@@ -621,6 +781,43 @@ export class Scene {
   }
 
   /**
+   * Una persona toca la carcasa de un equipo. Si la carcasa tiene tensión
+   * (falla de aislamiento sin tierra), la corriente pasa por el cuerpo a
+   * tierra: el diferencial que alimenta el equipo dispara; sin diferencial,
+   * es una electrocución. Devuelve lo que pasó.
+   * @param {string} id
+   * @param {bigint} t
+   * @returns {{ shock: boolean, cutBy: string[] }}
+   */
+  touch(id, t) {
+    if (t < this.t) t = this.t;
+    const dev = this.devices.get(id);
+    if (!dev) throw new Error(`dispositivo inexistente: ${id}`);
+    this.advanceTo(t);
+    const live = this.#leakWires.some(([, pe]) => pe === `${id}.PE`) && this.#sol?.poles(`${id}.PE`).some((m) => m.includes("~") || m.endsWith("+"));
+    if (!live) {
+      this.#log({ t, kind: "action", device: id, key: "touch", value: false });
+      return { shock: false, cutBy: [] };
+    }
+    const before = new Set([...this.devices.values()].filter((d) => d.out.tripped).map((d) => d.id));
+    this.#touching = id;
+    this.evaluate(t);
+    this.#touching = "";
+    const cutBy = [...this.devices.values()].filter((d) => d.def.type === "jwsim/rcd" && d.out.tripped && !before.has(d.id)).map((d) => d.id);
+    this.#log({
+      t,
+      kind: "fault",
+      type: cutBy.length ? "shock" : "electrocution",
+      device: id,
+      message: cutBy.length
+        ? `Descarga al tocar la carcasa de ${id}: el diferencial ${cutBy.join(", ")} disparó en milisegundos y salvó a la persona. Falta su tierra (PE).`
+        : `¡Electrocución al tocar la carcasa de ${id}! Sin tierra (PE) y sin diferencial nadie corta la corriente.`,
+    });
+    this.evaluate(t);
+    return { shock: true, cutBy };
+  }
+
+  /**
    * Lectura del multímetro entre dos bornes en el instante actual
    * (scene/meter.mjs): "VDC" y "VAC" en voltios, "OHM" en ohmios (Infinity =
    * OL). `live`: había tensión en la escena al medir (medir resistencia con
@@ -641,12 +838,16 @@ export class Scene {
         if (this.injected.has(`burnt:${dev.id}`)) continue;
         for (const pl of dev.el.phaseLoads ?? []) for (const [a, b] of windings(pl.terminals)) extra.push([`${dev.id}.${a}`, `${dev.id}.${b}`, WINDING_OHMS]);
       }
-      return { value: ohmsBetween(net, extra, red, black), live };
+      // Aislamiento dañado: unos kΩ entre la fase y la carcasa (sano: OL).
+      for (const dev of this.#insulationFaults()) extra.push([`${dev.id}.${livePart(dev)}`, `${dev.id}.PE`, INSULATION_FAULT_OHMS]);
+      const leak = new Set(this.#leakWires.map(([a, b]) => `${a} ${b}`));
+      const clean = { ...net, wires: net.wires.filter(([a, b]) => !leak.has(`${a} ${b}`)) };
+      return { value: ohmsBetween(clean, extra, red, black), live };
     }
     if (mode !== "VDC" && mode !== "VAC") throw new Error(`modo de medición desconocido: ${mode} (VDC, VAC u OHM)`);
     const states = this.#sol?.loads ?? new Map();
     const disabled = new Set([...this.tripped, ...this.switchedOff]);
-    const v = voltsBetween(net, states, disabled, red, black, mode);
+    const v = voltsBetween(net, states, disabled, red, black, mode, this.#earthTerms());
     return { value: v, live };
   }
 
@@ -913,7 +1114,7 @@ export class Scene {
         ...(dev.step.params ? { params: { ...dev.step.params } } : {}),
         damaged: (dev.el.loads ?? []).filter((l) => this.damaged.has(`${dev.id}.${l.id}`)).map((l) => l.id),
         tripped: (dev.el.sources ?? []).some((s) => this.tripped.has(s.id ? `${dev.id}.${s.id}` : dev.id)),
-        injected: ["stuck", "welded", "burnt"].filter((k) => this.injected.has(`${k}:${dev.id}`)),
+        injected: ["stuck", "welded", "burnt", "insulation"].filter((k) => this.injected.has(`${k}:${dev.id}`)),
       };
     });
     // Polos de alimentación de cada borne cableado ("PS1+", "L1-"): la

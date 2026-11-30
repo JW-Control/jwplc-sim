@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **70** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **71** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -87,7 +87,7 @@ Total de tipos integrados: **70** · Grilla obligatoria: **20 px**.
 | `jwsim/solenoid-valve` | `Y` | 520×220 | `A1`, `A2` | enlaces: air<br>salidas: energized, position, extended, retracted | Electroválvula 5/2 monoestable (retorno por resorte) con cilindro de doble efecto. position va de 0 (adentro) a 1 (afuera) en el tiempo d... |
 | `jwsim/solenoid-valve-2` | `Y` | 520×220 | `A+1`, `A+2`, `A-1`, `A-2` | enlaces: air<br>salidas: coilPlus, coilMinus, spoolA, position, extended, retracted | Electroválvula 5/2 de doble solenoide (con memoria) y cilindro de doble efecto. Un pulso en A+ (A+1/A+2) pasa la corredera a P→A y el cil... |
 | `jwsim/chlorinator` | `CL` | 200×300 | `A1`, `A2` | enlaces: agua<br>salidas: cloro, dosificando, marcha, tanque, sinCaudal | Bomba dosificadora de diafragma con tanque de hipoclorito de sodio, bobina de 24 VDC en A1-A2 (marcha mientras está energizada). Inyecta ... |
-| `jwsim/motor` | `M` | 220×200 | `U1`, `U2` | salidas: energized, speed, running, direction | Motor monofásico de 230 VAC o de 24 VDC (U1-U2). speed va de -1 a 1 con rampa de arranque y de parada; en CC el sentido sigue a la polari... |
+| `jwsim/motor` | `M` | 220×200 | `U1`, `U2`, `PE` | salidas: energized, speed, running, direction | Motor monofásico de 230 VAC o de 24 VDC (U1-U2) con borne de tierra PE en la carcasa. speed va de -1 a 1 con rampa de arranque y de parad... |
 | `jwsim/motor-1ph` | `M` | 320×260 | `U1`, `U2`, `PE` | var: por defecto, bornera=4 cables<br>salidas: energized, bloqueado, corriente, speed, running, direction… | Motor monofásico de 220 V con capacitor de arranque (1 HP, 1720 rpm): bobinado principal U1-U2 y auxiliar Z1-Z2 con el capacitor. El auxi... |
 | `jwsim/motor-3ph` | `M` | 320×260 | `U1`, `V1`, `W1`, `PE` | var: por defecto, bornera=6 cables<br>salidas: energized, connection, faltaFase, speed, running, direction… | Motor de inducción trifásico 220Δ/380Y. La bornera (U1 V1 W1 / W2 U2 V2) se arma con chapas en triángulo (la conexión de la red de 220 V)... |
 | `jwsim/motor-2v` | `M` | 320×260 | `1U`, `1V`, `1W`, `2U`, `2V`, `2W`, `PE` | salidas: energized, corriente, velocidad, conflicto, faltaFase, speed… | Motor trifásico de 220 V con dos bobinados independientes, como el de lavado y centrifugado de la JWPLC Laundry: 1U 1V 1W para la velocid... |
@@ -121,7 +121,8 @@ Total de tipos integrados: **70** · Grilla obligatoria: **20 px**.
 |---|---|---|---|---|---|
 | `jwsim/overload-relay` | `F` | 240×300 | `1`, `2`, `3`, `4`, `5`, `6`, `95`, `96`, `97`, `98` | salidas: tripped, faltaFase, sobrecarga, corriente, calor, test… | Relé de sobrecarga térmico tripolar (clase 10A, IEC 60947-4-1) que se monta bajo el contactor: polos 1-2, 3-4 y 5-6, contactos 95-96 NC (... |
 | `jwsim/breaker` | `Q` | 80×360 | `1`, `2` | var: por defecto, poles=2P, poles=3P<br>salidas: on, tripped, corriente, calor, rating | Interruptor termomagnético (IEC 60898-1) de 1, 2 o 3 polos: entrada 1/3/5 arriba y salida 2/4/6 abajo. Mide la corriente de la salida: di... |
-| `jwsim/rcd` | `Q` | 160×360 | `1`, `2`, `3`, `4` | salidas: on, tripped, rating | Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la ... |
+| `jwsim/rcd` | `Q` | 160×360 | `1`, `2`, `3`, `4` | salidas: on, tripped, rating, fuga | Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la ... |
+| `jwsim/earth-bar` | `XE` | 200×140 | `PE1`, `PE5`, `PE2`, `PE6`, `PE3`, `PE7`, `PE4`, `PE8` | — | Barra de cobre de puesta a tierra del tablero, unida al pozo de tierra: sus 8 bornes (PE1-PE4 arriba, PE5-PE8 abajo) son el mismo punto. ... |
 | `jwsim/motor-protector` | `QM` | 320×360 | `1`, `2`, `3`, `4`, `5`, `6`, `13`, `14`, `21`, `22` | salidas: on, tripped, knob, faltaFase, corriente, calor… | Guardamotor (disyuntor de motor) con contacto auxiliar 13-14 / 21-22: polos 1-2, 3-4 y 5-6 con protección térmica de clase 10 ajustable (... |
 
 ## Instrumentación

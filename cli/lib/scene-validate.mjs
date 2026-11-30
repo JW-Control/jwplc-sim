@@ -32,6 +32,8 @@ const TYPE_ALIASES = {
   "jwsim/disyuntor": "jwsim/breaker",
   disyuntor: "jwsim/breaker",
   diferencial: "jwsim/rcd",
+  "barra-tierra": "jwsim/earth-bar",
+  tierra: "jwsim/earth-bar",
   "jwsim/diferencial": "jwsim/rcd",
   "jwsim/llave-termica": "jwsim/breaker",
   "jwsim/final-carrera": "jwsim/limit-switch",

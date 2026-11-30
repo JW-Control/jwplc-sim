@@ -205,6 +205,12 @@
           "consumo": 40,
           "nivel0": 20
         }
+      },
+      {
+        "id": "XE1",
+        "type": "jwsim/earth-bar",
+        "x": 820,
+        "y": 1980
       }
     ],
     "wiring": [
@@ -397,6 +403,17 @@
         "from": "M1.U2",
         "to": "Q3.4",
         "ref": true
+      },
+      {
+        "from": "PS1.PE",
+        "to": "XE1.PE1",
+        "color": "verde-amarillo",
+        "ref": true
+      },
+      {
+        "from": "M1.PE",
+        "to": "XE1.PE2",
+        "color": "verde-amarillo"
       }
     ]
   }

@@ -71,6 +71,7 @@ export const PREFIX_BY_TYPE = {
   "overload-relay": "F",
   breaker: "Q",
   rcd: "Q",
+  "earth-bar": "XE",
   "motor-protector": "QM",
   "vfd-el": "VF",
   potentiometer: "RP",

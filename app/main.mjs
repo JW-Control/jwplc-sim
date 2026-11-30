@@ -1653,6 +1653,11 @@ ipcMain.handle("scene:clearFault", (_e, key) => {
   return !!sceneSession;
 });
 
+ipcMain.handle("scene:touch", (_e, id) => {
+  sceneSession?.touch(id);
+  return !!sceneSession;
+});
+
 // Modo Diagnóstico: bloqueo y etiquetado, multímetro y pinza (scene/meter.mjs).
 ipcMain.handle("scene:lockout", (_e, on) => {
   sceneSession?.lockout(on);

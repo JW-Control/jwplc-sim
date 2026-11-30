@@ -360,6 +360,27 @@
       }
     }
 
+    // ---- 4d. Barra de tierra (PE) al pie, a la izquierda, como en el tablero:
+    // los conductores PE de las carcasas (motores, variadores, fuente) bajan a ella.
+    {
+      const earth = devs.filter((d) => /\/earth-bar$/.test(d.type) && free(d.id));
+      if (earth.length) {
+        const bottom = Math.max(plcY + plcH, ...[...pos].map(([id, p]) => p.y + fullH(byId.get(id))));
+        // Bajo los equipos que aterra (el centro de sus bornes PE).
+        const peX = wiring
+          .filter((w) => earth.some((e) => devOf(w.from) === e.id || devOf(w.to) === e.id))
+          .map((w) => (earth.some((e) => devOf(w.from) === e.id) ? w.to : w.from))
+          .map((end) => termX(end))
+          .filter((x) => x !== null);
+        const W = earth.reduce((a, d) => a + d.w + GAP, -GAP);
+        let x = peX.length ? peX.reduce((a, b) => a + b, 0) / peX.length - W / 2 : X0;
+        for (const d of earth) {
+          place(d.id, snap(x), snap(bottom + ROW_GAP), "power");
+          x += d.w + GAP;
+        }
+      }
+    }
+
     // ---- 6. Planta (sin bornes) y lo que quedó.
     let maxX = Math.max(...[...pos].map(([id, p]) => p.x + fullW(byId.get(id))), plcX + plcW);
     let px = maxX + 3 * GAP;
@@ -415,6 +436,16 @@
       const a = byId.get(devOf(w.from));
       const b = byId.get(devOf(w.to));
       if (!a || !b) return;
+      // Conductores de tierra (PE): como cable verde-amarillo hasta la barra,
+      // salvo los muy largos (la fuente del riel), que van como referencia.
+      if (/\/earth-bar$/.test(a.type) || /\/earth-bar$/.test(b.type)) {
+        const p = at(w.from);
+        const q = at(w.to);
+        const long = p && q && Math.abs(p.x - q.x) + Math.abs(p.y - q.y) > LONG_LEN;
+        if (long && !w.ref) refs.push(i);
+        else if (!long && w.ref) unrefs.push(i);
+        return;
+      }
       if (feedWire(a, b, w)) {
         if (w.ref) unrefs.push(i);
         return;

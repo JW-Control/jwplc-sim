@@ -291,6 +291,12 @@
           "velocidad": 0.3,
           "altura0": 0
         }
+      },
+      {
+        "id": "XE1",
+        "type": "jwsim/earth-bar",
+        "x": 1100,
+        "y": 2960
       }
     ],
     "wiring": [
@@ -559,6 +565,17 @@
       {
         "from": "Q2.4",
         "to": "Q4.3"
+      },
+      {
+        "from": "PS1.PE",
+        "to": "XE1.PE1",
+        "color": "verde-amarillo",
+        "ref": true
+      },
+      {
+        "from": "M1.PE",
+        "to": "XE1.PE2",
+        "color": "verde-amarillo"
       }
     ]
   },

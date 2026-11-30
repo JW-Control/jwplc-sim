@@ -115,6 +115,7 @@ export class SceneSession extends EventEmitter {
         else if (op.inject) this.scene.inject(op.inject, at);
         else if (op.clear) this.scene.clearFault(op.clear, at);
         else if (op.lockout !== undefined) this.scene.lockout(op.lockout, at);
+        else if (op.touch) this.scene.touch(op.touch, at);
         else this.scene.act(op.device, op.action, op.value, at);
       } catch (err) {
         this.emit("error", err);
@@ -150,6 +151,11 @@ export class SceneSession extends EventEmitter {
 
   clearFault(key) {
     this.#enqueue({ clear: key });
+  }
+
+  /** Una persona toca la carcasa de un equipo (falla de aislamiento sin tierra). */
+  touch(id) {
+    this.#enqueue({ touch: id });
   }
 
   /** Bloqueo y etiquetado (modo Diagnóstico): ninguna fuente da tensión mientras dure. */

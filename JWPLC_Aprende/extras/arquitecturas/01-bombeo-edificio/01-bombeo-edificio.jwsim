@@ -212,6 +212,12 @@
           "horaDura": 600,
           "horaInicio": 5
         }
+      },
+      {
+        "id": "XE1",
+        "type": "jwsim/earth-bar",
+        "x": 1800,
+        "y": 2080
       }
     ],
     "wiring": [
@@ -386,6 +392,35 @@
       {
         "from": "Q4.4",
         "to": "VF2.S"
+      },
+      {
+        "from": "PS1.PE",
+        "to": "XE1.PE1",
+        "color": "verde-amarillo",
+        "ref": true
+      },
+      {
+        "from": "VF1.PE",
+        "to": "XE1.PE2",
+        "color": "verde-amarillo",
+        "ref": true
+      },
+      {
+        "from": "VF2.PE",
+        "to": "XE1.PE4",
+        "color": "verde-amarillo",
+        "ref": true
+      },
+      {
+        "from": "M1.PE",
+        "to": "XE1.PE3",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "M2.PE",
+        "to": "XE1.PE5",
+        "color": "verde-amarillo",
+        "ref": true
       }
     ]
   }

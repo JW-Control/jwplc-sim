@@ -256,6 +256,7 @@
     const t = term.slice(i + 1);
     if (dev?.type === "jwsim/power-24vdc" && /^[+-]V/.test(t)) return t[0] === "+" ? "rojo" : "azul";
     if (dev?.type === "jwsim/power-230vac") return t === "L" ? "marrón" : "celeste";
+    if (t === "PE" || dev?.type === "jwsim/earth-bar") return "verde-amarillo";
     for (const m of poles?.[term] ?? []) {
       const ac = devById(m.replace(/[+-]$/, "").split(".")[0])?.type === "jwsim/power-230vac";
       if (m.endsWith("+")) return ac ? "marrón" : "rojo";
@@ -634,6 +635,8 @@
     const burnt = { lamp: "Lámpara quemada", buzzer: "Zumbador quemado", relay: "Bobina cortada", contactor: "Bobina cortada", "solenoid-valve": "Bobina cortada", "solenoid-valve-2": "Bobinas cortadas", motor: "Bobinado abierto", "motor-1ph": "Bobinado abierto", "motor-3ph": "Bobinado abierto", "motor-2v": "Bobinado abierto", "vfd-el": "Variador dañado" }[short] ??
       (short?.startsWith("sensor-") ? "Sensor dañado" : null);
     if (burnt) opts.push({ kind: "burnt", label: burnt });
+    // Carcasa metálica con borne PE: el aislamiento puede fallar (fuga a la carcasa).
+    if ((def.terminals ?? []).some((t) => t.id === "PE") && !def.earth) opts.push({ kind: "insulation", label: "Falla de aislamiento" });
     return opts;
   }
 
@@ -1307,6 +1310,8 @@
             const data = esc(JSON.stringify({ kind: f.kind, device: dev.id, ...(f.kind === "stuck" ? { value: f.value } : {}) }));
             fh += `<button class="small fault${on ? " on" : ""}" data-fault="${data}" data-on="${on ? 1 : 0}" ${S.running ? "" : "disabled"}>${esc(f.label)}</button>`;
           }
+          // Con la carcasa con tensión: tocarla (la corriente pasa por la persona a tierra).
+          if (act.some((a) => a.kind === "insulation")) fh += `<button class="small fault touch" data-touch="${esc(dev.id)}">✋ Tocar la carcasa</button>`;
           fh += `</div>`;
         }
         // En marcha, las fallas van arriba: es lo que se usa durante la simulación.
@@ -1636,7 +1641,7 @@
   }
 
   function nextId(type) {
-    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", buzzer: "HA", relay: "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", ssr: "K", breaker: "Q", rcd: "Q", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD" }[type.split("/")[1]] ?? "D";
+    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", buzzer: "HA", relay: "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", ssr: "K", breaker: "Q", rcd: "Q", "earth-bar": "XE", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD" }[type.split("/")[1]] ?? "D";
     for (let n = 1; ; n++) if (!devById(`${prefix}${n}`)) return `${prefix}${n}`;
   }
 
@@ -2895,6 +2900,12 @@
     // Fallas (G9): en marcha el inspector se redibuja con cada instantánea;
     // con pointerdown el botón responde aunque se reemplace antes de soltar.
     $("scene-inspector").addEventListener("pointerdown", (e) => {
+      const tb = e.target.closest("[data-touch]");
+      if (tb && S.running) {
+        e.preventDefault();
+        api.sceneTouch(tb.dataset.touch);
+        return;
+      }
       const fb = e.target.closest("[data-fault]");
       if (!fb || !S.running || fb.disabled) return;
       e.preventDefault();

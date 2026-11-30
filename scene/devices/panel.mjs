@@ -307,7 +307,7 @@ export const rcd = {
   name: "Interruptor diferencial",
   category: "Protección",
   description:
-    "Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la fase y el neutro cuando la corriente que vuelve por el neutro no es la que salió por la fase (fuga a tierra de IΔn o más). El botón T simula una fuga y debe dispararlo: pruébelo al energizar el tablero. Al disparar la palanca baja; se rearma subiéndola. En el simulador las fugas a tierra se producen solo con el botón T (todavía no hay fallas de aislamiento).",
+    "Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la fase y el neutro cuando la corriente que vuelve por el neutro no es la que salió por la fase (fuga a tierra de IΔn o más). El botón T simula una fuga y debe dispararlo: pruébelo al energizar el tablero. Al disparar la palanca baja; se rearma subiéndola. También dispara con una falla de aislamiento real: la fuga de una carcasa unida a la barra de tierra (PE) vuelve por tierra y no por el neutro.",
   parameters: [
     { id: "In", label: "Corriente nominal", type: "enum", options: ["25", "40", "63"], default: "25", unit: "A" },
     { id: "idn", label: "Sensibilidad IΔn", type: "enum", options: ["30", "300"], default: "30", unit: "mA" },
@@ -327,7 +327,8 @@ export const rcd = {
     const flip = lever();
     let on = !String(p.start).startsWith("abierto");
     let tripped = false;
-    const rating = `${Number(p.idn) || 30}mA`;
+    const idn = Number(p.idn) || 30;
+    const rating = `${idn}mA`;
     return {
       update(_t, inp) {
         if (flip(inp.actions.lever)) {
@@ -337,14 +338,36 @@ export const rcd = {
             tripped = false;
           }
         }
-        if (on && inp.actions.test) {
+        // Fuga a tierra (falla de aislamiento con la carcasa aterrada): la
+        // escena la entrega en inp.leak (mA); el botón T simula una.
+        const leak = Number(inp.leak) || 0;
+        if (on && (inp.actions.test || leak >= idn)) {
           on = false;
           tripped = true;
         }
-        return { contacts: { "1-2": on, "3-4": on }, outputs: { on, tripped, rating } };
+        return { contacts: { "1-2": on, "3-4": on }, outputs: { on, tripped, rating, fuga: Math.round(leak) } };
       },
     };
   },
+};
+
+// ------------------------------------------------------------------ barra de tierra
+const EARTH_TERMS = ["PE1", "PE2", "PE3", "PE4", "PE5", "PE6", "PE7", "PE8"];
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const earthBar = {
+  type: "jwsim/earth-bar",
+  version: "1.0.0",
+  name: "Barra de tierra (PE)",
+  category: "Protección",
+  description:
+    "Barra de cobre de puesta a tierra del tablero, unida al pozo de tierra: sus 8 bornes (PE1-PE4 arriba, PE5-PE8 abajo) son el mismo punto. Cada carcasa metálica (motor, variador, fuente) se une a ella con su conductor verde-amarillo (PE). Con la carcasa aterrada, una falla de aislamiento descarga la fuga por el PE y el diferencial dispara; sin PE, la carcasa queda con tensión y nadie la corta hasta que alguien la toca.",
+  parameters: [],
+  terminals: EARTH_TERMS.map((id) => ({ id, label: `${id} (tierra)` })),
+  earth: true,
+  electrical: () => ({ contacts: Object.fromEntries(EARTH_TERMS.slice(1).map((t) => [`PE1-${t}`, ["PE1", t]])) }),
+  create: () => ({
+    update: () => ({ contacts: Object.fromEntries(EARTH_TERMS.slice(1).map((t) => [`PE1-${t}`, true])) }),
+  }),
 };
 
 // ------------------------------------------------------------------ guardamotor
