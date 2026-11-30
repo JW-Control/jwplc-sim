@@ -517,8 +517,10 @@ botones de la interfaz.
 
 | Tipo | Bornes | Comportamiento |
 |---|---|---|
-| `power-24vdc` 2.0 | +V1 +V2 −V1 −V2 (puenteados), L N PE, DCOK1-DCOK2 | Mean Well MDR-60 (por defecto, con relé DC OK), HDR-60 o NDR-120 (`model`); disparo por cortocircuito o cruce. Fuente ideal: entrega 24 V sin cablear la entrada L/N. Escenas con la 1.x (L+/M) se leen como +V1/−V1 (`migrateScene`) |
-| `power-230vac` | L/N | Red con disparo por cortocircuito o cruce |
+| `power-24vdc` 2.1 | +V1 +V2 −V1 −V2 (puenteados), L N PE, DCOK1-DCOK2 | Mean Well MDR-60 (por defecto, con relé DC OK), HDR-60 o NDR-120 (`model`); disparo por cortocircuito o cruce. Fuente ideal: entrega 24 V sin cablear la entrada L/N. Escenas con la 1.x (L+/M) se leen como +V1/−V1 (`migrateScene`) Con L/N cableados (`acInput`), solo da 24 V si su entrada recibe 230 VAC; sin cablearla sigue ideal (proyectos anteriores). |
+
+Corte de los 24 VDC del PLC en la app (`SceneSession`): si el JWPLC Basic tiene 24VDC/M0 cableados y se queda sin tensión, la sesión manda `{"type":"power","on":0}`; el runner termina como en un reinicio (`restart` con `cold`), la interfaz deja la TFT en negro y la escena sigue sola con el reloj de pared. Al volver la tensión, `RunnerProcess.powerOn()` lanza el proceso con `--resume --boot-at <ns> --cold`: arranque en frío (`ESP_RST_POWERON`, sin estado tibio) que conserva FRAM, NVS y RTC. Prueba: `app/tests/corte-24v.test.mjs`.
+| `power-230vac` | L/N | Red con disparo por cortocircuito o cruce. Su interruptor general (`mainSwitch`) se acciona con la acción `lever` (también la red trifásica `power-3ph`): la palanca abajo corta la red; si dispara, la palanca cae y se rearma subiéndola |
 | `power-3ph` | L1/L2/L3 | Red trifásica de 220 V entre fases con interruptor tripolar; dispara por cortocircuito entre fases o cruce |
 | `pushbutton-no`, `pushbutton-nc`, `pushbutton-nono`, `pushbutton-nonc` | 13-14; 11-12; 13-14 + 23-24; 13-14 + 21-22 | Contactos mientras se pulsa |
 | `selector-2`, `selector-3` | 13-14/21-22, 13-14/23-24 | Posiciones 0/I e I/0/II |
@@ -545,6 +547,7 @@ botones de la interfaz.
 | `motor` | U1-U2 | 230 VAC o 24 VDC (sentido por polaridad); rampas de arranque y parada |
 | `overload-relay` | 1-2, 3-4, 5-6, 95-96 NC, 97-98 NO | Relé térmico CHINT NR2-25 (ficha CHINT serie NR2): mide la corriente de cada polo (`currentSensors` en 2, 4 y 6) y dispara por sobrecarga con una imagen térmica de clase 10 (θ → (I/ajuste)² con la constante `tauS` = 120 s; dispara en θ = 1,15²: 7,2 × ajuste en ~3 s, 1,5 × en menos de 2 min, 1,05 × no dispara), por falta de fase después de `tripMs` o con TEST; STOP abre 95-96 mientras se pulsa; rearme manual (H) con RESET o automático (A) tras `rearmeMs`, en los dos casos solo frío (θ ≤ 1). Salidas `corriente`, `calor` (% del disparo) y `sobrecarga` |
 | `breaker` | 1-2, 3-4, 5-6 | Termomagnético CHINT NXB-63 de 1, 2 o 3 polos (`poles`, una plantilla por variante), `In` y curva B/C/D: imagen térmica (`tauS`, dispara en (1,3 × In)²) y disparo magnético instantáneo a 4, 7,5 o 15 × In con la corriente de la salida (`currentSensors` en 2, 4, 6). La palanca (acción `lever`, toggle) abre y cierra; disparado queda abajo y solo sube con el bimetal frío. Salidas `on`, `tripped`, `rating` («C16») |
+| `rcd` | 1-2 (L), 3-4 (N) | Interruptor diferencial 2P (IEC 61008-1), `In` 25/40/63 A e `idn` 30/300 mA: el botón T (`test`) simula la fuga y lo dispara; la palanca (`lever`) lo rearma. Todavía no hay fallas de aislamiento a tierra: solo dispara con T. Símbolo `rcd.svg`; en el IEC se dibuja como interruptor |
 | `motor-protector` | 1-2, 3-4, 5-6, 13-14 NA, 21-22 NC | Guardamotor CHINT NS2-25 con auxiliar NS2-AE11: térmico de clase 10 ajustable (`range`, `ajuste`, como el NR2), magnético a 13 × el máximo del rango, falta de fase tras `tripMs` y TEST. Perilla (acción `knob`): O → I; disparado queda en TRIP (`knob` 0,5) y hay que pasar por O antes de volver a I |
 | `motor-2v` | 1U 1V 1W, 2U 2V 2W, PE | Trifásico de dos velocidades con bobinados independientes (lavado/centrifugado de la JWPLC Laundry): `velocidad` baja o alta, `rpm`, `conflicto` con los dos bobinados energizados (no gira, rotor bloqueado); corriente de cada bobinado (`InLow`, `InHigh`, `carga`) |
 | `vfd-el` | R S, U V W, PE; MI1-MI6, DCM, +24V; RA RB RC; SG+ SG-; +10V AVI ACM | Variador Delta VFD-EL (VFD007EL21A, estructura A, entrada 1F 220 V) programable según su manual: parámetros Pr.GG.NN (`scene/devices/vfd-el.mjs`, `VFD_EL_PARAMS`, con los valores de fábrica del manual: 02.00 = AVI, 02.01 = bornes, 02.05 = bloqueo del inicio) que se editan con el teclado (MODE recorre F, H, A, U, Frd/rEu y la selección GG.NN; ENTER guarda con «End» o «Err»; ▲▼ con repetición), el inspector o Modbus (dirección GGNNH); potenciómetro (04.00/04.02); 04.04 2 o 3 cables; MI3-MI6 (04.05-04.08) multivelocidad (15), reset, inhibir rampa, rampa 2, JOG (01.13-01.15), bloque base, UP/DOWN (02.07/02.08), EF, desconexión, bloqueo y fuente de operación; 04.09 NA/NC; límites 01.05/01.07/01.08; relé 03.00; registro de fallas 06.08-06.12; Modbus 2000H-2002H, 2100H-2109H, excepciones CE02/CE03 y pérdida de comunicación CE10 (09.02/09.03). Plantillas de taller (`presets`). Lo que se programa en el equipo vuelve a la escena (`DeviceStep.params`). Corriente de salida (`currentSensors` en U V W): la del motor conectado, en la página A, la salida `corriente` y 2104H (× 10). Entrada analógica AVI con el conmutador Sw2 (parámetro `sw2`): en AVI lee 0-10 V (potenciómetro externo en 10V-AVI-ACM o una señal de tensión) y en ACI 4-20 mA; escalado 04.11-04.18, pérdida de ACI bajo 2 mA según 02.06 (falla AErr, código 32, tras 100 ms); avisos si Sw2 no coincide con la señal o con 02.00. Plantillas «Potenciómetro externo (AVI)» y «Señal 4-20 mA (ACI)» |
@@ -695,6 +698,43 @@ salidas accionan los sensores por `source`, como la posición de un cilindro:
 | `jwsim/building-water` (red del edificio con hidroneumático, `scene/devices/water.mjs`) | `bombas` (motores: `<id>.speed`), `cisterna` (p. ej. `T1.nivel`) | `presion` (bar), `qBombas`, `qConsumo`, `consumo` (L/min), `reposicion` (flotador de la cisterna, 1 bajo el 90 % hasta el 97 %), `seco`, `bombas` | `consumo` (L/min, perilla en el símbolo) |
 
 **Modelo de la red del edificio:** cada bomba sigue su curva con las leyes de afinidad (caudal ∝ n, presión de cierre ∝ n²: Q = qMax·n·√(1 − P/(pCierre·n²))); el consumo de los grifos crece con √P (`consumo` es el caudal a 3,5 bar); el hidroneumático aporta C = V·(1 + precarga)/(1 + P)² L/bar (Boyle) y bajo la precarga solo queda la tubería (1,5 L/bar). dP/dt = (Q bombas − Q consumo)/C, integrado cada 10 ms y publicado cada 100 ms. Sin agua en la cisterna (bajo el 2 %) las bombas no dan caudal.
+
+**Edificio en la Planta 3D** (`buildBuilding` en `app/renderer/scene3d.js`).
+Cada equipo de la azotea se dibuja con su propio estado:
+
+- las bombas: el acople y las aspas del ventilador giran a una velocidad que
+  se ve (0,2 rad por cuadro a velocidad plena; a 60 Hz reales se verían
+  quietas);
+- las tuberías (`flowMat`/`flowRun`): bandas claras que avanzan en el sentido
+  del agua según el caudal. Por bomba, `qBombas`; en los colectores, el total;
+  en la bajada y las derivaciones, `qConsumo`;
+- la acometida de la red pública: medidor en la vereda (su aguja gira),
+  llave de paso, subida por la fachada y válvula de flotador en la tapa del
+  tanque. La boya sigue el agua y el tubo muestra flujo con
+  `RED1.reposicion`;
+- el interruptor de flotador de la cisterna (p. ej. LS1): cuelga de su
+  contrapeso a la altura de «Sube en»/«Baja en» y se da vuelta al subir;
+- el transmisor de presión (p. ej. PT1), junto al manómetro, con un visor que
+  muestra la lectura, «Err» con el sensor abierto (Diagnóstico) y nada sin
+  24 V.
+
+Distribución de la azotea (pensada para la vista «Caminar»): tanque, bombas,
+colectores e hidroneumático van hacia el fondo; adelante queda un pasillo
+libre desde la caseta. La descarga sube por el muro de la caseta y cruza
+sobre su puerta a 2,45 m antes de bajar por la fachada; el tablero está
+junto a la caseta, de frente al pasillo, con 2 m libres delante. Las
+tuberías a la altura del cuerpo cuentan como obstáculos. Los peldaños de la
+escalera se apoyan en su losa inclinada (diente de sierra), de modo que bajo
+cada tramo queda la altura libre del piso; `e2e-3d-caminar` mide la altura
+libre en todo el recorrido (criterio CABEZA, mínimo 2,0 m).
+
+Mandos que se accionan con clic en el tablero 3D (en órbita o con la mira al
+caminar): pulsadores, selectores y paro de emergencia de la puerta; palanca
+del termomagnético (`lever`) y perilla del guardamotor (`knob`), que además
+bajan cuando disparan (también la de la red); teclas RUN, STOP y ENTER del
+variador; TEST y RESET del relé térmico suelto; y las seis teclas del
+JWPLC Basic (BTN_*, apretadas mientras se mantiene el clic). Los
+contactores no tienen accionamiento manual en el simulador.
 | `jwsim/lift` (montacargas, `scene/devices/lift.mjs`) | `motor` (positivo sube; `velocidad` m/s a speed 1) | `altura` (m, segmento: los finales de piso y de sobrerrecorrido se enlazan aquí), `piso`, `enPiso` (−1 entre pisos), `pisoTxt`, `puerta0`… (true = abierta), `puertasCerradas`, `sobrecarga`, `movimiento`, `tope` | `puerta0`…`puerta5`, `sobrecarga` (toggles, también con clic en el símbolo) |
 | `jwsim/sand-filter` (filtro de arena, `scene/devices/treatment.mjs`) | `bomba`, `servicio` (p. ej. `Y1.open`), `retrolavado` (p. ej. `Y2.open`) | `dp` (bar, para el presostato diferencial), `qServicio`, `qRetrolavado` (L/min), `qRel` (0-1, Bomba del reservorio), `colmatacion` (%), `turbidez`, `turbidezSalida` (NTU), `lavando`, `cerrado` | `turbidez` (perilla), `colmatar` |
 
@@ -717,6 +757,16 @@ instantáneas extrapola las piezas con `avance` y la velocidad de la
 simulación. El encuadre inicial se ajusta al ancho de la planta y respeta
 la órbita que deje el usuario. Sin WebGL por hardware, Electron usa
 SwiftShader; si tampoco hay WebGL, la vista lo avisa.
+
+Acabado (alpha.19): sin sombras en tiempo real (por el umbral de FPS). En su
+lugar hay sombras de contacto: un plano con una textura difuminada compartida
+bajo cada equipo. `box()` bisela con `RoundedBoxGeometry` las piezas de 6 cm o
+más. Las texturas de lienzo (concreto, baldosa de azotea y metal cepillado)
+se generan una vez y se comparten entre materiales, para que `bakeStatic`
+siga uniendo la geometría por material. Paleta: estructura y equipos en tonos
+apagados (azul acero `0x3d6585`, gris, concreto); los colores vivos y el verde
+JW quedan para lo que está activo (pilotos, LEDs, flujo, pulsadores). Los
+rótulos llevan fondo translúcido y borde neutro.
 
 En la Escena 2D los tres equipos tienen un dibujo de proceso en código
 (`app/renderer/scene-symbols.js`): la cinta de costado con las piezas a
@@ -758,6 +808,73 @@ equipo sobresalen de su huella sin correrlo.
 
 «Acomodo automático» borra los `p3` y la posición del tablero en un solo
 paso de deshacer. Prueba: `app/tests/e2e-3d-armar.mjs`.
+
+**Sensores anclados** (como los *mounts* de Open Industry Project: el sensor
+se asienta en su anfitrión, no en el piso). Final de carrera, sensor
+inductivo, fotocelda y sensor de nivel se sueltan sobre el equipo que
+detectan y se crean en el esquema sin cablear:
+
+- cinta: toma el punto libre A o B de la cinta en ese lugar
+  (`C1.sensorA/B` = metros desde el inicio; el sensor detecta
+  `C1.sensorA`, Desde 1 Hasta 1);
+- tanque: sensor capacitivo de nivel (`T1.nivel`, Desde = altura relativa
+  donde se soltó, Hasta 1);
+- cilindro: final magnético `sensor-cylinder` en el extremo libre
+  (retraído y luego extendido);
+- puerta: posición cerrada/abierta según el lado (`P1.posicion`), o la
+  fotocelda de paso (`P1.persona`).
+
+Soltado en el piso o sobre otro equipo no crea nada y el panel dice dónde
+va. Prueba: `app/tests/e2e-3d-sensores.mjs`.
+
+**Cintas encadenadas** (lugar como verdad, igual que en Open Industry
+Project: la unión no se dibuja, se deduce de dónde están). Si el inicio de
+una cinta queda a menos de 0,35 m del final de otra, Armar le pone
+`desde` («Recibe de») y la cinta lee `<desde>.salidas`: cada pieza que sale
+de la primera entra al inicio de la segunda. Al moverla lejos, `desde` se
+borra solo. Prueba: «cinta: dos tramos encadenados» en
+`scene/tests/plant.test.mjs` y el criterio ENCADENAR de
+`app/tests/e2e-3d-sensores.mjs`.
+
+**Alimentador y caja de llegada** (`jwsim/feeder`, `jwsim/bin`; como el
+generador y el retiro de cajas de OIP). El alimentador entrega una pieza cada
+«cada» s mientras «Habilita» está activo (o con «Poner pieza»), con stock
+opcional (`AL1.vacio`). La caja cuenta lo que cae del final de su cinta y con
+capacidad avisa `CJ1.llena` hasta «Vaciar». Las dos se unen por lugar igual
+que las cintas (boca de salida del alimentador en x = 0,5; boca de la caja en
+su centro), con 0,6 m de enganche, y al engancharse se acomodan a la boca de
+la cinta. Una fotocelda soltada sobre la caja detecta «llena»; sobre el
+alimentador, «sin piezas». Si el inicio de una cinta está ocupado, la pieza
+que llega espera (`C1.espera`). Prueba: criterio FLUJO de
+`app/tests/e2e-3d-sensores.mjs` y «alimentador → cinta → caja» en
+`scene/tests/plant.test.mjs`.
+
+**Tope y desviador sobre la cinta** (cinta 1.3.0, como el blade stop y el
+diverter de OIP). Con `tope` (p. ej. `Y1.position`) arriba, la primera pieza
+antes de `puntoTope` se para con su frente en el tope y las de atrás se
+acumulan a 1,05 × su largo (`velPiezas` = 0 para la vista). Con `desvio`
+(p. ej. `Y2.position`) afuera, la pieza que pasa por `puntoDesvio` sale de la
+cinta y se cuenta en `desviadas`. Una caja o cinta la recibe con «Recibe de»
+= `C1.desviadas`. En Armar («Tope neumático» y «Desviador neumático», en
+Transporte) se sueltan sobre la cinta en su punto y crean el cilindro (válvula
+5/2 monoestable, sin cablear), que se dibuja en la cinta y no aparte. Una caja
+puesta al costado del desviador (lado +Z) se engancha sola a
+`C1.desviadas`. Pruebas: «tope y desviador» en `scene/tests/plant.test.mjs` y
+el criterio CLASIFICAR de `app/tests/e2e-3d-sensores.mjs`.
+
+**Tubería con bomba de tanque a tanque** (herramienta de Armar, en Fluidos).
+Primero se hace clic en el tanque de origen y después en el de destino. La
+herramienta deja:
+
+- en el destino, `bomba` = `M.running` (el motor que ya tenía, o uno nuevo sin
+  cablear) y `desde` = origen;
+- en el origen, `extraccion` = `<destino>.caudalEntrada`.
+
+En la simulación (tanque 1.2.0), la bomba no da caudal si el tanque de origen
+está vacío. En 3D se dibuja la succión desde el pie del origen, con su llave,
+hasta la boca de la bomba del destino, con bandas de flujo mientras bombea.
+Pruebas: «tanque a tanque» en `scene/tests/plant.test.mjs` y el criterio
+TUBERIA de `app/tests/e2e-3d-sensores.mjs`.
 
 Pruebas: `scene/tests/plant.test.mjs` y `app/tests/e2e-g8-3d.mjs` con el
 proyecto `tests/projects/planta-3d` (cinta con marcha y parada, cilindro al

@@ -159,22 +159,29 @@ function setStatus(kind, text) {
   el.className = `status ${kind}`;
   el.textContent = text;
   const live = kind === "running" || kind === "paused" || kind === "break";
+  if (!live) state.plcOff = false;
   const btnRun = $("btn-run");
   const btnPause = $("btn-pause");
   const btnStop = $("btn-stop");
-  btnPause.disabled = !live || kind === "break";
-  btnStop.disabled = !live;
+  // En vivo el tiempo es el del equipo real: no se pausa.
+  btnPause.disabled = !live || kind === "break" || !!state.live;
+  btnStop.disabled = !live && kind !== "building";
+  btnStop.title = kind === "building" ? "Cancelar la compilación (Mayús+F5)" : "Detener (Mayús+F5)";
+  btnStop.innerHTML = kind === "building" ? '✕<span class="tb-lbl"> Cancelar</span>' : '■<span class="tb-lbl"> Detener</span>';
   btnRun.disabled = kind === "building";
   btnRun.dataset.state = kind;
   btnPause.dataset.state = kind;
   btnStop.dataset.state = kind;
   btnRun.className = `primary state-${kind}`;
   btnPause.className = kind === "paused" ? "is-paused" : kind === "break" ? "is-break" : "";
-  btnStop.className = live ? "is-live" : "";
+  btnStop.className = live ? "is-live" : kind === "building" ? "is-cancel" : "";
   paintPlcDiagram();
   if (kind === "building") {
     btnRun.textContent = "⟳ Compilando";
     btnRun.title = "Compilando el programa…";
+  } else if (kind === "running" && state.live) {
+    btnRun.textContent = `◉ En vivo · ${state.live.port}`;
+    btnRun.title = "El Sim muestra el JWPLC real. Clic para volver a simular (F5); ■ Detener sale de en vivo.";
   } else if (kind === "running") {
     btnRun.textContent = text === "Reproduciendo" ? "● Replay" : "● Ejecutando";
     btnRun.title = `${text} — clic para recompilar y reiniciar (F5)`;
@@ -200,8 +207,8 @@ function setStatus(kind, text) {
       : kind === "break"
         ? text
         : "Pausar / continuar (F6)";
-  $("led-pwr").classList.toggle("on", live);
-  $("led-run").classList.toggle("on", kind === "running");
+  $("led-pwr").classList.toggle("on", live && !state.plcOff);
+  $("led-run").classList.toggle("on", kind === "running" && !state.plcOff);
   $("led-err").classList.toggle("on", kind === "error");
   if (kind !== "running") window.JwsimSound?.buzzerStop();
   if (!live) $("led-buz").classList.remove("on");
@@ -494,6 +501,9 @@ function pressKey(signal, down) {
   if (!!state.levels.get(signal) === down) return;
   setInput(signal, down);
 }
+
+// Para la Planta 3D: las teclas de la placa dibujada en el tablero.
+window.JwsimBoard = { press: (signal, down) => pressKey(signal, !!down) };
 
 function wireKeypad() {
   for (const k of document.querySelectorAll("#keypad .key")) {
@@ -1055,6 +1065,8 @@ function currentInputs() {
 
 async function buildAndRun({ keepScene = false, replay = null } = {}) {
   if (!state.sketch || state.sim === "building") return false;
+  // Ejecutar vuelve al simulador: se sale de en vivo.
+  if (state.live) await liveStop("En vivo detenido");
   const scene = replay ? {} : keepScene ? currentInputs() : (state.pendingInputs ?? {});
   state.pendingInputs = null;
   await saveSketch();
@@ -1069,7 +1081,12 @@ async function buildAndRun({ keepScene = false, replay = null } = {}) {
   $("build-log").textContent = "";
   clearProblems();
   const r = await api.build(state.sketch.dir);
-  $("sb-build").textContent = r.ok ? `Compilado en ${(r.ms / 1000).toFixed(1)} s` : "Compilación con errores";
+  $("sb-build").textContent = r.ok ? `Compilado en ${(r.ms / 1000).toFixed(1)} s` : r.cancelled ? "Compilación cancelada" : "Compilación con errores";
+  if (r.cancelled) {
+    setStatus("idle", "Compilación cancelada");
+    setView(before);
+    return false;
+  }
   if (!r.ok) {
     setStatus("error", "Error de compilación");
     $("build-log").textContent += `\n${r.message}\n${r.output}`;
@@ -1135,6 +1152,15 @@ function togglePause() {
 }
 
 function stopSim() {
+  if (state.live) {
+    liveStop("En vivo detenido");
+    return;
+  }
+  // Mientras compila, Detener cancela la compilación (como en Arduino IDE).
+  if (state.sim === "building") {
+    api.buildCancel?.();
+    return;
+  }
   api.stop();
   clearDebugView();
   if (state.sim === "running" || state.sim === "paused" || state.sim === "break") setStatus("idle", "Detenido");
@@ -1570,6 +1596,12 @@ function paintBuzSound() {
 function onMessage(m) {
   switch (m.type) {
     case "hello":
+      if (state.plcOff) {
+        state.plcOff = false;
+        consoleWrite(`[jwsim] vuelven los 24 VDC: arranque en frío del JWPLC en ${fmtTime(m.t_ns)}\n`, "sys");
+        $("led-pwr").classList.add("on");
+        $("led-run").classList.toggle("on", state.sim === "running");
+      }
       for (const [name, level] of m.signals ?? []) {
         // Las entradas que la interfaz ya fijó (escena reaplicada al
         // reiniciar) mandan sobre el estado inicial que informa el runner.
@@ -1603,6 +1635,22 @@ function onMessage(m) {
       if (!m.port) serialWrite(m.text, m.lines);
       break;
     case "restart":
+      if (m.cold) {
+        // La escena cortó los 24 VDC: pantalla negra, LED y relés apagados
+        // hasta que vuelva la alimentación (la escena sigue corriendo).
+        state.plcOff = true;
+        consoleWrite(`\n[jwsim] sin 24 VDC en 24VDC/M0: el JWPLC se apaga en ${fmtTime(m.t_ns)}\n`, "sys");
+        clearDisplay();
+        for (const id of ["led-pwr", "led-run", "led-err", "led-buz"]) $(id).classList.remove("on");
+        window.JwsimSound?.buzzerStop();
+        for (const [name, level] of state.levels) {
+          if (name.startsWith("Q0_") && level) {
+            state.levels.set(name, false);
+            renderSignal(name, 0);
+          }
+        }
+        break;
+      }
       // esp_restart(): el runner relanza el firmware conservando lo externo.
       consoleWrite(`\n[jwsim] esp_restart(): reinicio del ESP32 en ${fmtTime(m.boot_ns)}\n`, "sys");
       break;
@@ -2603,7 +2651,7 @@ function mandosDevices() {
   if (!Sc || !state.exercise) return [];
   const out = [];
   for (const d of Sc.specForView()?.devices ?? []) {
-    const acts = (Sc.actionsOf(d.id) ?? []).filter((a) => a.kind !== "value");
+    const acts = (Sc.actionsOf(d.id) ?? []).filter((a) => a.kind !== "value" && a.mando !== false);
     if (acts.length) out.push({ id: d.id, label: d.params?.label ?? "", name: Sc.deviceName(d.id), acts });
   }
   return out;
@@ -3340,7 +3388,17 @@ function wireUi() {
   window.addEventListener("resize", () => !$("up-panel").hidden && upPlace());
   $("up-refresh").addEventListener("click", upRefresh);
   $("up-tools").addEventListener("click", upInstallTools);
+  $("up-tools").title = "Compilador, librerías del ESP-IDF y esptool: unos 480 MB, una sola vez. Con 10 Mbps tarda unos 7 minutos y luego unos minutos más en instalar. Se puede cancelar y retomar.";
   $("up-go").addEventListener("click", upGo);
+  $("up-live").addEventListener("click", liveGo);
+  api.onLiveClosed(({ error }) => {
+    if (!state.live) return;
+    state.live = null;
+    delete document.body.dataset.live;
+    resetBoard();
+    setStatus(error ? "error" : "idle", error ? "Se perdió el JWPLC" : "En vivo detenido");
+    if (error) consoleWrite(`[en vivo] ${error}\n`, "fatal");
+  });
   $("up-cancel").addEventListener("click", () => {
     $("up-cancel").disabled = true;
     $("up-note").textContent = "Cancelando…";
@@ -3424,10 +3482,22 @@ function wireUi() {
   api.onUpdateState?.(showUpdate);
   api.updateStatus?.().then(showUpdate).catch(() => {});
   $("sb-update")?.addEventListener("click", () => api.updateInstall?.());
+  // Una línea que empieza con «\r» es avance (descarga de las herramientas
+  // del ESP32, cli/lib/esp32.mjs, «  esp-x32@2601: 20 / 319 MB (6 %)»):
+  // reemplaza a la anterior si era avance de lo mismo (el texto antes de «:»).
+  let buildLogProgress = null;
   api.onBuildLog((line) => {
     const log = $("build-log");
-    log.textContent += `${line}\n`;
+    const progress = line.startsWith("\r") ? line.slice(1).split(":")[0] : null;
+    const text = progress ? line.slice(1) : line;
+    if (progress && progress === buildLogProgress) {
+      const t = log.textContent;
+      const cut = t.lastIndexOf("\n", t.length - 2);
+      log.textContent = `${t.slice(0, cut + 1)}${text}\n`;
+    } else log.textContent += `${text}\n`;
+    buildLogProgress = progress;
     log.scrollTop = log.scrollHeight;
+    if (progress && upInstalling) $("up-note").textContent = text.trim();
   });
   api.onMessage(onMessage);
   api.onDisplay(drawDisplay);
@@ -3577,6 +3647,27 @@ function iobShow(st) {
   }[st.state] ?? "";
 }
 
+// ------------------------------------------------------------- panel desde el celular
+// Botón de la barra (y Herramientas > Panel web desde el celular): el Sim
+// publica los puertos del PLC en la red de la PC y el QR de JWPLC_Web usa esa IP.
+function celularShow(st) {
+  const on = !!st?.on;
+  $("btn-celular").classList.toggle("on", on);
+  $("btn-celular").setAttribute("aria-pressed", String(on));
+  // Texto corto (la barra no tiene lugar): la IP y los pasos van en el globo.
+  $("celular-label").textContent = "Celular";
+  $("btn-celular").title = on
+    ? st.lan
+      ? `Activo: el panel web se abre desde el celular en http://${st.lan}:1080/ (mismo Wi-Fi). Escanea el QR de la pantalla del equipo. Se aplica al iniciar la simulación; si Windows pregunta, permitir en redes privadas. Clic para apagar.`
+      : "Activo, pero la PC no tiene una red local (Wi-Fi o cable). Clic para apagar."
+    : "Apagado: el panel web solo se abre desde esta PC. Clic para abrirlo también desde el celular (mismo Wi-Fi).";
+}
+if ($("btn-celular") && window.jwsim.celular) {
+  window.jwsim.celular().then(celularShow).catch(() => {});
+  window.jwsim.onCelular(celularShow);
+  $("btn-celular").addEventListener("click", async () => celularShow(await window.jwsim.celular(!$("btn-celular").classList.contains("on"))));
+}
+
 // ------------------------------------------------------------- puerto COM virtual
 // El instalador de Windows crea el par com0com COM20 ↔ COM21: el Sim abre
 // COM20 y JW Serial (u otro programa) abre COM21.
@@ -3630,10 +3721,21 @@ async function upRefresh() {
   const missing = info.missing ?? [];
   $("up-tools").hidden = !missing.length || !info.cli;
   $("up-tools").textContent = `Descargar herramientas del ESP32 (unos ${info.downloadMb ?? 500} MB, una sola vez)`;
-  $("up-go").disabled = upBusy || info.busy || !info.cli || !!missing.length || !info.ports?.length || !state.sketch;
+  const iec = !!state.sketch?.openplc;
+  $("up-go").disabled = upBusy || info.busy || !info.cli || !!missing.length || !info.ports?.length || !state.sketch || iec;
+  // En vivo: proyectos IEC (el depurador del OpenPLC viene en su firmware).
+  $("up-live").disabled = upBusy || !info.ports?.length || !iec;
+  $("up-live").textContent = state.live ? "■ Salir de en vivo" : "◉ Ejecutar en vivo";
+  if (state.live) $("up-live").disabled = false;
   $("up-note").textContent = info.error
     ? info.error
-    : !info.cli
+    : iec && state.sketch
+      ? state.live
+        ? `En vivo con el JWPLC en ${state.live.port}.`
+        : info.ports?.length
+          ? "Proyecto IEC: cárguelo con el OpenPLC Editor y use «Ejecutar en vivo» para verlo y forzarlo desde el Sim."
+          : "No se ve ningún puerto USB. Conecte el JWPLC y pulse ↻."
+      : !info.cli
       ? "Esta instalación no trae arduino-cli."
       : missing.length
         ? `Falta: ${missing.join(", ")}. Si ya usa el JWPLC en Arduino IDE, instale la placa JWPLC allí y vuelva a abrir este panel.`
@@ -3641,18 +3743,28 @@ async function upRefresh() {
           ? "No se ve ningún puerto USB. Conecte el JWPLC y pulse ↻."
           : !state.sketch
             ? "Abra un programa para subirlo."
-            : `Se compila con el package ${info.version}, el mismo que usa el simulador.`;
+            : `Se compila con el package ${info.version}, el mismo que usa el simulador. «Ejecutar en vivo» es para proyectos IEC.`;
 }
+// Descarga de las herramientas del ESP32: el avance va al panel Compilación y
+// a la nota del panel; Cancelar la corta (lo bajado se reutiliza).
+let upInstalling = false;
 async function upInstallTools() {
   upBusy = true;
+  upInstalling = true;
   $("up-tools").disabled = true;
-  $("up-note").textContent = "Descargando… el avance se ve en el panel Compilación.";
+  $("up-go").hidden = true;
+  $("up-cancel").hidden = false;
+  $("up-cancel").disabled = false;
+  $("up-note").textContent = "Descargando… el avance se ve aquí y en el panel Compilación.";
   setView("build");
   setDockCollapsed(false);
   $("build-log").textContent = "";
   const r = await api.jwplcInstallTools();
   upBusy = false;
+  upInstalling = false;
   $("up-tools").disabled = false;
+  $("up-go").hidden = false;
+  $("up-cancel").hidden = true;
   await upRefresh();
   if (!r.ok) $("up-note").textContent = r.message;
 }
@@ -3683,6 +3795,61 @@ async function upGo() {
   }
   if (r.needTools) await upRefresh();
   else $("up-go").disabled = false;
+}
+
+// ------------------------------------------------------- Ejecutar en vivo
+// El Sim se vuelve la pantalla del JWPLC real: compila el mismo proyecto
+// (para el mapa de variables y el MD5), se conecta por el COM y pinta lo que
+// lee. Detener (o ■ Salir de en vivo) libera lo forzado y suelta el puerto.
+async function liveGo() {
+  if (state.live) return liveStop("En vivo detenido");
+  const port = $("up-port").value;
+  if (!port || !state.sketch?.openplc || upBusy) return;
+  storeSet(UP_PORT_KEY, port);
+  upBusy = true;
+  $("up-live").disabled = true;
+  $("up-note").textContent = "Compilando el proyecto para conocer sus variables…";
+  try {
+    await saveSketch();
+    await api.stop();
+    resetBoard();
+    setStatus("building", "Compilando…");
+    const r = await api.build(state.sketch.dir);
+    if (!r.ok) {
+      setStatus(r.cancelled ? "idle" : "error", r.cancelled ? "Compilación cancelada" : "Error de compilación");
+      $("up-note").textContent = r.cancelled ? "Cancelado." : "El proyecto no compila: revise Problemas antes de ir en vivo.";
+      return;
+    }
+    state.exe = r.exe;
+    setStatus("building", "Conectando…");
+    $("up-note").textContent = `Conectando con el JWPLC en ${port}…`;
+    const c = await api.liveStart({ exe: r.exe, port, scene: window.JwsimScene?.specForRun() ?? null });
+    if (!c.ok) {
+      setStatus("error", "Sin conexión en vivo");
+      $("up-note").textContent = c.message;
+      consoleWrite(`[en vivo] ${c.message}\n`, "fatal");
+      return;
+    }
+    state.live = { port };
+    document.body.dataset.live = "1";
+    setStatus("running", `En vivo · ${port}`);
+    $("up-note").textContent = `En vivo con el JWPLC en ${port}. Un clic en una entrada la fuerza en el equipo.`;
+    consoleWrite(`[en vivo] conectado al JWPLC en ${port}: el Sim muestra el equipo real\n`, "sys");
+    upPopover(false);
+  } finally {
+    upBusy = false;
+    await upRefresh();
+  }
+}
+async function liveStop(text, error) {
+  if (!state.live) return;
+  state.live = null;
+  delete document.body.dataset.live;
+  await api.liveStop();
+  resetBoard();
+  setStatus(error ? "error" : "idle", text);
+  if (error) consoleWrite(`[en vivo] ${error}\n`, "fatal");
+  if (!$("up-panel").hidden) upRefresh();
 }
 
 // ------------------------------------------------------------- Mi JWPLC

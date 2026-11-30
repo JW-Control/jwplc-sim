@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../../schema/jwsim-test-1.json",
+  "$comment": "Tablero Autotec: SA1 arranca VF1 (M2); SB1 arranca M1 adelante por K1→KM1; con M1 en marcha SB2 no invierte; SB0 para; luego SB2 arranca atrás por KM2; la parada de emergencia corta todo.",
+  "sketch": "sketch/tablero_autotec",
+  "scene": "04-tablero-autotec.jwsim",
+  "until_ms": 30000,
+  "actions": [
+    { "at_ms": 1000, "device": "SA1", "action": "position", "value": 1 },
+    { "at_ms": 3000, "device": "SB1", "action": "press", "value": true },
+    { "at_ms": 3300, "device": "SB1", "action": "press", "value": false },
+    { "at_ms": 6000, "device": "SB2", "action": "press", "value": true },
+    { "at_ms": 6300, "device": "SB2", "action": "press", "value": false },
+    { "at_ms": 9000, "device": "SB0", "action": "press", "value": true },
+    { "at_ms": 9300, "device": "SB0", "action": "press", "value": false },
+    { "at_ms": 12000, "device": "SB2", "action": "press", "value": true },
+    { "at_ms": 12300, "device": "SB2", "action": "press", "value": false },
+    { "at_ms": 18000, "device": "ES", "action": "press", "value": true }
+  ],
+  "expect": {
+    "scene": {
+      "state": [
+        { "at_ms": 2500, "VF1.running": true, "VF2.running": false },
+        { "at_ms": 5000, "KM1.closed": true, "KM2.closed": false },
+        { "at_ms": 8000, "KM1.closed": true, "KM2.closed": false },
+        { "at_ms": 11000, "KM1.closed": false, "KM2.closed": false },
+        { "at_ms": 15000, "KM1.closed": false, "KM2.closed": true, "VF1.running": true },
+        { "at_ms": 20000, "KM1.closed": false, "KM2.closed": false },
+        { "at_ms": 29500, "VF1.running": false }
+      ],
+      "faults": []
+    }
+  }
+}

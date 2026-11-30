@@ -110,7 +110,7 @@ function actuatorOf(type, cid) {
   if (/overload-relay|motor-protector/.test(type) && /^9[5-8]-/.test(cid)) return "thermal";
   if (/timer-relay/.test(type)) return "timer";
   if (/jwplc-basic|remote-io/.test(type)) return "plc";
-  if (/breaker/.test(type)) return "breaker";
+  if (/breaker|rcd/.test(type)) return "breaker";
   return "";
 }
 
@@ -220,8 +220,11 @@ export function iecModel(scene, opts = {}) {
 
   // ---------- Potencia (trifásica)
   for (const src of three) {
-    const sh = powerSheet(src, devs, net, rep, isWired, spec);
+    const feeders = [];
+    const sh = powerSheet(src, devs, net, rep, isWired, spec, feeders);
     if (sh) sheets.push(sh);
+    // Los circuitos de mando entre dos fases se dibujan como los de una fuente de 2 polos.
+    two.push(...feeders);
   }
 
   // ---------- Mando: caminos de + a − por fuente de 2 polos
@@ -933,7 +936,7 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
  * Hoja de potencia: barras de la fuente trifásica arriba y bloques de 3 polos
  * por niveles (lo que alimenta cada uno), unidos por pistas horizontales.
  */
-function powerSheet(src, devs, net, rep, isWired, spec) {
+function powerSheet(src, devs, net, rep, isWired, spec, feeders = null) {
   const PH = 26; // separación entre polos
   const BW = 170; // ancho de cada bloque
   const BH = 64; // alto del cuerpo de un bloque
@@ -970,6 +973,13 @@ function powerSheet(src, devs, net, rep, isWired, spec) {
       if (!poles.length) continue;
       const lv = Math.max(...poles.map((p) => p.lv)) + 1;
       placed.set(dev.id, { dev, level: lv, poles, motor: !!motor });
+      // Protección de 2 polos entre dos fases directo de las barras (mando de
+      // 220 VAC, fuente de 24 V): su salida es un circuito de mando con hoja
+      // propia, no potencia; no se sigue bajando por ella.
+      if (feeders && lv === 1 && poles.length === 2 && /\/(breaker|rcd)$/.test(dev.def.type)) {
+        feeders.push({ id: dev.id, dev, pos: poles[0].bot, neg: poles[1].bot, kind: "AC", volts: src.volts });
+        continue;
+      }
       for (const p of poles) if (p.bot && !level.has(net(p.bot))) level.set(net(p.bot), lv);
       changed = true;
     }
@@ -1019,7 +1029,7 @@ function powerSheet(src, devs, net, rep, isWired, spec) {
     row.forEach((b, i) => {
       b.poles.sort((p, q) => natural(p.tTop, q.tTop));
       const bx = X + 40 + i * BW;
-      const kind = b.motor ? "motor3" : /overload|protector/.test(b.dev.def.type) ? "thermal3" : /breaker/.test(b.dev.def.type) ? "breaker3" : /vfd/.test(b.dev.def.type) ? "vfd" : "poles3";
+      const kind = b.motor ? "motor3" : /overload|protector/.test(b.dev.def.type) ? "thermal3" : /breaker|rcd/.test(b.dev.def.type) ? "breaker3" : /vfd/.test(b.dev.def.type) ? "vfd" : "poles3";
       const blk = /** @type {Block} */ ({
         kind,
         dev: b.dev.id,

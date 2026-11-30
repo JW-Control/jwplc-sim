@@ -51,7 +51,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 360
       },
       {
@@ -61,7 +61,7 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 280,
+        "x": 200,
         "y": 0
       },
       {
@@ -71,7 +71,7 @@
           "color": "rojo",
           "label": "Parada"
         },
-        "x": 480,
+        "x": 400,
         "y": 0
       },
       {
@@ -81,13 +81,13 @@
           "color": "azul",
           "label": "Térmico 95-96"
         },
-        "x": 680,
+        "x": 600,
         "y": 0
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 280,
+        "x": 200,
         "y": 1060
       },
       {
@@ -97,7 +97,7 @@
           "color": "rojo",
           "label": "Falla"
         },
-        "x": 560,
+        "x": 480,
         "y": 1060
       },
       {
@@ -107,7 +107,7 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 760,
+        "x": 680,
         "y": 1060
       }
     ],

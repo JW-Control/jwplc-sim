@@ -3,7 +3,7 @@
 // Prueba E2E de la pantalla Inicio, la ruta de aprendizaje y la ficha del
 // reto (etapa 2 de docs/integration/PROPUESTA_EVALUACIONES.md):
 //   LEARN_CARD    Inicio muestra «Empieza aquí», el progreso (0 / N: las lecciones
-//                 del curso y los retos de catalogo.json) y la vitrina con las 3 arquitecturas
+//                 del curso y los retos de catalogo.json) y la vitrina con todas las arquitecturas
 //   LEARN_LEVELS  la ruta: las unidades del curso y 3 niveles de retos; el nivel 1
 //                 abierto con «A continuación», el 2 y el 3 con candado (7 retos)
 //   LESSON        una lección con práctica evaluada abre su banco (teoría y
@@ -31,6 +31,7 @@ const CAT = JSON.parse(readFileSync(join(ROOT, "JWPLC_Aprende", "catalogo.json")
 // ruta IEC 61131-3 va aparte, con su selector (e2e-iec.mjs).
 const UNITS = CAT.curso.length;
 const STEPS = CAT.curso.reduce((n, u) => n + u.lecciones.length, 0) + CAT.retos.length;
+const ARQS = CAT.arquitecturas.length; // miniaturas de la vitrina
 const OUT = join(ROOT, "build", "gates", "aprender");
 mkdirSync(OUT, { recursive: true });
 const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
@@ -79,7 +80,7 @@ try {
   const prog = await until(async () => ((await progress()) === `0/${STEPS}` ? `0/${STEPS}` : null), 10000);
   const thumbs = await win.$$eval("#start .ini-thumb", (l) => l.length);
   await win.screenshot({ path: join(OUT, "01-inicio.png") });
-  criteria.LEARN_CARD = { ok: /Empieza aquí/i.test(hero ?? "") && /Hola, JWPLC/.test(hero ?? "") && prog === `0/${STEPS}` && thumbs === 3, prog, thumbs };
+  criteria.LEARN_CARD = { ok: /Empieza aquí/i.test(hero ?? "") && /Hola, JWPLC/.test(hero ?? "") && prog === `0/${STEPS}` && thumbs === ARQS, prog, thumbs };
   log(`LEARN_CARD ${JSON.stringify(criteria.LEARN_CARD)}`);
 
   // ---- LEARN_LEVELS

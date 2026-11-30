@@ -47,7 +47,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 360
       },
       {
@@ -57,13 +57,13 @@
           "color": "negro",
           "label": "Botella"
         },
-        "x": 460,
+        "x": 380,
         "y": 0
       },
       {
         "id": "Y1",
         "type": "jwsim/solenoid-valve",
-        "x": 280,
+        "x": 200,
         "y": 1060
       }
     ],

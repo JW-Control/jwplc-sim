@@ -46,8 +46,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
-        "y": 360
+        "x": 720,
+        "y": 480
       },
       {
         "id": "PS1",
@@ -55,8 +55,8 @@
         "params": {
           "model": "MDR-60"
         },
-        "x": 0,
-        "y": 360
+        "x": 520,
+        "y": 0
       },
       {
         "id": "S1",
@@ -65,8 +65,8 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 280,
-        "y": 0
+        "x": 720,
+        "y": 120
       },
       {
         "id": "S2",
@@ -75,8 +75,8 @@
           "color": "rojo",
           "label": "Parada"
         },
-        "x": 480,
-        "y": 0
+        "x": 920,
+        "y": 120
       },
       {
         "id": "F1",
@@ -85,8 +85,8 @@
           "color": "azul",
           "label": "Térmico 95-96"
         },
-        "x": 680,
-        "y": 0
+        "x": 1120,
+        "y": 120
       },
       {
         "id": "B2",
@@ -95,8 +95,8 @@
           "color": "azul",
           "label": "Presostato aceite"
         },
-        "x": 880,
-        "y": 0
+        "x": 1320,
+        "y": 120
       },
       {
         "id": "B3",
@@ -105,26 +105,37 @@
           "color": "azul",
           "label": "Nivel aceite"
         },
-        "x": 1080,
-        "y": 0
+        "x": 1520,
+        "y": 120
       },
       {
         "id": "R",
         "type": "jwsim/power-3ph",
-        "x": 840,
-        "y": 660
+        "x": 0,
+        "y": 0
+      },
+      {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 300,
+        "y": 0
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 280,
-        "y": 1060
+        "x": 720,
+        "y": 1180
       },
       {
         "id": "M1",
         "type": "jwsim/motor-3ph",
-        "x": 240,
-        "y": 1540
+        "x": 1280,
+        "y": 1660
       },
       {
         "id": "H1",
@@ -133,8 +144,8 @@
           "color": "rojo",
           "label": "Falla"
         },
-        "x": 560,
-        "y": 1060
+        "x": 1000,
+        "y": 1180
       }
     ],
     "wiring": [
@@ -247,6 +258,22 @@
         "from": "H1.X2",
         "to": "PS1.-V2",
         "ref": true
+      },
+      {
+        "from": "R.L1",
+        "to": "Q1.1"
+      },
+      {
+        "from": "R.L2",
+        "to": "Q1.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N"
       }
     ]
   }

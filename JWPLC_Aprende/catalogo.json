@@ -3008,6 +3008,354 @@
       ]
     },
     {
+      "unidad": 8,
+      "nombre": "Ethernet y Modbus TCP",
+      "lecciones": [
+        {
+          "id": "curso-46",
+          "numero": 46,
+          "titulo": "La red del tablero: dirección IP fija",
+          "ruta": "examples/Curso_JWPLC_Basic/8.Ethernet_y_Modbus_TCP/46.La_red_del_tablero",
+          "aprende": [
+            "Qué es una dirección IP, la máscara y la puerta de enlace.",
+            "Por qué en un tablero se usa IP fija y no DHCP, y cómo se fija con `setStaticIP()`.",
+            "A saber si la red está lista con `isReady()` y qué le falta con `diagnosticCode()`."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "Cable de red del RJ45 del JWPLC al switch.",
+                "Q0.0: lámpara H1, piloto de red lista (24 V DC)."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**: el estado de la red sale cada 2 s en el **Monitor Serie**.",
+                "A los 6 s, más o menos, la red está lista y **H1** se enciende.",
+                "En el **Esquema**, la PC **PC1** está en la misma red: su JW Modbus Tool dice «sin conexión» porque este programa todavía no abre el servidor Modbus (eso es la lección 47).",
+                "Lección 46: IP fija 192.168.250.10, piloto H1 en Q0.0\nEsperando la red: LNK (Link OFF)\nEsperando la red: LNK (Link OFF)\nRed lista. IP: 192.168.250.10"
+              ]
+            }
+          ],
+          "pasos": [
+            "Pon a tu PC una IP de la misma red, por ejemplo 192.168.250.50.",
+            "Sube el programa: al rato sale «Red lista. IP: 192.168.250.10» y H1 se enciende.",
+            "Desde la PC: `ping 192.168.250.10`. Desconecta el cable: «Red perdida»."
+          ],
+          "practica": [
+            "Mientras espera la red, H1 parpadea cada medio segundo; con la red lista queda fijo."
+          ],
+          "practica_evaluada": {
+            "ruta": "extras/practicas/curso-46",
+            "objetivos_en_vivo": [
+              {
+                "id": "lista",
+                "text": "«Red lista. IP: 192.168.250.10»",
+                "extra": false
+              },
+              {
+                "id": "parpadeo",
+                "text": "H1 parpadea mientras espera la red",
+                "extra": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "curso-47",
+          "numero": 47,
+          "titulo": "El JWPLC servidor Modbus TCP: la PC mira y manda",
+          "ruta": "examples/Curso_JWPLC_Basic/8.Ethernet_y_Modbus_TCP/47.Servidor_Modbus_TCP",
+          "aprende": [
+            "Qué es Modbus TCP: el Modbus de la Unidad 6 por Ethernet, con IP y puerto 502.",
+            "A hacer del JWPLC un servidor con `setCoils()`, `setHoldingRegisters()` y `beginServer()`.",
+            "A leer lo que manda la PC (una bobina) y publicar lo que la PC lee (holding)."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: sensor fotoeléctrico B1 de las cajas (PNP, 24 V DC).",
+                "Q0.0: contactor KM1 de la banda.",
+                "Cable de red; una PC en la misma red con JW Modbus Tool."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar** y mira la PC **PC1** en el **Esquema**: tras unos segundos dice «en línea».",
+                "Clic en la bobina **00001** de la PC: **KM1** cierra y el 40002 pasa a 1.",
+                "Acciona el sensor **B1** desde su símbolo: el 40001 cuenta las cajas.",
+                "Para escribir un holding desde la PC, arrastra su valor a izquierda o derecha.",
+                "Lección 47: servidor Modbus TCP, cajas en 40001, marcha en la bobina 00001\nBanda en marcha (desde la PC)\nCaja 1\nCaja 2"
+              ]
+            }
+          ],
+          "pasos": [
+            "Sube el programa y conecta JW Modbus Tool a 192.168.250.10, puerto 502, Unit ID 1.",
+            "Escribe 1 en la bobina 00001: la banda arranca y el 40002 pasa a 1.",
+            "Pasa cajas por B1: el 40001 las cuenta."
+          ],
+          "practica": [
+            "La PC escribe la meta en el 40003; al llegarla, la banda para sola y se escribe «Meta cumplida: N cajas»."
+          ],
+          "practica_evaluada": {
+            "ruta": "extras/practicas/curso-47",
+            "objetivos_en_vivo": [
+              {
+                "id": "marcha",
+                "text": "La PC arranca la banda con la bobina 00001",
+                "extra": false
+              },
+              {
+                "id": "meta",
+                "text": "«Meta cumplida: N cajas»",
+                "extra": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "curso-48",
+          "numero": 48,
+          "titulo": "E/S remotas por Ethernet: el JWPLC cliente Modbus TCP",
+          "ruta": "examples/Curso_JWPLC_Basic/8.Ethernet_y_Modbus_TCP/48.E_S_remotas_por_Ethernet",
+          "aprende": [
+            "A hacer del JWPLC un cliente Modbus TCP con `JWPLC_ModbusTCPClient`.",
+            "A pedir sin esperar: `request…()`, `task()`, `done()`, `succeeded()` y `clearResult()`.",
+            "A repartir el ciclo leer, decidir y escribir en dos pasos."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "Módulo de E/S remotas Modbus TCP en 192.168.250.20, puerto 502, en el mismo switch que el JWPLC, con 24 V DC.",
+                "DI1: marcha S1 (NA). DI2: parada S2 (NC). Común DC al 0 V.",
+                "DO1: contactor KM1 de la bomba. DO2: lámpara de marcha H1. Común C1 al +24 V."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar** y espera «Módulo en línea» (la red tarda unos segundos en arrancar).",
+                "En **Mandos** (panel **Reto**), **S1** y **S2** están cableados al módulo **IO1**, no al JWPLC.",
+                "Toca **S1**: **KM1** cierra a través de DO1. **S2** lo detiene.",
+                "Lección 48: E/S remotas por Ethernet en 192.168.250.20, bomba en DO1\nMódulo en línea\nBomba en marcha\nBomba detenida"
+              ]
+            }
+          ],
+          "pasos": [
+            "Sube el programa: «Módulo en línea».",
+            "Marcha en DI1: KM1 y H1 encienden. Parada en DI2: se apagan.",
+            "Desconecta el cable del módulo: «Sin respuesta del módulo»."
+          ],
+          "practica": [
+            "Suma el térmico en DI3 (NC): la bomba para, no arranca y se escribe «Falla: térmico» una vez; la lámpara de falla en DO3 mientras dure."
+          ],
+          "practica_evaluada": {
+            "ruta": "extras/practicas/curso-48",
+            "objetivos_en_vivo": [
+              {
+                "id": "marcha",
+                "text": "S1 en el módulo: la bomba arranca por la red",
+                "extra": false
+              },
+              {
+                "id": "falla",
+                "text": "Abre F1: «Falla: térmico», bomba parada y H2",
+                "extra": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "curso-49",
+          "numero": 49,
+          "titulo": "El panel web: la banda en el celular",
+          "ruta": "examples/Curso_JWPLC_Basic/8.Ethernet_y_Modbus_TCP/49.El_panel_web",
+          "aprende": [
+            "Qué es el panel web de `JWPLC_Web`: una página que el equipo arma sola con las variables del programa.",
+            "A publicar variables con `publish()`, `label()` y `unit()`.",
+            "Cómo es el primer ingreso: el código de 6 dígitos del equipo crea al administrador."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: sensor fotoeléctrico B1 de las cajas (PNP, 24 V DC).",
+                "I0.1: pulsador S1 de marcha (NA).",
+                "I0.2: pulsador S2 de parada (NC).",
+                "Q0.0: contactor KM1 de la banda.",
+                "Cable de red al router o al switch de la planta; un celular o una PC en la misma red."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**. A los pocos segundos, la consola dice «Panel web: …» y el código de primer ingreso; el panel **Compilación** dice en qué dirección de la PC atiende el puerto 80 del PLC («Ethernet: puerto 80 del PLC en …»).",
+                "Abre esa dirección en el navegador de la PC, o en el celular si está en el mismo Wi-Fi (botón **Celular** de la barra). Escribe el código de 6 dígitos y elige tu usuario y tu clave.",
+                "Arranca con **S1** y acciona el sensor **B1** desde su símbolo: el panel muestra las cajas y la banda en vivo.",
+                "Lección 49: panel web de la banda\n[JWPLC_Web] Primer ingreso: abrir el panel y escribir el codigo 534141\nPanel web: http://192.168.250.10/\nCaja 1\nCaja 2"
+              ]
+            }
+          ],
+          "pasos": [
+            "Sube el programa y abre el Monitor Serie: sale «Panel web: http://…» y el código de primer ingreso.",
+            "Abre esa dirección en el navegador, escribe el código y elige tu usuario y tu clave (10 caracteres o más).",
+            "Arranca con S1 y pasa cajas por B1: «Cajas contadas» y «Banda en marcha» cambian solos en el panel."
+          ],
+          "practica": [
+            "Publica también el tiempo de marcha de la banda: `unsigned long marchaSegundos`, que suma 1 cada segundo con la banda en marcha, con el id «marcha_s», la etiqueta «Tiempo de marcha» y la unidad «s»."
+          ],
+          "practica_evaluada": {
+            "ruta": "extras/practicas/curso-49",
+            "objetivos_en_vivo": [
+              {
+                "id": "marcha",
+                "text": "S1 arranca la banda",
+                "extra": false
+              },
+              {
+                "id": "caja",
+                "text": "Dos cajas contadas: «Caja 2»",
+                "extra": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "curso-50",
+          "numero": 50,
+          "titulo": "Consignas desde el celular",
+          "ruta": "examples/Curso_JWPLC_Basic/8.Ethernet_y_Modbus_TCP/50.Consignas_desde_el_celular",
+          "aprende": [
+            "A dejar cambiar una variable desde el panel con `writable(WEB_OPERADOR)`.",
+            "A poner límites con `range()`: el panel rechaza un valor fuera de rango.",
+            "Cómo se hace una orden de un toque: el programa la cumple y la devuelve a falso."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: sensor fotoeléctrico B1 de las cajas.",
+                "I0.1: pulsador S1, lote nuevo (NA).",
+                "I0.2: pulsador S2 de parada (NC).",
+                "Q0.0: contactor KM1 de la banda.",
+                "Cable de red; un celular o una PC en la misma red."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**. A los pocos segundos, la consola dice «Panel web: …» y el código de primer ingreso; el panel **Compilación** dice en qué dirección de la PC atiende el puerto 80 del PLC («Ethernet: puerto 80 del PLC en …»).",
+                "Abre esa dirección en el navegador de la PC, o en el celular si está en el mismo Wi-Fi (botón **Celular** de la barra). Escribe el código de 6 dígitos y elige tu usuario y tu clave.",
+                "En **Inicio**, «Cambiar valor» en la meta del lote. Arranca con **S1** y acciona **B1** desde su símbolo hasta llegar a la meta.",
+                "Lección 50: la meta del lote se cambia desde el panel web\nPanel web: http://192.168.250.10/\nCaja 1 de 3\nCaja 2 de 3\nCaja 3 de 3\nMeta cumplida: 3 cajas"
+              ]
+            }
+          ],
+          "pasos": [
+            "Entra al panel como en la lección 49 y cambia la «Meta del lote» a 3.",
+            "Arranca con S1 y pasa 3 cajas por B1: la banda para sola y sale «Meta cumplida: 3 cajas».",
+            "Prueba una meta de 500: el panel avisa que está fuera de rango y la meta no cambia."
+          ],
+          "practica": [
+            "Un «Contador a cero» en el panel: publica `bool reiniciar` con el id «reiniciar» y `writable(WEB_OPERADOR)`. Cuando vale verdadero, el programa pone `cajas` en 0, devuelve `reiniciar` a falso y escribe «Contador a cero desde el panel»."
+          ],
+          "practica_evaluada": {
+            "ruta": "extras/practicas/curso-50",
+            "objetivos_en_vivo": [
+              {
+                "id": "marcha",
+                "text": "S1 arranca un lote",
+                "extra": false
+              },
+              {
+                "id": "meta",
+                "text": "«Meta cumplida: N cajas»",
+                "extra": false
+              },
+              {
+                "id": "cero",
+                "text": "«Contador a cero desde el panel»",
+                "extra": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "curso-51",
+          "numero": 51,
+          "titulo": "Alarmas y tendencia en el panel web",
+          "ruta": "examples/Curso_JWPLC_Basic/8.Ethernet_y_Modbus_TCP/51.Alarmas_y_tendencia",
+          "aprende": [
+            "A declarar una alarma con `addAlarm()` y a encenderla con `setAlarm()`.",
+            "Qué hace el operador con una alarma: verla, reconocerla y mirar su historial.",
+            "A guardar una variable en la tendencia con `trend()` y `trendEvery()`."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: sensor fotoeléctrico B1 de las cajas.",
+                "I0.1: pulsador S1 de marcha (NA).",
+                "I0.2: pulsador S2 de parada (NC).",
+                "I0.3: contacto 95-96 del relé térmico F1 (NC), para la práctica.",
+                "Q0.0: contactor KM1 de la banda.",
+                "Q0.1: piloto rojo H1 de falla.",
+                "Cable de red; un celular o una PC en la misma red."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**. A los pocos segundos, la consola dice «Panel web: …» y el código de primer ingreso; el panel **Compilación** dice en qué dirección de la PC atiende el puerto 80 del PLC («Ethernet: puerto 80 del PLC en …»).",
+                "Abre esa dirección en el navegador de la PC, o en el celular si está en el mismo Wi-Fi (botón **Celular** de la barra). Escribe el código de 6 dígitos y elige tu usuario y tu clave.",
+                "Arranca con **S1**. Para el atasco, deja el sensor **B1** accionado más de 3 s; reconoce la alarma en la pestaña **Alarmas** del panel.",
+                "Lección 51: alarma de atasco y tendencia en el panel web\nPanel web: http://192.168.250.10/\nCaja 1\nAlarma: caja atascada"
+              ]
+            }
+          ],
+          "pasos": [
+            "Entra al panel y arranca con S1.",
+            "Tapa el sensor B1 más de 3 s: la banda para, H1 se enciende y el panel muestra «Caja atascada frente a B1».",
+            "En la pestaña Alarmas, reconócela. Destapa B1 y vuelve a arrancar. En Tendencias, mira cómo suben las cajas."
+          ],
+          "practica": [
+            "Una segunda alarma: el relé térmico F1 en I0.3 (NC). Declara la alarma «termico» («Térmico del motor disparado», prioridad alta); con F1 abierto se enciende, la banda para y H1 se enciende, igual que con el atasco."
+          ],
+          "practica_evaluada": {
+            "ruta": "extras/practicas/curso-51",
+            "objetivos_en_vivo": [
+              {
+                "id": "marcha",
+                "text": "S1 arranca la banda",
+                "extra": false
+              },
+              {
+                "id": "atasco",
+                "text": "«Alarma: caja atascada»",
+                "extra": false
+              },
+              {
+                "id": "termico",
+                "text": "«Alarma: térmico disparado»",
+                "extra": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "unidad": 9,
       "nombre": "Oficio industrial",
       "lecciones": [
@@ -3320,6 +3668,240 @@
               }
             ]
           }
+        }
+      ]
+    },
+    {
+      "unidad": 10,
+      "nombre": "Conectividad e IoT",
+      "lecciones": [
+        {
+          "id": "curso-58",
+          "numero": 58,
+          "titulo": "Cable o WiFi: una sola red para todo",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/58.Cable_o_WiFi",
+          "aprende": [
+            "`JWPLC_Red` es la red de todas las librerías de esta unidad.",
+            "`useEthernet()`, `useWiFi()` o `useAuto()` eligen el camino; el resto del programa no cambia.",
+            "La máquina nunca depende de la red para parar o arrancar."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: selector S1 de la bomba, contacto NA desde +24 V.",
+                "Q0.0: bobina del contactor KM1.",
+                "Cable de red al router o al switch (o nada, si vas por WiFi)."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**: el JWPLC simulado tiene red por cable y sale «Red lista por Ethernet». El WiFi no se simula todavía; en el Sim se usa siempre `useEthernet()`.",
+                "Lección 58: la red del pozo\nRed lista por Ethernet: 192.168.250.10"
+              ]
+            }
+          ],
+          "pasos": [
+            "Sube el programa y abre el Monitor Serie a 115200.",
+            "Con el cable conectado sale «Red lista por Ethernet» y la IP.",
+            "Desconecta el cable: sale «Sin red: la bomba sigue en local» y S1 sigue manejando KM1."
+          ],
+          "practica": [
+            "Agrega `JWPLC_WiFi` con tu red, cambia a `useAuto()` y desconecta el cable con el programa corriendo: la línea de estado debe pasar a «sale por: WiFi» sin reiniciar el equipo."
+          ]
+        },
+        {
+          "id": "curso-59",
+          "numero": 59,
+          "titulo": "La hora de internet: horario punta sin poner en hora",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/59.La_hora_de_internet",
+          "aprende": [
+            "`JWPLC_NTP` trae la hora exacta de internet y corrige la zona horaria.",
+            "`isSynced()` dice si ya hay hora; sin ella, el programa no bloquea por horario.",
+            "Un horario que cruza la medianoche se escribe con «o»: `h >= 18 || h < 6`."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: flotador B1, pide agua (NA desde +24 V).",
+                "I0.1: flotador B2, nivel crítico (NA desde +24 V).",
+                "Q0.0: contactor KM1 de la bomba.",
+                "Q0.1: contactor de la iluminación.",
+                "Cable de red a un router con internet."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**: la consulta sale a internet por la PC y en segundos aparece EN HORA. Activa **B1** y **B2** desde sus símbolos para ver la bomba en punta.",
+                "Lección 59: horario punta del pozo\n30/11/2026 10:15:00 EN HORA | normal | bomba: SÍ"
+              ]
+            }
+          ],
+          "pasos": [
+            "Sube el programa con el cable a internet y abre el Monitor Serie a 115200.",
+            "En pocos segundos pasa de ESPERANDO HORA a EN HORA con la fecha correcta.",
+            "Cambia `PUNTA_DESDE` a la hora actual y súbelo de nuevo: con B1 activo la bomba espera, con B2 arranca igual."
+          ],
+          "practica": [
+            "Cuando `isSynced()` pase a verdadero, ajusta también el RTC del JWPLC (ejemplo `02.NTP_Ajustar_RTC` de la librería), para que la hora siga correcta aunque se vaya la red."
+          ]
+        },
+        {
+          "id": "curso-60",
+          "numero": 60,
+          "titulo": "Un nombre en la red: pozo1.local",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/60.Un_nombre_en_la_red",
+          "aprende": [
+            "`JWPLC_MDNS.begin(\"pozo1\")` hace que el equipo responda a `pozo1.local`.",
+            "El panel se abre por nombre aunque el router cambie la IP.",
+            "Cada equipo de la misma red necesita un nombre distinto."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: selector S1 de la bomba.",
+                "Q0.0: contactor KM1.",
+                "Cable de red al router."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar**: el nombre `pozo1.local` funciona dentro del Sim, y el panel se abre en la dirección que indica el panel **Compilación** («puerto 80 del PLC en …»).",
+                "Lección 60: el pozo con nombre\n[JWPLC_Web] Primer ingreso: abrir el panel y escribir el codigo 534141\nPanel web: http://pozo1.local"
+              ]
+            }
+          ],
+          "pasos": [
+            "Sube el programa y abre el Monitor Serie a 115200.",
+            "En el navegador de la PC o del celular escribe `http://pozo1.local`.",
+            "Entra con el código de primer ingreso y mueve S1: «Bomba en marcha» y «Arranques» cambian en vivo."
+          ],
+          "practica": [
+            "Si tienes dos equipos (o el Sim y la placa), dale a cada uno su nombre y su título de panel, y abre los dos a la vez desde el celular."
+          ]
+        },
+        {
+          "id": "curso-61",
+          "numero": 61,
+          "titulo": "MQTT: la bomba en el sistema de la planta",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/61.MQTT_la_bomba_en_la_planta",
+          "aprende": [
+            "MQTT junta a todos los equipos en un broker, por temas.",
+            "`publish()` manda un dato; con `true` queda retenido. `subscribe()` y `received()` traen las órdenes.",
+            "El último deseo avisa si el equipo se cae; la seguridad sigue siendo por cable."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: selector S1 de marcha local.",
+                "Q0.0: contactor KM1.",
+                "Cable de red a la red del broker."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "En la PC instala Mosquitto (o abre Node-RED) y pulsa **Ejecutar**: el JWPLC simulado ve a la PC como `192.168.250.1`, que es el valor de `BROKER`. Los mensajes se ven con `mosquitto_sub` igual que con la placa.",
+                "Lección 61: la bomba por MQTT\nMQTT: CONECTADO\nBomba en marcha"
+              ]
+            }
+          ],
+          "pasos": [
+            "Cambia `BROKER` por la IP de la PC con Mosquitto y sube el programa.",
+            "En la PC: `mosquitto_sub -h <broker> -t \"pozo1/#\" -v` muestra lo que publica el JWPLC.",
+            "Manda `mosquitto_pub -h <broker> -t pozo1/bomba/orden -m ON`: KM1 arranca y se publica `pozo1/bomba/marcha 1`."
+          ],
+          "practica": [
+            "Agrega el térmico F1 en `I0.1` (NC) y publica `pozo1/bomba/falla` retenido cuando cambie; con falla, ignora la orden remota."
+          ]
+        },
+        {
+          "id": "curso-62",
+          "numero": 62,
+          "titulo": "Avisos por HTTP: el térmico avisa solo",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/62.Avisos_por_HTTP",
+          "aprende": [
+            "Un webhook recibe avisos por HTTP y los pasa a WhatsApp, correo o una planilla.",
+            "`post()` manda sin detener el programa; `done()`, `ok()` y `code()` dicen cómo terminó.",
+            "Se avisa en el flanco y se reintenta si no hubo respuesta."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: selector S1 de marcha.",
+                "I0.1: contacto 95-96 (NC) del térmico F1, desde +24 V.",
+                "Q0.0: contactor KM1.",
+                "Cable de red a la red del servidor."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Abre Node-RED en la PC y pulsa **Ejecutar**: el JWPLC simulado ve a la PC como `192.168.250.1`, así que `WEBHOOK` ya apunta a ella. Abre el contacto del térmico **F1** desde su símbolo.",
+                "Lección 62: avisos del pozo por HTTP\nFALLA: térmico disparado\nAviso enviado: HTTP 200"
+              ]
+            }
+          ],
+          "pasos": [
+            "Arma en Node-RED el flujo «http in» (POST /alarma) → «debug» → «http response» y pon su dirección en `WEBHOOK`.",
+            "Sube el programa, arranca con S1 y abre el contacto del térmico.",
+            "En la pestaña debug de Node-RED aparece el JSON; el Monitor Serie dice «Aviso enviado: HTTP 200»."
+          ],
+          "practica": [
+            "Agrega al JSON las horas de trabajo de la bomba (como en la lección 54), para que el aviso diga cuánto venía trabajando cuando falló."
+          ]
+        },
+        {
+          "id": "curso-63",
+          "numero": 63,
+          "titulo": "Proyecto: el pozo en JW Cloud",
+          "ruta": "examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/63.Proyecto_el_pozo_en_JW_Cloud",
+          "aprende": [
+            "JW Cloud muestra el equipo desde cualquier lugar sin abrir puertos en el router.",
+            "`addBool()`, `addNumber()` y `addAlarm()` declaran; `set()` y `alarm()` actualizan.",
+            "Sin red, las muestras esperan y se mandan al volver."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "I0.0: flotador B1, pide agua (NA).",
+                "I0.1: térmico F1, contacto 95-96 (NC).",
+                "I0.2: parada de emergencia ES (NC).",
+                "Q0.0: contactor KM1.",
+                "Q0.1: piloto H1 de falla.",
+                "Cable de red a un router con internet."
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pega el token de un equipo de prueba y pulsa **Ejecutar**: el Sim sale a internet por la PC (el cifrado TLS lo hace la PC) y el pozo simulado aparece en la app igual que la placa. Mueve **B1**, **F1** y **ES** desde sus símbolos. Sin token válido, el Monitor Serie lo dice y las muestras quedan esperando.",
+                "Lección 63: el pozo en JW Cloud\nJW Cloud: EN LINEA, 3 envíos"
+              ]
+            }
+          ],
+          "pasos": [
+            "Pega el token del equipo en `TOKEN` y sube el programa con el cable a internet.",
+            "El Monitor Serie pasa a «JW Cloud: EN LINEA» y los envíos suben cada 10 s.",
+            "En la app JW Cloud, entra a Equipos JWPLC: mueve B1 y abre el térmico; la alarma llega al celular."
+          ],
+          "practica": [
+            "Suma a este proyecto la hora de internet de la lección 59 (bomba en espera en hora punta) y publica en la nube una variable «En hora punta»."
+          ]
         }
       ]
     }
@@ -4499,6 +5081,154 @@
           }
         }
       ]
+    },
+    {
+      "unidad": 5,
+      "nombre": "Comunicaciones",
+      "lecciones": [
+        {
+          "id": "iec-17",
+          "numero": 17,
+          "titulo": "Servidor Modbus TCP: la PC mira y manda",
+          "ruta": "extras/Curso_IEC_61131/5.Comunicaciones/17.Servidor_Modbus_TCP",
+          "lenguajes": [
+            "ST",
+            "LD",
+            "FBD"
+          ],
+          "aprende": [
+            "A agregar el servidor Modbus TCP a un proyecto del OpenPLC Editor y darle al JWPLC una IP fija.",
+            "Qué tabla de Modbus es cada dirección IEC: %QX son bobinas y %MW son holding.",
+            "A leer lo que escribe la PC y a escribir lo que la PC lee, con variables comunes."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Cómo funciona el programa",
+              "items": [
+                "El flanco de B1 suma una caja en `CAJAS` (como en la lección 14). La banda sigue a la orden de la PC: `KM1 := MARCHA <> 0;`. En Ladder, la suma es un bloque **ADD** detrás de un contacto de flanco y la comparación un bloque **NE** por EN/ENO; en FBD, **R_TRIG**, **SEL** con **ADD**, y **NE**. Nada en el programa habla de la red: el servidor del proyecto presta `CAJAS` y `MARCHA` tal cual."
+              ]
+            },
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "Ethernet · servidor Modbus TCP del proyecto, puerto 502",
+                "%IX0.0 · B1, sensor de cajas",
+                "%QX0.0 · KM1, banda (bobina 00001)",
+                "%MW0 · 40001 cajas",
+                "%MW1 · 40002 marcha",
+                "%MW2 · 40003 meta",
+                "PC1 · JW Modbus Tool"
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar** y espera unos segundos: la PC **PC1** del **Esquema** dice «en línea».",
+                "Arrastra a la derecha el valor del **40002** en la PC: **KM1** cierra y la bobina **00001** se enciende.",
+                "Acciona el sensor **B1** desde su símbolo: el **40001** cuenta las cajas.",
+                "Abre la práctica desde **Inicio → Ruta de aprendizaje** y elige el lenguaje: **ST** se edita ahí mismo en el Sim; **Ladder** y **FBD** se editan en el OpenPLC Editor (Archivo → Abrir proyecto, con la carpeta que muestra la consola del Sim). Al guardar en el editor, el Sim recompila solo."
+              ]
+            }
+          ],
+          "pasos": [],
+          "practica": [
+            "Meta desde la PC: la PC escribe la meta de cajas en el 40003; al llegarla, el programa pone la marcha (40002) en 0 y la banda para sola.",
+            "Ejecuta el ejemplo y espera «en línea» en la PC PC1: el 40001 cuenta las cajas y la bobina 00001 muestra la banda.",
+            "Arrastra el 40002 de la PC a un valor distinto de 0: la banda KM1 arranca. Acciona B1 y mira sumar el 40001.",
+            "Declara META AT %MW2 (40003). Si META > 0 y CAJAS >= META, escribe 0 en MARCHA: la banda para y la PC lo ve."
+          ],
+          "practica_evaluada": {
+            "ruta": "extras/practicas/iec-17",
+            "objetivos_en_vivo": [
+              {
+                "id": "marcha",
+                "text": "La PC arranca la banda con el 40002",
+                "extra": false
+              },
+              {
+                "id": "meta",
+                "text": "Al llegar a la meta, la marcha vuelve a 0 sola",
+                "extra": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "iec-18",
+          "numero": 18,
+          "titulo": "Pulsadores remotos: la PC pide y el programa acusa",
+          "ruta": "extras/Curso_IEC_61131/5.Comunicaciones/18.Pulsadores_remotos",
+          "lenguajes": [
+            "ST",
+            "LD",
+            "FBD"
+          ],
+          "aprende": [
+            "A recibir órdenes de la PC como pulsadores remotos en holding (%MW).",
+            "A acusar una orden devolviéndola a 0 para que no se repita.",
+            "A combinar las órdenes de la red con una memoria de marcha (Set/Reset)."
+          ],
+          "necesita": [],
+          "secciones": [
+            {
+              "titulo": "Cómo funciona el programa",
+              "items": [
+                "Cada orden es un `IF`: si el holding es distinto de 0, se hace la orden y se escribe 0. MARCHA pone `KM1 := TRUE` y PARO `KM1 := FALSE`. En Ladder, un bloque **NE** por EN/ENO deja la orden en un BOOL (`O_MARCHA`), ese contacto activa la bobina **S** (o **R**) de KM1 y un **MOVE** de 0 hace el acuse. En FBD, `KM1` es la memoria `(KM1 OR MARCHA) AND NOT PARO` y cada orden se borra con **SEL**."
+              ]
+            },
+            {
+              "titulo": "Qué conectar",
+              "items": [
+                "Ethernet · servidor Modbus TCP del proyecto, puerto 502",
+                "%IX0.0 · B1, sensor de cajas",
+                "%QX0.0 · KM1, banda (bobina 00001)",
+                "%MW0 · 40001 cajas",
+                "%MW1 · 40002 MARCHA",
+                "%MW2 · 40003 PARO",
+                "%MW3 · 40004 CERO",
+                "PC1 · JW Modbus Tool"
+              ]
+            },
+            {
+              "titulo": "En JWPLC Sim",
+              "items": [
+                "Pulsa **Ejecutar** y espera unos segundos: la PC **PC1** del **Esquema** dice «en línea».",
+                "Arrastra a la derecha el valor del **40002** (MARCHA): **KM1** cierra y el 40002 vuelve solo a 0.",
+                "Acciona el sensor **B1**: el **40001** cuenta. Arrastra el **40003** (PARO): la banda para y el 40003 vuelve a 0.",
+                "Abre la práctica desde **Inicio → Ruta de aprendizaje** y elige el lenguaje: **ST** se edita ahí mismo en el Sim; **Ladder** y **FBD** se editan en el OpenPLC Editor (Archivo → Abrir proyecto, con la carpeta que muestra la consola del Sim). Al guardar en el editor, el Sim recompila solo."
+              ]
+            }
+          ],
+          "pasos": [],
+          "practica": [
+            "Contador a cero desde la PC: un tercer pulsador remoto en el 40004 pone el 40001 en 0 y el programa lo acusa devolviéndolo a 0.",
+            "Ejecuta el ejemplo y espera «en línea» en la PC PC1. Arrastra el 40002 (MARCHA): la banda arranca y el 40002 vuelve solo a 0.",
+            "Acciona B1 un par de veces y mira el 40001. Arrastra el 40003 (PARO): la banda para y el 40003 vuelve a 0.",
+            "Declara P_CERO AT %MW3 (40004). Si es distinto de 0, pon CAJAS en 0 y devuelve P_CERO a 0."
+          ],
+          "practica_evaluada": {
+            "ruta": "extras/practicas/iec-18",
+            "objetivos_en_vivo": [
+              {
+                "id": "marcha",
+                "text": "MARCHA desde la PC arranca la banda y se acusa",
+                "extra": false
+              },
+              {
+                "id": "cuenta",
+                "text": "La PC ve cajas contadas",
+                "extra": false
+              },
+              {
+                "id": "cero",
+                "text": "CERO desde la PC pone el contador en 0 y se acusa",
+                "extra": false
+              }
+            ]
+          }
+        }
+      ]
     }
   ],
   "retos": [
@@ -5015,6 +5745,13 @@
       "ruta": "extras/arquitecturas/03-tratamiento-agua",
       "imagen": "extras/imagenes/arq-03-tratamiento-agua.jpg",
       "resumen": "Bomba de captación (KM1) → filtro de arena F1 → reservorio T2 por la válvula de servicio Y1; retrolavado por Y2 al desagüe cuando el presostato diferencial PDS marca el filtro colmatado. La dosificadora CL1 inyecta cloro en línea y el analizador AT1 (RS-485, dir. 4) da el residual: el JWPLC Basic lo regula a 1,0 mg/L."
+    },
+    {
+      "id": "04-tablero-autotec",
+      "titulo": "Tablero de dos variadores y un motor con inversión",
+      "ruta": "extras/arquitecturas/04-tablero-autotec",
+      "imagen": "extras/imagenes/arq-04-tablero-autotec.jpg",
+      "resumen": "Recreación de un tablero didáctico real (Autotech): termomagnéticos Q1 3P fuerza, Q2 2P mando y fuente, Q3 2P variadores; fuente de 24 V, JWPLC Basic y cuatro relés de interfaz K1-K4. M1 arranca con inversión (KM1/KM2 enclavados, térmico F1) y M2/M3 con variadores VF1/VF2 por bornes. Borneras de paso de 4 (X1-X5) y barra de tierra XE1. Puerta con 4 pilotos, 2 selectores, adelante/atrás/paro y parada de emergencia."
     }
   ]
 }

@@ -41,8 +41,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
-        "y": 380
+        "x": 720,
+        "y": 480
       },
       {
         "id": "PS1",
@@ -50,26 +50,37 @@
         "params": {
           "model": "MDR-60"
         },
-        "x": 0,
-        "y": 380
+        "x": 520,
+        "y": 0
       },
       {
         "id": "R",
         "type": "jwsim/power-3ph",
-        "x": 820,
-        "y": 680
+        "x": 0,
+        "y": 0
+      },
+      {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 300,
+        "y": 0
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 280,
-        "y": 1080
+        "x": 720,
+        "y": 1180
       },
       {
         "id": "M1",
         "type": "jwsim/motor-3ph",
-        "x": 240,
-        "y": 1560
+        "x": 1260,
+        "y": 1660
       },
       {
         "id": "PT1",
@@ -78,8 +89,8 @@
           "address": 1,
           "source": "RED1.presion"
         },
-        "x": 420,
-        "y": 0
+        "x": 860,
+        "y": 100
       },
       {
         "id": "RED1",
@@ -90,7 +101,7 @@
           "consumo": 60,
           "presion0": 2.5
         },
-        "x": 1180,
+        "x": 1700,
         "y": 0
       }
     ],
@@ -164,6 +175,22 @@
       {
         "from": "plc.RS485_B",
         "to": "PT1.B"
+      },
+      {
+        "from": "R.L1",
+        "to": "Q1.1"
+      },
+      {
+        "from": "R.L2",
+        "to": "Q1.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N"
       }
     ]
   }

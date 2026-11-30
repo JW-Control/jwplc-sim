@@ -43,8 +43,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
-        "y": 360
+        "x": 640,
+        "y": 480
       },
       {
         "id": "PS1",
@@ -52,8 +52,8 @@
         "params": {
           "model": "MDR-60"
         },
-        "x": 0,
-        "y": 360
+        "x": 440,
+        "y": 0
       },
       {
         "id": "S1",
@@ -62,8 +62,8 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 380,
-        "y": 0
+        "x": 740,
+        "y": 120
       },
       {
         "id": "S2",
@@ -72,20 +72,31 @@
           "color": "rojo",
           "label": "Parada"
         },
-        "x": 580,
-        "y": 0
+        "x": 940,
+        "y": 120
       },
       {
         "id": "L1",
         "type": "jwsim/power-230vac",
         "x": 0,
-        "y": 760
+        "y": 0
+      },
+      {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 220,
+        "y": 0
       },
       {
         "id": "VF1",
         "type": "jwsim/vfd-el",
-        "x": 820,
-        "y": 360,
+        "x": 1180,
+        "y": 480,
         "params": {
           "02-00": "3: RS-485",
           "02-01": "3: RS-485, STOP/RESET del teclado habilitado",
@@ -101,8 +112,8 @@
       {
         "id": "M1",
         "type": "jwsim/motor-3ph",
-        "x": 980,
-        "y": 1180
+        "x": 1340,
+        "y": 1300
       }
     ],
     "wiring": [
@@ -165,6 +176,22 @@
       {
         "from": "VF1.W",
         "to": "M1.W1"
+      },
+      {
+        "from": "L1.L",
+        "to": "Q1.1"
+      },
+      {
+        "from": "L1.N",
+        "to": "Q1.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N"
       }
     ]
   }

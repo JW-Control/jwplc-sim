@@ -299,6 +299,107 @@ export const breaker = {
   },
 };
 
+// ------------------------------------------------------------------ diferencial
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const rcd = {
+  type: "jwsim/rcd",
+  version: "1.0.0",
+  name: "Interruptor diferencial",
+  category: "Protección",
+  description:
+    "Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la fase y el neutro cuando la corriente que vuelve por el neutro no es la que salió por la fase (fuga a tierra de IΔn o más). El botón T simula una fuga y debe dispararlo: pruébelo al energizar el tablero. Al disparar la palanca baja; se rearma subiéndola. También dispara con una falla de aislamiento real: la fuga de una carcasa unida a la barra de tierra (PE) vuelve por tierra y no por el neutro.",
+  parameters: [
+    { id: "In", label: "Corriente nominal", type: "enum", options: ["25", "40", "63"], default: "25", unit: "A" },
+    { id: "idn", label: "Sensibilidad IΔn", type: "enum", options: ["30", "300"], default: "30", unit: "mA" },
+    { id: "start", label: "Al arrancar", type: "enum", options: ["cerrado (I)", "abierto (O)"], default: "cerrado (I)" },
+  ],
+  terminals: [
+    { id: "1", label: "1 (L entrada)" }, { id: "3", label: "3 (N entrada)" },
+    { id: "2", label: "2 (L salida)" }, { id: "4", label: "4 (N salida)" },
+  ],
+  actions: [
+    { id: "lever", label: "Palanca I/O", kind: "toggle" },
+    { id: "test", label: "T (prueba)", kind: "momentary" },
+  ],
+  electrical: () => ({ contacts: { "1-2": ["1", "2"], "3-4": ["3", "4"] } }),
+  create(ctx) {
+    const p = ctx.params;
+    const flip = lever();
+    let on = !String(p.start).startsWith("abierto");
+    let tripped = false;
+    const idn = Number(p.idn) || 30;
+    const rating = `${idn}mA`;
+    return {
+      update(_t, inp) {
+        if (flip(inp.actions.lever)) {
+          if (on) on = false;
+          else {
+            on = true;
+            tripped = false;
+          }
+        }
+        // Fuga a tierra (falla de aislamiento con la carcasa aterrada): la
+        // escena la entrega en inp.leak (mA); el botón T simula una.
+        const leak = Number(inp.leak) || 0;
+        if (on && (inp.actions.test || leak >= idn)) {
+          on = false;
+          tripped = true;
+        }
+        return { contacts: { "1-2": on, "3-4": on }, outputs: { on, tripped, rating, fuga: Math.round(leak) } };
+      },
+    };
+  },
+};
+
+// ------------------------------------------------------------------ barra de tierra
+const EARTH_TERMS = ["PE1", "PE2", "PE3", "PE4", "PE5", "PE6", "PE7", "PE8"];
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const earthBar = {
+  type: "jwsim/earth-bar",
+  version: "1.0.0",
+  name: "Barra de tierra (PE)",
+  category: "Protección",
+  description:
+    "Barra de cobre de puesta a tierra del tablero, unida al pozo de tierra: sus 8 bornes (PE1-PE4 arriba, PE5-PE8 abajo) son el mismo punto. Cada carcasa metálica (motor, variador, fuente) se une a ella con su conductor verde-amarillo (PE). Con la carcasa aterrada, una falla de aislamiento descarga la fuga por el PE y el diferencial dispara; sin PE, la carcasa queda con tensión y nadie la corta hasta que alguien la toca.",
+  parameters: [],
+  terminals: EARTH_TERMS.map((id) => ({ id, label: `${id} (tierra)` })),
+  earth: true,
+  electrical: () => ({ contacts: Object.fromEntries(EARTH_TERMS.slice(1).map((t) => [`PE1-${t}`, ["PE1", t]])) }),
+  create: () => ({
+    update: () => ({ contacts: Object.fromEntries(EARTH_TERMS.slice(1).map((t) => [`PE1-${t}`, true])) }),
+  }),
+};
+
+// ------------------------------------------------------------- bornes de paso
+const FT_N = [1, 2, 3, 4];
+const FT_BRIDGES = ["sin puente", "1-2", "3-4", "1-2 y 3-4", "1-2-3", "2-3-4", "1-2-3-4"];
+/** Grupos de bornes unidos por el puente (p. ej. «1-2 y 3-4» → [[1,2],[3,4]]). */
+const ftGroups = (b) => (b && b !== "sin puente" ? String(b).split(" y ").map((g) => g.split("-").map(Number)) : []);
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const feedthrough = {
+  type: "jwsim/feedthrough",
+  version: "1.0.0",
+  name: "Bornes de paso (bloque de 4)",
+  category: "Protección",
+  description:
+    "Bloque de 4 bornes de paso para riel DIN (como el UT 2,5 o el WDU 2,5: unos 6 mm cada uno, el bloque mide 2,5 cm). Cada borne une su tornillo de arriba (1A…4A) con el de abajo (1B…4B): un cable entra por un lado y sale por el otro, por ejemplo del tablero al campo. El puente enchufable une bornes vecinos para repartir un mismo potencial (común de 24 V, neutro). Color gris (fase o señal), azul (neutro o 0 V) o verde-amarillo (tierra).",
+  parameters: [
+    { id: "puente", label: "Puente", type: "enum", options: FT_BRIDGES, default: "sin puente", hint: "une bornes vecinos" },
+    { id: "color", label: "Color", type: "enum", options: ["gris", "azul", "verde-amarillo"], default: "gris" },
+  ],
+  terminals: [...FT_N.map((n) => ({ id: `${n}A`, label: `${n} arriba` })), ...FT_N.map((n) => ({ id: `${n}B`, label: `${n} abajo` }))],
+  electrical: (p) => ({
+    contacts: Object.fromEntries([
+      ...FT_N.map((n) => [`${n}`, [`${n}A`, `${n}B`]]),
+      ...ftGroups(p?.puente).flatMap((g) => g.slice(1).map((n) => [`P${g[0]}-${n}`, [`${g[0]}A`, `${n}A`]])),
+    ]),
+  }),
+  create: (ctx) => {
+    const keys = [...FT_N.map(String), ...ftGroups(ctx.params?.puente).flatMap((g) => g.slice(1).map((n) => `P${g[0]}-${n}`))];
+    return { update: () => ({ contacts: Object.fromEntries(keys.map((k) => [k, true])) }) };
+  },
+};
+
 // ------------------------------------------------------------------ guardamotor
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const motorProtector = {

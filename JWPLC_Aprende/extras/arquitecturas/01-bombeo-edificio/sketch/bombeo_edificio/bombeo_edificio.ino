@@ -11,15 +11,35 @@
 //   I0_1  S1, selector Automático (I) / Apagado (0)
 //   Q0_0  H1, piloto verde: bombeando
 //   Q0_1  H2, piloto rojo: alarma
-// Control: PI de presión sobre la bomba líder; la segunda entra si la líder no
-// alcanza a 60 Hz y sale cuando sobra; con poco consumo el sistema duerme y
-// alterna la bomba líder al despertar. Fallas: cisterna vacía (E01),
+// Control: PI de presión sobre la bomba líder; la segunda entra solo en las
+// puntas (la líder a 60 Hz sin alcanzar la consigna) y sale cuando sobra. Con
+// poco consumo (la líder bajo F_DORMIR) refuerza la presión y se duerme; al
+// dormirse alterna la líder, y si la líder pasa MARCHA_MAX_MS sin parar, le
+// pasa el trabajo a la otra (relevo), así las dos se gastan parejo. Fallas: cisterna vacía (E01),
 // transmisor abierto o sin respuesta (E02), bomba que no confirma marcha o
 // variador en falla (E1x/E2x: entra la otra bomba).
+//
+// JW Cloud (opcional): con el token del equipo en CLOUD_TOKEN, cada 10 s manda
+// presión, frecuencias y bombas en marcha, y cada alarma llega como aviso al
+// celular. Sin token no usa la red. Para probar con JW Cloud en la PC desde el
+// JWPLC Sim: CLOUD_SERVIDOR "192.168.250.1", CLOUD_PUERTO 8788, CLOUD_TLS false.
+
+#include <JWPLC_Cloud.h>
+
+const char CLOUD_TOKEN[] = "";
+const char CLOUD_SERVIDOR[] = "ota.jw-control.com";
+const uint16_t CLOUD_PUERTO = 443;
+const bool CLOUD_TLS = true;
 
 static const float CONSIGNA = 4.0;      // bar
 static const float DESPERTAR = 0.5;     // bar bajo la consigna
 static const float F_MIN = 25.0;        // Hz
+// Frecuencia de dormir: apenas sobre la que sostiene la consigna sin caudal
+// (curva de la bomba: 60 × √(4,0 / 7,0) ≈ 45,4 Hz). Bajo ella el consumo es
+// menor que unos 15 L/min. Se ajusta con la bomba real en la puesta en marcha.
+static const float F_DORMIR = 45.6;     // Hz
+static const float REFUERZO = 0.3;      // bar sobre la consigna antes de dormir
+static const uint32_t MARCHA_MAX_MS = 60UL * 60 * 1000;  // relevo de la líder
 static const float F_MAX = 60.0;        // Hz
 static const float KP = 10.0;           // Hz por bar
 static const float KI = 6.0;            // Hz por bar·s
@@ -50,6 +70,8 @@ static uint8_t ptSinRespuesta = 0;
 static float integral = 0;
 static float salidaPi = 0;
 static uint32_t dormirMs = 0, apoyoOnMs = 0, apoyoOffMs = 0;
+static bool reforzando = false;
+static uint32_t refuerzoMs = 0, liderMarchaMs = 0;
 static uint16_t regs[4];
 static uint16_t orden[2];
 static uint8_t paso = LEER_PT;
@@ -122,6 +144,7 @@ static void recibirModbus()
 static void cambiarLider(const char *motivo)
 {
     lider ^= 1;
+    liderMarchaMs = 0;
     Serial.printf("Bomba líder: B%u (%s)\n", lider + 1, motivo);
 }
 
@@ -146,9 +169,16 @@ static void controlar(uint32_t ahora, bool automatico, bool agua)
     }
     if (!automatico)
     {
-        // Apagado: se reponen las bombas bloqueadas y la alarma.
-        for (Bomba &b : bombas) b.bloqueada = false;
-        alarma("");
+        // Apagado: se repone la bomba bloqueada cuyo variador ya responde y sin
+        // falla. Si se repusiera sin mirar la causa, volvería a bloquearse en el
+        // ciclo siguiente y la alarma (y el aviso de JW Cloud) parpadearía.
+        bool queda = false;
+        for (Bomba &b : bombas)
+        {
+            if (b.bloqueada && b.falla == 0 && b.sinRespuesta < 5) b.bloqueada = false;
+            queda = queda || b.bloqueada;
+        }
+        if (!queda) alarma(agua ? "" : "E01");
     }
 
     const bool puede = automatico && agua && presionOk;
@@ -164,6 +194,7 @@ static void controlar(uint32_t ahora, bool automatico, bool agua)
     {
         dormido = true;
         apoyo = false;
+        reforzando = false;
         integral = 0;
     }
     else if (dormido)
@@ -178,7 +209,7 @@ static void controlar(uint32_t ahora, bool automatico, bool agua)
     else
     {
         // PI con anti-windup por recorte.
-        const float e = CONSIGNA - presion;
+        const float e = (reforzando ? CONSIGNA + REFUERZO : CONSIGNA) - presion;
         integral += KI * e * dt;
         if (integral > F_MAX) integral = F_MAX;
         if (integral < F_MIN) integral = F_MIN;
@@ -209,18 +240,37 @@ static void controlar(uint32_t ahora, bool automatico, bool agua)
         else apoyoOffMs = 0;
         if (apoyo && A.bloqueada) apoyo = false;
 
-        // A dormir: poco consumo (mínima frecuencia) y la presión en consigna.
-        if (!apoyo && salidaPi <= F_MIN + 0.5 && presion >= CONSIGNA - 0.1)
+        // A dormir: poco consumo (la líder bajo F_DORMIR) y la presión en
+        // consigna. Antes sube REFUERZO para que el sueño dure más.
+        if (!reforzando)
         {
-            if ((dormirMs += CICLO_MS) > 6000)
+            if (!apoyo && salidaPi <= F_DORMIR && presion >= CONSIGNA - 0.1)
             {
-                dormido = true;
-                dormirMs = 0;
-                Serial.printf("Duerme con %.2f bar\n", presion);
-                cambiarLider("alternancia");
+                if ((dormirMs += CICLO_MS) > 8000)
+                {
+                    reforzando = true;
+                    refuerzoMs = 0;
+                    if (integral < F_DORMIR + 2) integral = F_DORMIR + 2;  // que la bomba empuje
+                    dormirMs = 0;
+                }
             }
+            else dormirMs = 0;
         }
-        else dormirMs = 0;
+        else if (apoyo || salidaPi >= F_MAX - 0.5 || (refuerzoMs += CICLO_MS) > 15000)
+        {
+            reforzando = false;  // no llega al refuerzo: hay consumo, sigue regulando
+        }
+        else if (presion >= CONSIGNA + REFUERZO - 0.05)
+        {
+            reforzando = false;
+            dormido = true;
+            Serial.printf("Duerme con %.2f bar\n", presion);
+            cambiarLider("alternancia");
+        }
+
+        // Relevo: la líder no trabaja más de MARCHA_MAX_MS seguidos si la otra está libre.
+        if (!dormido && !apoyo && !A.bloqueada && (liderMarchaMs += CICLO_MS) > MARCHA_MAX_MS)
+            cambiarLider("relevo por tiempo de marcha");
     }
 
     Bomba &L2 = bombas[lider];
@@ -234,6 +284,42 @@ static void controlar(uint32_t ahora, bool automatico, bool agua)
     digitalWrite(Q0_1, codigo[0] != 0 && (ahora / 500) % 2);
 }
 
+static void iniciarCloud()
+{
+    if (CLOUD_TOKEN[0] == 0) return;
+    JWPLC_Cloud.setServer(CLOUD_SERVIDOR, CLOUD_PUERTO, CLOUD_TLS);
+    JWPLC_Cloud.setProgram("Bombeo de edificio");
+    JWPLC_Cloud.addNumber("p", "Presión", "bar", 2, 0, 6);
+    JWPLC_Cloud.addNumber("sp", "Consigna", "bar", 1);
+    JWPLC_Cloud.addNumber("f1", "Frecuencia B1", "Hz", 1, 0, 60);
+    JWPLC_Cloud.addNumber("f2", "Frecuencia B2", "Hz", 1, 0, 60);
+    JWPLC_Cloud.addBool("b1", "Bomba 1");
+    JWPLC_Cloud.addBool("b2", "Bomba 2");
+    JWPLC_Cloud.addBool("auto", "Automático");
+    JWPLC_Cloud.addAlarm("E01", "Cisterna vacía");
+    JWPLC_Cloud.addAlarm("E02", "Transmisor de presión sin señal");
+    JWPLC_Cloud.addAlarm("E1", "Falla de la bomba 1");
+    JWPLC_Cloud.addAlarm("E2", "Falla de la bomba 2");
+    JWPLC_Cloud.begin(CLOUD_TOKEN);
+}
+
+// Solo guarda los valores: el envío lo hace JWPLC_Cloud en otra tarea.
+static void publicarCloud(bool automatico, bool agua)
+{
+    if (CLOUD_TOKEN[0] == 0) return;
+    if (presionOk) JWPLC_Cloud.set("p", presion);
+    JWPLC_Cloud.set("sp", CONSIGNA);
+    JWPLC_Cloud.set("f1", bombas[0].hzSalida);
+    JWPLC_Cloud.set("f2", bombas[1].hzSalida);
+    JWPLC_Cloud.set("b1", enMarcha(bombas[0]));
+    JWPLC_Cloud.set("b2", enMarcha(bombas[1]));
+    JWPLC_Cloud.set("auto", automatico);
+    JWPLC_Cloud.alarm("E01", !agua);
+    JWPLC_Cloud.alarm("E02", automatico && !presionOk);
+    JWPLC_Cloud.alarm("E1", bombas[0].bloqueada);
+    JWPLC_Cloud.alarm("E2", bombas[1].bloqueada);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -241,6 +327,7 @@ void setup()
     JWPLC_Display.setErrCode("");
     if (!JWPLC_ModbusRTU.begin(247, 9600, SERIAL_8N1)) Serial.println("Modbus: begin falló");
     Serial.println("Bombeo de edificio a presión constante: consigna 4,0 bar");
+    iniciarCloud();
 }
 
 void loop()
@@ -254,6 +341,7 @@ void loop()
     {
         ultimoCiclo = ahora;
         controlar(ahora, digitalRead(I0_1), digitalRead(I0_0));
+        publicarCloud(digitalRead(I0_1), digitalRead(I0_0));
     }
     if (ahora - ultimoLog >= 2000)
     {

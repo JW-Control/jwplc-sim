@@ -46,8 +46,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 240,
-        "y": 0
+        "x": 640,
+        "y": 480
       },
       {
         "id": "PS1",
@@ -55,14 +55,25 @@
         "params": {
           "model": "MDR-60"
         },
-        "x": 0,
+        "x": 440,
         "y": 0
       },
       {
         "id": "L1",
         "type": "jwsim/power-230vac",
         "x": 0,
-        "y": 440
+        "y": 0
+      },
+      {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 220,
+        "y": 0
       },
       {
         "id": "S1",
@@ -70,8 +81,8 @@
         "params": {
           "label": "Habilitar"
         },
-        "x": 760,
-        "y": 0
+        "x": 1960,
+        "y": 120
       },
       {
         "id": "B1",
@@ -82,8 +93,8 @@
           "min": 0.3,
           "max": 1
         },
-        "x": 960,
-        "y": 0
+        "x": 640,
+        "y": 100
       },
       {
         "id": "B2",
@@ -94,20 +105,20 @@
           "min": 0.8,
           "max": 1
         },
-        "x": 960,
-        "y": 300
+        "x": 1300,
+        "y": 100
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 1640,
-        "y": 0
+        "x": 640,
+        "y": 1180
       },
       {
         "id": "Y1",
         "type": "jwsim/water-valve",
-        "x": 1880,
-        "y": 0
+        "x": 920,
+        "y": 1180
       },
       {
         "id": "H1",
@@ -116,14 +127,14 @@
           "color": "rojo",
           "label": "Nivel bajo"
         },
-        "x": 2040,
-        "y": 0
+        "x": 1080,
+        "y": 1180
       },
       {
         "id": "M1",
         "type": "jwsim/motor",
-        "x": 1640,
-        "y": 420
+        "x": 660,
+        "y": 1660
       },
       {
         "id": "T1",
@@ -140,8 +151,8 @@
           "nivel0": 10,
           "pasoMs": 100
         },
-        "x": 1880,
-        "y": 420
+        "x": 2240,
+        "y": 0
       }
     ],
     "wiring": [
@@ -159,7 +170,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S1.13"
+        "to": "S1.13",
+        "ref": true
       },
       {
         "from": "S1.14",
@@ -179,11 +191,13 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "B2.BN"
+        "to": "B2.BN",
+        "ref": true
       },
       {
         "from": "B2.BU",
-        "to": "PS1.-V1"
+        "to": "PS1.-V1",
+        "ref": true
       },
       {
         "from": "B2.BK",
@@ -199,7 +213,8 @@
       },
       {
         "from": "KM1.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V2",
@@ -211,7 +226,8 @@
       },
       {
         "from": "Y1.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V2",
@@ -223,11 +239,13 @@
       },
       {
         "from": "H1.X2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "L1.L",
-        "to": "KM1.1"
+        "to": "KM1.1",
+        "ref": true
       },
       {
         "from": "KM1.2",
@@ -235,7 +253,24 @@
       },
       {
         "from": "M1.U2",
-        "to": "L1.N"
+        "to": "L1.N",
+        "ref": true
+      },
+      {
+        "from": "L1.L",
+        "to": "Q1.1"
+      },
+      {
+        "from": "L1.N",
+        "to": "Q1.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N"
       }
     ]
   }

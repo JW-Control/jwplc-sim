@@ -541,6 +541,7 @@ int run_port(jwsim::boards::JwplcBasic &board, const std::function<RestartInfo()
   Clock::time_point last_beat = Clock::now();
   Clock::time_point last_save = Clock::now();
   bool quit = false;
+  bool power_cut = false;   // {"type":"power","on":0}: la escena cortó los 24 VDC
 
   // horizon: vaciado previo a un horizonte de la escena. A máxima velocidad
   // hay miles por segundo de pared; el estado y la pantalla, que la escena no
@@ -762,6 +763,9 @@ int run_port(jwsim::boards::JwplcBasic &board, const std::function<RestartInfo()
     } else if (type == "debug") {
       // La interfaz adjuntó (1) o soltó (0) el depurador.
       jwsim_watchdog_hold(f.count("attached") && f.at("attached") == "1");
+    } else if (type == "power") {
+      // La escena cortó los 24 VDC del PLC: el ESP32 se apaga (ver abajo).
+      if (f.count("on") && f.at("on") == "0") power_cut = true;
     } else if (type == "quit") {
       quit = true;
     }
@@ -780,6 +784,18 @@ int run_port(jwsim::boards::JwplcBasic &board, const std::function<RestartInfo()
       for (const auto &f : batch) handle(f);
     }
     if (quit) break;
+    if (power_cut) {
+      // Corte de alimentación: como un reinicio, pero el proceso nuevo lo
+      // lanza la interfaz cuando vuelven los 24 VDC (--boot-at, --cold: arranque
+      // en frío, sin el estado tibio de la placa). FRAM, NVS y RTC quedan.
+      flush(true);
+      jwsim_request_restart();
+      const RestartInfo info = restart();
+      send_json(hash_json("restart") + ",\"boot_ns\":" + std::to_string(jwsim_boot_ns()) + ",\"resume\":" +
+                quoted(info.resume) + ",\"state\":" + quoted(info.state_dir) + ",\"state_temp\":" +
+                (info.state_temp ? "true" : "false") + ",\"cold\":true}");
+      return kRestartExitCode;
+    }
     if (!running || (scene_on && scene_wait)) {
       flush(false);
       continue;

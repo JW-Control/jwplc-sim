@@ -14,6 +14,7 @@ import { EventEmitter } from "node:events";
 
 import { watchedSignals } from "../../cli/lib/cosim.mjs";
 import { ModbusLink, uartRxMessage } from "../../scene/modbus.mjs";
+import { VirtualNet } from "../../scene/network.mjs";
 
 /** Instantánea de la escena para la interfaz (sin bigint). */
 export function wireSnapshot(snap) {
@@ -38,12 +39,13 @@ export class SceneSession extends EventEmitter {
   #speed = 1;
   #running = false;   // horizonte pedido y sin respuesta del runner
   #yielded = false;
+  #off = null;        // PLC sin 24 VDC: temporizador que avanza la escena sola
 
   /**
    * @param {import("./sim-port.mjs").RunnerProcess} runner
    * @param {import("../../scene/scene.mjs").Scene} scene
    */
-  constructor(runner, scene, { stepNs = 10_000_000n, snapshotMs = 40 } = {}) {
+  constructor(runner, scene, { stepNs = 10_000_000n, snapshotMs = 40, hostNet = false } = {}) {
     super();
     this.runner = runner;
     this.scene = scene;
@@ -52,8 +54,74 @@ export class SceneSession extends EventEmitter {
     this.watch = watchedSignals(scene);
     // Esclavos Modbus de la escena en el bus RS-485 (G9, emulación de planta).
     this.link = scene.hasModbus() ? new ModbusLink(scene) : null;
+    // Red Ethernet de la escena (HMI, E/S remotas TCP). hostNet: el puente
+    // de la PC (app/lib/net-bridge.mjs) ya entrega DHCP y lo demás.
+    this.vnet = scene.hasNetwork() ? new VirtualNet(scene, { send: (m) => runner.send(m), dhcp: !hostNet }) : null;
     this.onMessage = (m) => this.#onMessage(m);
     runner.on("message", this.onMessage);
+    // Alimentación del PLC: con 24VDC/M0 cableados, sin tensión el ESP32 se
+    // apaga (el runner termina) y la escena sigue sola hasta que vuelve.
+    this.plc = [...scene.devices.values()].find((d) => d.def.type === "jwsim/jwplc-basic" && d.params?.requirePower !== false && (d.wired.has("24VDC") || d.wired.has("M0")))?.id ?? null;
+    this.onPowerOff = () => this.#startOff();
+    if (typeof runner.powerOff === "function") runner.on("poweroff", this.onPowerOff);
+  }
+
+  /** false si el PLC tiene la alimentación cableada y le faltan los 24 VDC. */
+  plcPowered() {
+    return !this.plc || this.scene.output(this.plc, "powered") !== false;
+  }
+
+  /** Tras un horizonte: si el PLC se quedó sin 24 VDC, se apaga. */
+  #checkPower() {
+    if (typeof this.runner.powerOff !== "function" || this.plcPowered()) return false;
+    this.runner.powerOff();
+    return true;
+  }
+
+  #startOff() {
+    clearInterval(this.#off);
+    this.#running = false;
+    this.#snapshot(true);
+    // Sin firmware no hay horizontes: la escena avanza con el reloj de pared
+    // (a la velocidad pedida; en pausa no avanza).
+    const TICK_MS = 20;
+    this.#off = setInterval(() => {
+      if (this.runner.lastRun?.type === "pause") return;
+      const k = this.#speed > 0 ? this.#speed : 50;
+      const at = this.scene.t + BigInt(Math.round(TICK_MS * 1e6 * k));
+      try {
+        this.scene.advanceTo(at);
+        this.#applyOps(at);
+        this.scene.takeInputChanges();
+      } catch (err) {
+        this.emit("error", err);
+      }
+      this.#snapshot();
+      if (this.plcPowered()) {
+        clearInterval(this.#off);
+        this.#off = null;
+        this.#poweringOn = true;
+        this.runner.powerOn(this.scene.t);
+      }
+    }, TICK_MS);
+  }
+  #poweringOn = false;
+
+  #applyOps(at) {
+    const ops = this.#queue.splice(0);
+    for (const op of ops) {
+      try {
+        if (op.rearm) this.scene.rearm(at);
+        else if (op.inject) this.scene.inject(op.inject, at);
+        else if (op.clear) this.scene.clearFault(op.clear, at);
+        else if (op.lockout !== undefined) this.scene.lockout(op.lockout, at);
+        else if (op.touch) this.scene.touch(op.touch, at);
+        else this.scene.act(op.device, op.action, op.value, at);
+      } catch (err) {
+        this.emit("error", err);
+      }
+    }
+    return ops;
   }
 
   /** Velocidad pedida al runner (0 = la máxima): fija el largo de los horizontes. */
@@ -85,6 +153,11 @@ export class SceneSession extends EventEmitter {
     this.#enqueue({ clear: key });
   }
 
+  /** Una persona toca la carcasa de un equipo (falla de aislamiento sin tierra). */
+  touch(id) {
+    this.#enqueue({ touch: id });
+  }
+
   /** Bloqueo y etiquetado (modo Diagnóstico): ninguna fuente da tensión mientras dure. */
   lockout(on) {
     this.#enqueue({ lockout: !!on });
@@ -102,7 +175,10 @@ export class SceneSession extends EventEmitter {
 
   stop() {
     this.runner.off("message", this.onMessage);
+    this.runner.off?.("poweroff", this.onPowerOff);
     clearTimeout(this.#timer);
+    clearInterval(this.#off);
+    this.#off = null;
   }
 
   #send(changes, at) {
@@ -135,6 +211,13 @@ export class SceneSession extends EventEmitter {
   }
 
   #onMessage(m) {
+    if (m.type === "net") {
+      if (this.vnet?.claims(m)) {
+        this.vnet.onNet(m, m.t_ns !== undefined ? BigInt(m.t_ns) : this.scene.t);
+        this.#snapshot();
+      }
+      return;
+    }
     if (m.type === "hello") {
       const t = BigInt(m.t_ns);
       const levels = Object.fromEntries((m.signals ?? []).filter(([n]) => this.watch.includes(n)));
@@ -143,13 +226,21 @@ export class SceneSession extends EventEmitter {
         this.#started = true;
         this.runner.send({ type: "scene", on: 1, watch: this.watch.join(",") });
         if (this.link) this.runner.send({ type: "rs485", port: 2, on: 1 });
+        if (this.vnet) this.runner.send({ type: "net", on: 1 });
         this.#send(this.scene.boardInputs(), t);
         this.scene.takeInputChanges();
-        this.#next();
+        // Arranca sin 24 VDC (p. ej. la red ya estaba baja): se apaga enseguida.
+        if (!this.#checkPower()) this.#next();
       } else {
         // Reinicio (esp_restart): el proceso nuevo recibe todas las entradas.
         if (this.link) this.runner.send({ type: "rs485", port: 2, on: 1 });
         this.#send(this.scene.boardInputs(), t);
+        // Vuelta de los 24 VDC: el horizonte anterior se descartó.
+        if (this.#poweringOn) {
+          this.#poweringOn = false;
+          this.scene.takeInputChanges();
+          this.#next();
+        }
       }
       this.#snapshot(true);
       return;
@@ -163,21 +254,15 @@ export class SceneSession extends EventEmitter {
     const at = BigInt(m.t_ns);
     if (m.reason === "output") this.scene.setSignals(Object.fromEntries(m.changes), at);
     else this.scene.advanceTo(at);
-    const ops = this.#queue.splice(0);
-    for (const op of ops) {
-      try {
-        if (op.rearm) this.scene.rearm(at);
-        else if (op.inject) this.scene.inject(op.inject, at);
-        else if (op.clear) this.scene.clearFault(op.clear, at);
-        else if (op.lockout !== undefined) this.scene.lockout(op.lockout, at);
-        else this.scene.act(op.device, op.action, op.value, at);
-      } catch (err) {
-        this.emit("error", err);
-      }
+    const ops = this.#applyOps(at);
+    if (this.#checkPower()) {
+      this.#snapshot(true);
+      return;
     }
     this.#send(this.scene.takeInputChanges(), at);
     const reply = this.link?.poll(at) ?? [];
     if (reply.length) this.runner.send(uartRxMessage(2, reply));
+    this.vnet?.tick(at);
     this.#snapshot(ops.length > 0);
     this.#next();
   }

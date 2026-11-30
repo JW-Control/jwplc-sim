@@ -9,7 +9,9 @@
 // magnéticos de cilindro, montados sobre el tubo en su extremo.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { setupCaminar } from "./scene3d-caminar.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { buildPiece, footprint, gridAlign, setupArmar } from "./scene3d-armar.js";
 
 const COL = {
@@ -20,12 +22,84 @@ const COL = {
 const CYLINDERS = new Set(["jwsim/solenoid-valve", "jwsim/solenoid-valve-2"]);
 const AIR = new Set(["jwsim/compressor", "jwsim/service-unit"]);
 const CONVEYORS = new Set(["jwsim/conveyor", "jwsim/conveyor-physics"]);
-const PLANT = new Set([...CONVEYORS, "jwsim/tank", "jwsim/door", "jwsim/solenoid-valve", "jwsim/solenoid-valve-2", "jwsim/building-water", "jwsim/lift", "jwsim/sand-filter", "jwsim/chlorinator", ...AIR]);
+const FLOW = new Set(["jwsim/feeder", "jwsim/bin"]);
+const PLANT = new Set([...CONVEYORS, ...FLOW, "jwsim/tank", "jwsim/door", "jwsim/solenoid-valve", "jwsim/solenoid-valve-2", "jwsim/building-water", "jwsim/lift", "jwsim/sand-filter", "jwsim/chlorinator", ...AIR]);
 const SENSORS = new Set(["jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-cylinder", "jwsim/sensor-capacitive", "jwsim/float-switch"]);
 /** Equipo.salida que acciona un sensor (el magnético de cilindro lo arma con su cilindro). */
 const sourceOf = (s) => (s.type === "jwsim/sensor-cylinder" ? (s.params?.cylinder ? `${s.params.cylinder}.position` : "") : String(s.params?.source ?? ""));
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.15, ...extra });
-const box = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+// Cajas con bisel: el filo recto de BoxGeometry se ve «de juguete». Un chaflán
+// de 1 segmento (108 triángulos) en las cajas de más de 6 cm; las láminas y
+// los perfiles delgados quedan rectos.
+const box = (w, h, d, m) => {
+  const t = Math.min(w, h, d);
+  if (t < 0.06) return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  return new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 1, Math.min(0.018, t * 0.12)), m);
+};
+/**
+ * Texturas livianas pintadas en canvas (una imagen por tipo, compartida):
+ * concreto con poro, baldosa de azotea y metal cepillado. tex(kind, rx, ry)
+ * devuelve un clon con su repetición (mismo lienzo, sin costo extra).
+ */
+const TEX_IMG = {};
+function texImage(kind) {
+  if (TEX_IMG[kind]) return TEX_IMG[kind];
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  if (kind === "concreto" || kind === "baldosa") {
+    g.fillStyle = "#e6e6e6";
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2600; i++) {
+      const v = 200 + Math.floor(rnd() * 55);
+      g.fillStyle = `rgba(${v},${v},${v},0.55)`;
+      g.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2.5, 1 + rnd() * 2.5);
+    }
+    for (let i = 0; i < 260; i++) {
+      g.fillStyle = `rgba(120,120,120,${0.12 + rnd() * 0.18})`;
+      g.fillRect(rnd() * 256, rnd() * 256, 1, 1);
+    }
+    if (kind === "baldosa") {
+      g.strokeStyle = "rgba(110,110,110,0.55)";
+      g.lineWidth = 2;
+      for (const k of [0, 128]) {
+        g.beginPath();
+        g.moveTo(k + 1, 0);
+        g.lineTo(k + 1, 256);
+        g.moveTo(0, k + 1);
+        g.lineTo(256, k + 1);
+        g.stroke();
+      }
+    }
+  } else if (kind === "cepillado") {
+    g.fillStyle = "#d8d8d8";
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 700; i++) {
+      const v = 170 + Math.floor(rnd() * 85);
+      g.strokeStyle = `rgba(${v},${v},${v},0.5)`;
+      g.lineWidth = 0.6 + rnd();
+      const x = rnd() * 256;
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x + (rnd() - 0.5) * 3, 256);
+      g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  TEX_IMG[kind] = t;
+  return t;
+}
+function tex(kind, rx = 1, ry = 1) {
+  const t = texImage(kind).clone();
+  t.repeat.set(rx, ry);
+  t.needsUpdate = true;
+  return t;
+}
 const cyl = (r, h, m, seg = 24) => new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), m);
 
 /** Texto en un plano siempre de frente (rótulo del equipo). */
@@ -33,10 +107,10 @@ const cyl = (r, h, m, seg = 24) => new THREE.Mesh(new THREE.CylinderGeometry(r, 
 // importar la distancia ni el equipo, y su ancho sigue al texto. Lienzo a 2×
 // con mipmaps: nítido al acercar y sin parpadeo al alejar. Se ocultan todos
 // juntos con el botón «Etiquetas» (V.labelsOn).
-const LABEL_H = 0.03; // alto en pantalla: fracción de tan(fov/2) (≈ 3 % del alto de la vista)
+const LABEL_H = 0.027; // alto en pantalla: fracción de tan(fov/2) (≈ 3 % del alto de la vista)
 function label(text) {
   const H = 128;
-  const font = "600 64px 'Segoe UI', system-ui, sans-serif";
+  const font = "500 60px 'Segoe UI', system-ui, sans-serif";
   const c = document.createElement("canvas");
   let g = c.getContext("2d");
   g.font = font;
@@ -44,12 +118,13 @@ function label(text) {
   c.width = W;
   c.height = H;
   g = c.getContext("2d");
-  g.fillStyle = "rgba(17,21,26,0.82)";
+  // Liviano: fondo translúcido y filo tenue (el verde JW queda para lo activo).
+  g.fillStyle = "rgba(20,24,29,0.58)";
   g.beginPath();
-  g.roundRect(2, 14, W - 4, H - 28, 26);
+  g.roundRect(2, 18, W - 4, H - 36, 30);
   g.fill();
-  g.strokeStyle = "rgba(46,160,67,0.9)"; // filo verde JW
-  g.lineWidth = 4;
+  g.strokeStyle = "rgba(255,255,255,0.16)";
+  g.lineWidth = 2;
   g.stroke();
   g.fillStyle = "#f3f6f9";
   g.font = font;
@@ -174,7 +249,160 @@ function buildConveyor(p) {
   }
   const pieces = new THREE.Group();
   g.add(pieces);
-  return { group: g, belt: tex, rollers, pieces, L, W, len: Number(p.pieza ?? 0.2), sA: Number(p.sensorA ?? 0.4), sB: Number(p.sensorB ?? 1.7), size: [L, W] };
+  // Tope: lámina que sube entre los rodillos en su punto (cilindro debajo).
+  let blade = null;
+  if (p.tope) {
+    const xT = Number(p.puntoTope ?? 1);
+    blade = box(0.02, 0.14, W - 0.04, mat(0xd9a92a, { metalness: 0.3 }));
+    blade.position.set(xT + 0.01, 0.62, 0);
+    const body = cyl(0.035, 0.32, mat(COL.rod, { metalness: 0.6 }), 16);
+    body.position.set(xT + 0.01, 0.4, 0);
+    g.add(blade, body);
+  }
+  // Desviador: cilindro al costado (-Z) con una paleta que barre la banda hacia +Z.
+  let paddle = null;
+  if (p.desvio) {
+    const xD = Number(p.puntoDesvio ?? 1.4);
+    const body = cyl(0.04, 0.42, mat(COL.rod, { metalness: 0.6 }), 16);
+    body.rotation.x = Math.PI / 2;
+    body.position.set(xD, 0.85, -W / 2 - 0.3);
+    const bracket = box(0.08, 0.2, 0.06, mat(COL.frame));
+    bracket.position.set(xD, 0.76, -W / 2 - 0.1);
+    paddle = new THREE.Group();
+    const plate = box(Number(p.pieza ?? 0.2) * 1.3, 0.12, 0.02, mat(0xd9a92a, { metalness: 0.3 }));
+    const rod = cyl(0.012, 0.5, mat(0xdfe3e8, { metalness: 0.8 }), 10);
+    rod.rotation.x = Math.PI / 2;
+    rod.position.z = -0.25;
+    paddle.add(plate, rod);
+    paddle.position.set(xD, 0.81, -W / 2 + 0.02);
+    // Rampa de salida al otro lado (+Z), hacia lo que recibe las desviadas.
+    const ramp = box(Number(p.pieza ?? 0.2) * 1.5, 0.02, 0.32, mat(COL.roller, { metalness: 0.5 }));
+    ramp.position.set(xD, 0.62, W / 2 + 0.18);
+    ramp.rotation.x = 0.45;
+    g.add(body, bracket, paddle, ramp);
+  }
+  return { group: g, belt: tex, rollers, pieces, blade, paddle, L, W, len: Number(p.pieza ?? 0.2), sA: Number(p.sensorA ?? 0.4), sB: Number(p.sensorB ?? 1.7), size: [L, W] };
+}
+
+// ---- Alimentador y caja de llegada (como el generador y el retiro de cajas
+// de Open Industry Project). Huella de 0,5 × 0,5 m: entran justas en una
+// celda de la rejilla. El alimentador entrega por su borde +X (x = 0,5) y la
+// caja recibe en su centro (x = 0,25): Armar las une a la cinta por lugar.
+const FLOW_W = 0.5;
+/** Fotocelda pequeña en ménsula (lleno/vacío del alimentador y de la caja). */
+function flowEye(x, y, z) {
+  const b = new THREE.Group();
+  const body = box(0.05, 0.08, 0.045, mat(0x2b2f36));
+  const lens = box(0.006, 0.025, 0.025, mat(0xd23c3c, { emissive: 0x5a0d0d }));
+  lens.position.x = -0.028;
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 8), mat(COL.off, { emissive: 0x000000 }));
+  led.position.set(0, 0.045, 0);
+  b.add(body, lens, led);
+  b.userData.lamp = led;
+  b.position.set(x, y, z);
+  return b;
+}
+function buildFeeder() {
+  const g = new THREE.Group();
+  const frame = mat(COL.frame);
+  const w = FLOW_W;
+  // Mesa con patas y una rampa que baja a la altura de la banda.
+  for (const x of [0.05, w - 0.05]) {
+    for (const z of [-0.2, 0.2]) {
+      const leg = box(0.05, 0.8, 0.05, frame);
+      leg.position.set(x, 0.4, z);
+      g.add(leg);
+    }
+  }
+  const top = box(w, 0.04, 0.46, mat(COL.roller, { metalness: 0.4 }));
+  top.position.set(w / 2, 0.82, 0);
+  g.add(top);
+  const ramp = box(0.2, 0.02, 0.4, mat(COL.roller, { metalness: 0.5 }));
+  ramp.position.set(w - 0.02, 0.79, 0);
+  ramp.rotation.z = -0.35;
+  g.add(ramp);
+  // Cargador: cuatro guías verticales con las piezas apiladas dentro.
+  const S = 0.28;
+  for (const x of [w / 2 - S / 2, w / 2 + S / 2]) {
+    for (const z of [-S / 2, S / 2]) {
+      const post = box(0.025, 0.9, 0.025, frame);
+      post.position.set(x, 0.84 + 0.45, z);
+      g.add(post);
+    }
+  }
+  const stack = new THREE.Group();
+  const pm = mat(COL.piece);
+  for (let i = 0; i < 6; i++) {
+    const b = box(0.2, 0.14, 0.2, pm);
+    b.position.set(w / 2, 0.84 + 0.075 + i * 0.145, 0);
+    stack.add(b);
+  }
+  g.add(stack);
+  // Piloto: verde entregando, ámbar sin piezas.
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 12), mat(COL.off, { emissive: 0x000000 }));
+  lamp.position.set(w / 2, 1.78, 0);
+  g.add(lamp);
+  return {
+    group: g, size: [w, 0.5], lamp,
+    sensor: () => flowEye(w / 2 + S / 2 + 0.05, 0.95, 0),
+    update(o) {
+      const q = Number(o.quedan ?? -1);
+      const n = q < 0 ? 6 : Math.min(6, q);
+      stack.children.forEach((b, i) => { b.visible = i < n; });
+      const c = o.vacio ? COL.warn : o.activo ? COL.on : COL.off;
+      lamp.material.color.setHex(c);
+      lamp.material.emissive.setHex(c === COL.off ? 0x000000 : c);
+      lamp.material.emissiveIntensity = 0.6;
+    },
+  };
+}
+
+function buildBin(p) {
+  const g = new THREE.Group();
+  const w = FLOW_W;
+  const H = 0.4;
+  const wall = mat(0x3d6585, { roughness: 0.7 });
+  // Caja plástica abierta (cuatro paredes y fondo) sobre una tarima.
+  const pallet = box(w, 0.1, w, mat(0x9a7b52, { roughness: 0.9 }));
+  pallet.position.set(w / 2, 0.05, 0);
+  g.add(pallet);
+  const floor = box(w - 0.04, 0.03, w - 0.04, wall);
+  floor.position.set(w / 2, 0.115, 0);
+  g.add(floor);
+  for (const [x, z, a, b] of [[0.02, 0, 0.03, w - 0.04], [w - 0.02, 0, 0.03, w - 0.04], [w / 2, -w / 2 + 0.02, w - 0.04, 0.03], [w / 2, w / 2 - 0.02, w - 0.04, 0.03]]) {
+    const m = box(a, H, b, wall);
+    m.position.set(x, 0.1 + H / 2, z);
+    g.add(m);
+  }
+  // Borde: ámbar cuando está llena.
+  const rimM = mat(COL.off);
+  for (const [x, z, a, d] of [[0.02, 0, 0.045, w], [w - 0.02, 0, 0.045, w], [w / 2, -w / 2 + 0.02, w, 0.045], [w / 2, w / 2 - 0.02, w, 0.045]]) {
+    const r = box(a, 0.025, d, rimM);
+    r.position.set(x, 0.1 + H + 0.012, z);
+    g.add(r);
+  }
+  // Piezas dentro: hasta 8, en dos capas de 2 × 2.
+  const pieces = new THREE.Group();
+  const pm = mat(COL.piece);
+  for (let i = 0; i < 8; i++) {
+    const b = box(0.18, 0.13, 0.18, pm);
+    const k = i % 4;
+    b.position.set(w / 2 + (k % 2 ? 0.1 : -0.1), 0.13 + 0.07 + Math.floor(i / 4) * 0.14, k < 2 ? -0.1 : 0.1);
+    b.rotation.y = (i * 0.37) % 0.5;
+    pieces.add(b);
+  }
+  g.add(pieces);
+  const cap = Math.max(0, Number(p.capacidad ?? 10));
+  return {
+    group: g, size: [w, w],
+    sensor: () => flowEye(w + 0.05, 0.1 + H + 0.06, 0),
+    update(o) {
+      const n = Number(o.piezas ?? 0);
+      const show = cap > 0 ? Math.ceil((Math.min(n, cap) / cap) * 8) : Math.min(8, n);
+      pieces.children.forEach((b, i) => { b.visible = i < show; });
+      rimM.color.setHex(o.llena ? COL.warn : COL.off);
+    },
+  };
 }
 
 // ---- Cinta con física (planta 3D, etapa 1). Formas propias con las medidas
@@ -403,7 +631,7 @@ function buildTank(p, spec) {
     lid.position.y = H + 0.26;
     const hatch = cyl(R * 0.4, 0.05, mat(0x3a4048, { metalness: 0.4 }), 32);
     hatch.position.y = H + 0.34;
-    const pad = box(2 * R + 0.3, 0.12, 2 * R + 0.3, mat(0xa9adb2, { roughness: 0.95, metalness: 0 }));
+    const pad = box(2 * R + 0.3, 0.12, 2 * R + 0.3, mat(0xa9adb2, { roughness: 0.95, metalness: 0, map: tex("concreto", 1.5, 1.5) }));
     pad.position.y = 0.06;
     base.position.y = 0.14;
     base.scale.y = 0.6;
@@ -444,7 +672,7 @@ function buildTank(p, spec) {
   impeller.add(hub, key);
   holder.add(impeller);
   const zd = pz - 0.16 * 0.85;
-  const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
+  const pipeM = mat(0x3d6585, { metalness: 0.3 });
   const pipe = run([[px, ep.dischargeY * 0.85, zd], [px, H + 0.35, zd], [R * 0.55, H + 0.35, zd], [R * 0.55, H + 0.15, zd]], 0.035, pipeM);
   const pipeTop = checkValve(0.035);
   pipeTop.position.set(px, 0.75, zd);
@@ -452,7 +680,7 @@ function buildTank(p, spec) {
   g.add(shell, water, base, rim, ep.group, holder, pipe, pipeTop);
   // Radio de la pared a una altura relativa (0 = fondo, 1 = borde), para montar sensores.
   const wallR = (k) => rb + (R - rb) * Math.max(0, Math.min(1, k));
-  return { group: g, water, impeller, H, R, cone, wallR, size: [2 * R + 0.8, 2 * R] };
+  return { group: g, water, impeller, fan: ep.fan, H, R, cone, wallR, size: [2 * R + 0.8, 2 * R] };
 }
 
 function buildDoor(p) {
@@ -475,7 +703,7 @@ function buildDoor(p) {
   const ray = box(A - 0.12, 0.02, 0.02, new THREE.MeshBasicMaterial({ color: 0xff3b26, transparent: true, opacity: 0.8 }));
   ray.position.set(A / 2, 0.6, -0.2);
   const person = new THREE.Group();
-  const torso = cyl(0.18, 1.1, mat(0x3e7bd6), 16);
+  const torso = cyl(0.18, 1.1, mat(0x4a6f99), 16);
   torso.position.y = 0.95;
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), mat(COL.person));
   head.position.y = 1.65;
@@ -499,7 +727,7 @@ function buildCylinder(p) {
   c.position.y = 1.1 - CYL.K * y;
   const alu = mat(0xc9ced5, { metalness: 0.3, roughness: 0.45 });
   const dark = mat(0x23272d, { roughness: 0.5 });
-  const blue = mat(0x1f6fd1, { roughness: 0.45 });
+  const blue = mat(0x3a5f8f, { roughness: 0.45 });
   const steel = mat(0xd5dbe1, { metalness: 0.35, roughness: 0.3 });
   const chrome = mat(0xf2f4f6, { metalness: 0.45, roughness: 0.15 });
   // Panel ranurado (cubre el hueco hasta el equipo vecino) y su pie.
@@ -653,21 +881,56 @@ function slabTexture(p) {
 
 let SHADOW_TEX = null;
 /** Sombra de contacto horneada bajo cada equipo: un degradado radial sobre el piso. */
-function contactShadows(root) {
+/**
+ * Sombra de contacto: mancha oscura difusa con la forma de la huella
+ * (rectángulo con bordes muy suaves), compartida por todas. softShadow(w, d)
+ * devuelve el plano listo para poner a ras del piso o de la losa.
+ */
+function softShadowTex() {
   if (!SHADOW_TEX) {
     const c = document.createElement("canvas");
     c.width = c.height = 128;
     const g = c.getContext("2d");
-    const gr = g.createRadialGradient(64, 64, 8, 64, 64, 64);
-    gr.addColorStop(0, "rgba(0,0,0,0.26)");
-    gr.addColorStop(0.5, "rgba(0,0,0,0.14)");
-    gr.addColorStop(1, "rgba(0,0,0,0)");
-    g.fillStyle = gr;
-    g.fillRect(0, 0, 128, 128);
+    g.filter = "blur(14px)";
+    g.fillStyle = "rgba(0,0,0,0.42)";
+    g.beginPath();
+    g.roundRect(28, 28, 72, 72, 16);
+    g.fill();
     SHADOW_TEX = new THREE.CanvasTexture(c);
   }
+  return SHADOW_TEX;
+}
+let SHADOW_MAT = null;
+function softShadow(w, d, strength = 1) {
+  // Más tenue que antes: el sol ya proyecta sombras reales; esta solo asienta el equipo en la losa.
+  SHADOW_MAT ??= new THREE.MeshBasicMaterial({ map: softShadowTex(), transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  const m = strength === 1 ? SHADOW_MAT : SHADOW_MAT.clone();
+  if (strength !== 1) m.opacity = 0.6 * strength;
+  // La mancha ocupa el 56 % central del lienzo: se agranda para que el
+  // centro oscuro cubra la huella y el borde difuso la rodee.
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(w / 0.62 + 0.15, d / 0.62 + 0.15), m);
+  sh.rotation.x = -Math.PI / 2;
+  sh.userData.isShadow = true;
+  sh.renderOrder = -1;
+  return sh;
+}
+/** true si el objeto es solo tubos o cables (grupos hechos con run/flowRun). */
+function onlyRuns(obj) {
+  let any = false;
+  let other = false;
+  const walk = (o, inRun) => {
+    const r = inRun || !!o.userData?.isRun;
+    if (o.isMesh) {
+      if (r) any = true;
+      else other = true;
+    }
+    for (const c of o.children) walk(c, r);
+  };
+  walk(obj, false);
+  return any && !other;
+}
+function contactShadows(root) {
   const box3 = new THREE.Box3();
-  const sm = new THREE.MeshBasicMaterial({ map: SHADOW_TEX, transparent: true, depthWrite: false });
   for (const obj of [...root.children]) {
     if (obj.userData.isLabel || obj.userData.isShadow) continue;
     box3.setFromObject(obj, true);
@@ -675,16 +938,55 @@ function contactShadows(root) {
     const w = box3.max.x - box3.min.x;
     const d = box3.max.z - box3.min.z;
     const h = box3.max.y - box3.min.y;
-    // Tuberías y canalizaciones a ras de piso no proyectan sombra; equipos muy
-    // grandes (edificio) tampoco, para no oscurecer media escena.
-    if (!(w > 0.05 && d > 0.05) || h < 0.25 || w > 8 || d > 8) continue;
-    const sh = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.25 + 0.4, d * 1.25 + 0.4), sm);
-    sh.rotation.x = -Math.PI / 2;
+    // Tuberías y canalizaciones a ras de piso no proyectan sombra.
+    if (!(w > 0.05 && d > 0.05) || h < 0.25) continue;
+    // Recorridos largos y angostos (canalizaciones con soportes): la mancha
+    // sería una franja negra; los soportes ya proyectan la sombra del sol.
+    if (Math.max(w, d) / Math.min(w, d) > 5 && Math.min(w, d) < 1.2) continue;
+    // Solo tubos y cables (recorridos): su caja es casi toda aire.
+    if (onlyRuns(obj)) continue;
+    // Lo muy grande (el edificio) lleva una sombra más tenue, solo de borde.
+    const sh = softShadow(w, d, w > 8 || d > 8 ? 0.7 : 1);
     sh.position.set((box3.min.x + box3.max.x) / 2, 0.004, (box3.min.z + box3.max.z) / 2);
-    sh.userData.isShadow = true;
-    sh.renderOrder = -1;
     root.add(sh);
   }
+}
+
+/**
+ * Sombras del sol: los equipos las proyectan sobre la losa y entre ellos. El
+ * tablero solo las proyecta (por dentro se ve con la luz ambiente, sin la
+ * sombra de su propio techo). La cámara de sombra encuadra la planta.
+ */
+function sunShadows(root) {
+  const sun = V.sun;
+  if (!sun) return;
+  root.traverse((o) => {
+    if (!o.isMesh || o.userData.isLabel || o.userData.isShadow) return;
+    const m = o.material;
+    o.castShadow = !(m?.transparent && (m.opacity ?? 1) < 0.6);
+    o.receiveShadow = true;
+  });
+  V.panel?.group.traverse((o) => {
+    if (o.isMesh) o.receiveShadow = false;
+  });
+  const bb = new THREE.Box3();
+  for (const o of root.children) if (!o.userData.isLabel && !o.userData.isShadow) bb.expandByObject(o);
+  if (bb.isEmpty()) return;
+  const c = bb.getCenter(new THREE.Vector3());
+  const sz = bb.getSize(new THREE.Vector3());
+  const r = Math.min(30, Math.max(3, Math.hypot(sz.x, sz.z) / 2 + sz.y * 0.4 + 0.5));
+  const dir = V.sunDir;
+  sun.target.position.copy(c);
+  sun.position.copy(c).addScaledVector(dir, r * 2 + sz.y);
+  const cam = sun.shadow.camera;
+  cam.left = -r;
+  cam.right = r;
+  cam.top = r;
+  cam.bottom = -r;
+  cam.near = 0.1;
+  cam.far = r * 4 + sz.y * 2;
+  cam.updateProjectionMatrix();
+  sun.shadow.needsUpdate = true;
 }
 
 /**
@@ -700,6 +1002,65 @@ function normalizeLabels(root) {
     const [bw, bh] = o.userData.base;
     o.scale.set(bw / (Math.abs(ws.x) || 1), bh / (Math.abs(ws.y) || 1), 1);
   });
+}
+
+/**
+ * Modo «Presentación» (para mostrarle la planta a un cliente): la cámara gira
+ * despacio alrededor de la planta, sin rótulos ni botones, con la marca abajo.
+ * Cualquier clic, rueda o tecla lo termina.
+ */
+function setupShowcase(canvas) {
+  const host = canvas.parentElement;
+  const btn = document.createElement("button");
+  btn.id = "view3d-show";
+  btn.type = "button";
+  btn.className = "view3d-show";
+  btn.textContent = "▶ Presentación";
+  btn.title = "Presentación: la cámara recorre la planta sola, sin rótulos (clic o Esc para salir)";
+  btn.setAttribute("aria-pressed", "false");
+  const brand = document.createElement("div");
+  brand.className = "view3d-brand";
+  brand.hidden = true;
+  brand.innerHTML = `<b>JW CONTROL</b><span>JWPLC Sim · Planta 3D</span>`;
+  host.append(btn, brand);
+  let labelsBefore = true;
+  const set = (on) => {
+    if (on === !!V.showcase) return;
+    if (on && V.walk?.active) return;
+    V.showcase = on;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-pressed", String(on));
+    btn.textContent = on ? "■ Salir" : "▶ Presentación";
+    host.classList.toggle("showcase", on);
+    brand.hidden = !on;
+    if (on) {
+      labelsBefore = V.labelsOn;
+      setLabels(false);
+      V.armarUi?.setOn(false);
+      V.userMoved = true;
+      // Centro de la planta (o del tablero si es un banco de trabajo).
+      const bb = V.fitBox ?? new THREE.Box3().setFromObject(V.root);
+      if (!bb.isEmpty()) {
+        const c = bb.getCenter(new THREE.Vector3());
+        const sz = bb.getSize(new THREE.Vector3());
+        V.controls.target.set(c.x, V.focus ? V.focus - 0.4 : Math.min(c.y, Math.max(0.8, sz.y * 0.35)), c.z);
+      }
+    } else setLabels(labelsBefore);
+    V.controls.autoRotate = on;
+    V.controls.autoRotateSpeed = 0.55;
+    V.controls.update();
+  };
+  btn.addEventListener("click", () => set(!V.showcase));
+  const stop = () => V.showcase && set(false);
+  canvas.addEventListener("pointerdown", stop, { capture: true });
+  canvas.addEventListener("wheel", stop, { passive: true });
+  window.addEventListener("keydown", (e) => {
+    if (V.showcase && e.key === "Escape") {
+      set(false);
+      e.preventDefault();
+    }
+  });
+  V.setShowcase = set;
 }
 
 /** Muestra u oculta todos los rótulos de la planta. */
@@ -742,10 +1103,10 @@ function init() {
   const pal = (dark) =>
     dark
       ? { top: "#0b0e12", horizon: "#1d232b", fog: 0x1d232b, slab: "#2a2f36", joint: "rgba(0,0,0,0.35)", grain: 0.10, hemi: 0.55, sun: 1.1, env: 0.35 }
-      : { top: "#9fc0e3", horizon: "#e6edf4", fog: 0xe6edf4, slab: "#c9ccd0", joint: "rgba(70,75,82,0.35)", grain: 0.07, hemi: 0.9, sun: 2.2, env: 0.6 };
+      : { top: "#8db4de", horizon: "#e3eaf2", fog: 0xe3eaf2, slab: "#c3c6ca", joint: "rgba(70,75,82,0.35)", grain: 0.07, hemi: 0.45, sun: 2.8, env: 0.32 };
   const c0 = pal(isDark());
   V.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  V.renderer.toneMappingExposure = 0.95;
+  V.renderer.toneMappingExposure = 0.82;
   V.scene = new THREE.Scene();
   V.scene.background = skyTexture(c0);
   V.scene.fog = new THREE.Fog(c0.fog, 26, 70);
@@ -765,11 +1126,25 @@ function init() {
   const hemi = new THREE.HemisphereLight(0xe8f0fa, 0x3a3f46, c0.hemi);
   V.scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e2, c0.sun);
-  sun.position.set(6, 12, 8);
-  V.scene.add(sun);
+  // Sol de media mañana, adelante a la izquierda: ilumina el frente de los
+  // equipos y la sombra cae hacia atrás a la derecha, donde se ve.
+  V.sunDir = new THREE.Vector3(-5, 11, 7).normalize();
+  sun.position.copy(V.sunDir).multiplyScalar(14);
+  V.scene.add(sun, sun.target);
+  // Sombras del sol en tiempo real (suaves); si la vista no llega a 24 FPS se
+  // apagan junto con los reflejos (checkQuality).
+  V.renderer.shadowMap.enabled = true;
+  V.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3;
+  V.sun = sun;
   const floorMat = new THREE.MeshStandardMaterial({ map: slabTexture(c0), roughness: 0.92, metalness: 0 });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), floorMat);
   floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
   V.scene.add(floor);
   const apply3dTheme = (dark) => {
     const p = pal(dark);
@@ -795,7 +1170,9 @@ function init() {
   setLabels(V.labelsOn);
   new ResizeObserver(resize).observe(canvas.parentElement);
   setupPicking(canvas);
+  setupShowcase(canvas);
   V.armarUi = setupArmar({ V, refresh: () => window.Jwsim3D.show(true) });
+  V.walk = setupCaminar({ V, host: canvas.parentElement, canvas });
   V.ready = true;
   loadBoard();
   requestAnimationFrame(frame);
@@ -866,7 +1243,20 @@ function setupPicking(canvas) {
       if (!Sc?.running?.()) return;
       const h = pick(e);
       if (!h) return;
-      const a = (Sc.actionsOf(h.id) ?? []).find((x) => x.kind !== "value");
+      if (h.key) {
+        // Tecla del JWPLC Basic: apretada mientras se mantiene el clic.
+        e.stopImmediatePropagation();
+        V.controls.enabled = false;
+        window.JwsimBoard?.press(h.key, true);
+        const up = () => {
+          window.JwsimBoard?.press(h.key, false);
+          V.controls.enabled = true;
+          window.removeEventListener("pointerup", up);
+        };
+        window.addEventListener("pointerup", up);
+        return;
+      }
+      const a = (Sc.actionsOf(h.id) ?? []).find((x) => x.kind !== "value" && (!h.act || x.id === h.act));
       if (!a) return;
       e.stopImmediatePropagation();
       V.controls.enabled = false;
@@ -1006,6 +1396,8 @@ function openFolio(on) {
   const iec = window.JwsimIec;
   if (!holder || !view || !iec) return;
   if (on && !iec.available()) return;
+  // Caminando con el mouse capturado: soltarlo para poder usar los planos.
+  if (on && document.pointerLockElement) document.exitPointerLock?.();
   if (on) {
     if (!V.folioHome) V.folioHome = { parent: view.parentElement, next: view.nextElementSibling };
     holder.appendChild(view);
@@ -1089,7 +1481,34 @@ function resize() {
  */
 function processPipes(plant) {
   const fieldOf = (ref) => V.field.find((f) => f.id === String(ref ?? "").split(".")[0])?.m;
-  const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
+  const pipeM = mat(0x3d6585, { metalness: 0.3 });
+  // Tanque a tanque («Recibe de»): succión desde el pie del tanque de origen,
+  // con su llave, hasta la boca de la bomba del destino; bandas de flujo
+  // mientras esa bomba da caudal.
+  V.pipeFlows = [];
+  for (const d of plant.filter((q) => q.type === "jwsim/tank" && q.params?.desde)) {
+    const src = V.objects.get(String(d.params.desde).split(".")[0]);
+    const dst = V.objects.get(d.id);
+    if (src?.type !== "jwsim/tank" || !dst) continue;
+    const sm = src.model;
+    const dm = dst.model;
+    sm.group.updateMatrixWorld(true);
+    dm.group.updateMatrixWorld(true);
+    const px = dm.R + 0.5;
+    const y = 0.3;
+    const suc = dm.group.localToWorld(new THREE.Vector3(px, y, 0.12 - 0.33 * 0.85));
+    const near = dm.group.localToWorld(new THREE.Vector3(px, y, 0.12 - 0.75));
+    const S = sm.group.getWorldPosition(new THREE.Vector3());
+    const dir = new THREE.Vector3(near.x - S.x, 0, near.z - S.z).normalize();
+    const out = S.clone().addScaledVector(dir, sm.R + 0.06);
+    const fm = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
+    V.root.add(flowRun([[out.x, y, out.z], [near.x, y, out.z], [near.x, y, near.z], [suc.x, y, suc.z]], 0.035, fm));
+    const valve = gateValve(0.035);
+    valve.rotation.z = Math.PI / 2;
+    valve.position.set(out.x + Math.sign(near.x - out.x || 1) * 0.18, y, out.z);
+    V.root.add(valve);
+    V.pipeFlows.push({ fm, id: d.id });
+  }
   for (const d of plant.filter((q) => q.type === "jwsim/sand-filter")) {
     const F = V.objects.get(d.id).model.group.position;
     const pm = fieldOf(d.params?.bomba);
@@ -1156,7 +1575,11 @@ function rebuild(spec) {
   const onRoof = new Set(
     spec.devices.filter((d) => d.type === "jwsim/building-water").map((d) => String(d.params?.cisterna ?? "").split(".")[0]),
   );
-  const plant = spec.devices.filter((d) => PLANT.has(d.type) && !(d.type === "jwsim/tank" && onRoof.has(d.id))).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
+  // El cilindro de un tope o desviador va dibujado en su cinta.
+  const onBelt = new Set(
+    spec.devices.filter((d) => CONVEYORS.has(d.type)).flatMap((d) => [d.params?.tope, d.params?.desvio]).filter(Boolean).map((r) => String(r).split(".")[0]),
+  );
+  const plant = spec.devices.filter((d) => PLANT.has(d.type) && !(d.type === "jwsim/tank" && onRoof.has(d.id)) && !(CYLINDERS.has(d.type) && onBelt.has(d.id))).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
   let x = 0;
   const huds = [];
   V.panel = null;
@@ -1172,12 +1595,14 @@ function rebuild(spec) {
   if (!plant.some((d) => d.type === "jwsim/building-water") && spec.devices.some((d) => d.type === "jwsim/jwplc-basic")) {
     // Sin planta y solo con equipos de riel y de frente (las prácticas del
     // curso): banco de trabajo en vez de tablero. plant3d.banco lo fuerza.
-    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
+    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
     const bench = spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
     const panel = buildPanel(spec, { bench });
     panel.bench = bench;
     panel.group.position.set(panel.W / 2, 0, 0);
-    if (spec.plant3d?.panel) placeAt(panel.group, spec.plant3d.panel);
+    // Sin x/z (sólo se armó la placa o la puerta) el tablero queda en su sitio automático.
+    const pp = spec.plant3d?.panel;
+    if (pp && Number.isFinite(pp.x) && Number.isFinite(pp.z)) placeAt(panel.group, pp);
     align(panel.group, spec.plant3d?.panel);
     armTag(panel.group, "panel", "panel");
     const tag = label(bench ? "Banco de trabajo" : "Tablero");
@@ -1192,6 +1617,8 @@ function rebuild(spec) {
     const BUILD = {
       "jwsim/conveyor": buildConveyor,
       "jwsim/conveyor-physics": buildConveyorPhysics,
+      "jwsim/feeder": buildFeeder,
+      "jwsim/bin": buildBin,
       "jwsim/tank": buildTank,
       "jwsim/door": buildDoor,
       "jwsim/building-water": buildBuilding,
@@ -1222,7 +1649,7 @@ function rebuild(spec) {
     if (!d.p3) x += sh.dx;
     armTag(model.group, "dev", d.id);
     const tag = label(d.id);
-    tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : CYLINDERS.has(d.type) ? 1.85 : AIR.has(d.type) ? 1.55 : 2.2, 0);
+    tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : d.type === "jwsim/bin" ? 0.9 : d.type === "jwsim/feeder" ? 2.0 : CYLINDERS.has(d.type) ? 1.85 : AIR.has(d.type) ? 1.55 : 2.2, 0);
     model.group.add(tag);
     V.root.add(model.group);
     // Sensores enlazados a este equipo.
@@ -1428,6 +1855,7 @@ function rebuild(spec) {
   V.focus = roof ? roof.model.roofY + 0.5 : null;
   V.height = Math.max(0, ...[...V.objects.values()].map((o) => o.model.height ?? 0));
   contactShadows(V.root);
+  sunShadows(V.root);
   normalizeLabels(V.root);
   if (!V.keepCamera) fitView();
   V.armarUi?.afterRebuild();
@@ -1485,7 +1913,7 @@ function buildCompressor() {
   }
   const plate = box(1.0, 0.04, 0.5, mat(0x3a4048));
   plate.position.set(0.85, 0.76, 0);
-  const motor = cyl(0.14, 0.38, mat(0x2f6fb5, { metalness: 0.35 }), 24);
+  const motor = cyl(0.14, 0.38, mat(0x3d6585, { metalness: 0.35 }), 24);
   motor.rotation.z = Math.PI / 2;
   motor.position.set(0.5, 0.92, 0.05);
   const pump = box(0.26, 0.3, 0.26, mat(0xa8b0b8, { metalness: 0.55, roughness: 0.35 }));
@@ -1519,7 +1947,7 @@ function buildServiceUnit() {
   pipe.position.set(0.35, 1.0, 0);
   const bodyR = box(0.16, 0.18, 0.16, mat(0x2c3138));
   bodyR.position.set(0.35, 1.0, 0);
-  const knob = cyl(0.06, 0.1, mat(0x3a7bd5), 20);
+  const knob = cyl(0.06, 0.1, mat(0x45709a), 20);
   knob.position.set(0.35, 1.14, 0);
   const bowl = new THREE.Mesh(
     new THREE.CylinderGeometry(0.06, 0.045, 0.24, 20),
@@ -1549,9 +1977,68 @@ function segment(a, b, r, m) {
   c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize());
   return c;
 }
+/**
+ * Material de tubo con flujo: bandas claras (emissiveMap) que avanzan en el
+ * sentido del recorrido mientras corre agua. flow(fm, v, dt): v en m/s (0 =
+ * quieto y sin bandas). Las bandas van cada FLOW_PITCH m en todos los tramos.
+ */
+const FLOW_PITCH = 0.3;
+function flowMat(color, glow = 0x9fd8ff, extra = {}) {
+  const c = document.createElement("canvas");
+  c.width = 8;
+  c.height = 64;
+  const g2 = c.getContext("2d");
+  g2.fillStyle = "#000";
+  g2.fillRect(0, 0, 8, 64);
+  const gr = g2.createLinearGradient(0, 0, 0, 64);
+  gr.addColorStop(0, "#000");
+  gr.addColorStop(0.55, "#000");
+  gr.addColorStop(0.8, "#fff");
+  gr.addColorStop(0.86, "#000");
+  g2.fillStyle = gr;
+  g2.fillRect(0, 0, 8, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  const m = mat(color, { emissive: glow, emissiveMap: tex, emissiveIntensity: 0, ...extra });
+  return { mat: m, elbow: mat(color, extra), tex };
+}
+/** Avanza las bandas de un material de flujo (v en m/s, dt en s). */
+function flow(fm, v, dt) {
+  const on = Math.abs(v) > 0.005;
+  fm.mat.emissiveIntensity = on ? 0.5 : 0;
+  if (on) fm.tex.offset.y = (fm.tex.offset.y - (v * dt) / FLOW_PITCH) % 1;
+}
+/** Como run(), pero con el material de flujo: las bandas avanzan de un punto al siguiente. */
+function flowRun(points, r, fm) {
+  const g = new THREE.Group();
+  g.userData.isRun = true;
+  for (let i = 1; i < points.length; i++) {
+    const sg = segment(points[i - 1], points[i], r, fm.mat);
+    const len = new THREE.Vector3(...points[i - 1]).distanceTo(new THREE.Vector3(...points[i]));
+    const uv = sg.geometry.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setY(k, uv.getY(k) * (len / FLOW_PITCH));
+    g.add(sg);
+  }
+  for (const q of points.slice(1, -1)) {
+    const k = new THREE.Mesh(new THREE.SphereGeometry(r * 1.25, 12, 8), fm.elbow);
+    k.position.set(...q);
+    g.add(k);
+  }
+  return g;
+}
+/** Pone un cilindro de alto 1 (cyl(r, 1, …)) entre a y b: para cables que se mueven. */
+function aim(mesh, a, b) {
+  const va = new THREE.Vector3(...a);
+  const vb = new THREE.Vector3(...b);
+  const d = vb.clone().sub(va);
+  mesh.position.copy(va).addScaledVector(d, 0.5);
+  mesh.scale.set(1, Math.max(0.001, d.length()), 1);
+  if (d.lengthSq() > 1e-9) mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+}
 /** Recorrido de tubo por varios puntos, con un codo en cada quiebre. */
 function run(points, r, m) {
   const g = new THREE.Group();
+  g.userData.isRun = true;
   for (let i = 1; i < points.length; i++) g.add(segment(points[i - 1], points[i], r, m));
   for (const q of points.slice(1, -1)) {
     const k = new THREE.Mesh(new THREE.SphereGeometry(r * 1.25, 12, 8), m);
@@ -1643,7 +2130,7 @@ function padlock() {
   return g;
 }
 /** Termomagnético o interruptor de entrada: un módulo de 0,036 por polo. */
-function dinBreaker(poles, label) {
+function dinBreaker(poles, label, { test = false } = {}) {
   const g = new THREE.Group();
   const w = 0.036 * poles;
   const body = box(w, 0.18, 0.06, PM.white);
@@ -1651,13 +2138,17 @@ function dinBreaker(poles, label) {
   const front = box(w - 0.004, 0.09, 0.016, PM.white);
   front.position.set(0, 0, 0.068);
   g.add(body, front);
+  const levers = [];
+  // Ventanita del estado (IEC): rojo = cerrado (I), verde = abierto (O).
+  const winM = mat(0xd8282d, { roughness: 0.5 });
   for (let i = 0; i < poles; i++) {
     const x = -w / 2 + 0.018 + i * 0.036;
     const lever = box(0.014, 0.03, 0.022, PM.black);
     lever.position.set(x, 0.008, 0.085);
-    const win = box(0.012, 0.008, 0.002, PM.green);
+    const win = box(0.012, 0.008, 0.002, winM);
     win.position.set(x, 0.034, 0.077);
     g.add(lever, win);
+    levers.push(lever);
     if (i) {
       const sep = box(0.001, 0.18, 0.062, PM.grey);
       sep.position.set(-w / 2 + i * 0.036, 0, 0.031);
@@ -1668,6 +2159,7 @@ function dinBreaker(poles, label) {
     const bar = box(w - 0.02, 0.006, 0.012, PM.black);
     bar.position.set(0, 0.008, 0.098);
     g.add(bar);
+    levers.push(bar);
   }
   const xs = Array.from({ length: poles }, (_, i) => -w / 2 + 0.018 + i * 0.036);
   screwRow(g, xs, 0.075, 0.061);
@@ -1675,7 +2167,25 @@ function dinBreaker(poles, label) {
   const lb = plate(Math.min(w - 0.006, 0.06), 0.014, label, { bg: "#eef0f2", fg: "#1e2226", font: "bold 64px sans-serif" });
   lb.position.set(0, -0.032, 0.0765);
   g.add(lb);
-  return { group: g, w, h: 0.18, top: xs, bottom: xs };
+  // Diferencial: botón T de prueba (amarillo) bajo la ventanita.
+  const keys = [];
+  if (test) {
+    const tb = box(0.012, 0.01, 0.006, mat(0xf2cf1d, { roughness: 0.5 }));
+    tb.position.set(0, -0.055, 0.079);
+    g.add(tb);
+    keys.push([tb, "test"]);
+  }
+  // Palanca arriba = cerrado (I); abajo = abierto o disparado (O).
+  let state = null;
+  const update = (o) => {
+    const on = o?.on !== false;
+    if (on === state) return;
+    state = on;
+    for (const l of levers) l.position.y = on ? 0.016 : 0;
+    winM.color.setHex(on ? 0xd8282d : 0x2fae4f);
+  };
+  update({ on: true });
+  return { group: g, w, h: 0.18, top: xs, bottom: xs, levers, keys, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
 }
 function dinContactor(overload) {
   const g = new THREE.Group();
@@ -1731,15 +2241,22 @@ function dinPsu() {
     v.position.set(0, -0.05 + i * 0.012, 0.101);
     g.add(v);
   }
-  const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), mat(0x22d33a, { emissive: 0x1f8a46 }));
+  // LED DC OK: verde con salida, apagado sin 230 VAC en la entrada o disparada.
+  const ledOn = mat(0x22d33a, { emissive: 0x1f8a46 });
+  const ledOff = mat(0x2a3a2e, { roughness: 0.6 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), ledOn);
   led.position.set(-0.025, 0.045, 0.102);
   const lb = plate(0.05, 0.016, "24 V", { bg: "#d8dce0", fg: "#1e2226", font: "bold 72px sans-serif" });
   lb.position.set(0.008, 0.045, 0.1015);
   g.add(led, lb);
   const xs = [-0.027, -0.009, 0.009, 0.027];
-  screwRow(g, xs, 0.08, 0.101, 0.005);
-  screwRow(g, xs.slice(1), -0.08, 0.101, 0.005);
-  return { group: g, w, h: 0.18, top: xs, bottom: xs.slice(1) };
+  // Entrada L/N/PE arriba y salida +V/−V abajo (entradas arriba, salidas abajo).
+  screwRow(g, xs.slice(1), 0.08, 0.101, 0.005);
+  screwRow(g, xs, -0.08, 0.101, 0.005);
+  const update = (o) => {
+    led.material = o?.on === false ? ledOff : ledOn;
+  };
+  return { group: g, w, h: 0.18, top: xs.slice(1), bottom: xs, live: [led], update };
 }
 /** JWPLC Basic: cuerpo negro, borneras verdes arriba y abajo, pantalla y teclado. */
 /** PLC genérico mientras carga el dibujo de la placa. */
@@ -1813,8 +2330,248 @@ function vfdModel() {
   lb.position.set(0, -0.03, 0.1315);
   g.add(pad, sc.plane, knob, run, stop, ent, led, cover, lb);
   const xs = [-0.045, -0.015, 0.015, 0.045];
-  return { group: g, w, h, top: xs.slice(0, 3), bottom: xs, screen: sc, led };
+  return { group: g, w, h, top: xs.slice(0, 3), bottom: xs, screen: sc, led, keys: [[run, "run"], [stop, "stop"], [ent, "enter"]] };
 }
+/** Controlador de temperatura (48×96): PV en rojo, SV en verde y LED de salida. */
+function tempCtrlModel() {
+  const g = new THREE.Group();
+  const w = 0.1;
+  const h = 0.18;
+  const body = box(w, h, 0.09, PM.black);
+  body.position.z = 0.045;
+  const face = box(w - 0.01, h - 0.04, 0.004, mat(0x23262a));
+  face.position.set(0, 0.004, 0.092);
+  const pv = screen(0.08, 0.036, { bg: "#140303", fg: "#ff3b30", font: "bold 120px monospace" });
+  pv.plane.position.set(0, 0.046, 0.0945);
+  const sv = screen(0.08, 0.026, { bg: "#03140a", fg: "#3dff7a", font: "bold 110px monospace" });
+  sv.plane.position.set(0, 0.008, 0.0945);
+  const led = statusLed(0.0045, 0x2fd05a);
+  led.position.set(-0.032, -0.018, 0.0955);
+  const alm = statusLed(0.0045, 0xff3b30);
+  alm.position.set(-0.018, -0.018, 0.0955);
+  g.add(body, face, pv.plane, sv.plane, led, alm);
+  for (let i = 0; i < 4; i++) {
+    const k = box(0.014, 0.01, 0.005, mat(0x3a4048));
+    k.position.set(-0.03 + i * 0.02, -0.042, 0.095);
+    g.add(k);
+  }
+  const xs = [-0.03, -0.01, 0.01, 0.03];
+  screwRow(g, xs, 0.077, 0.091, 0.005);
+  screwRow(g, xs, -0.077, 0.091, 0.005);
+  return {
+    group: g,
+    w,
+    h,
+    top: xs,
+    bottom: xs,
+    live: [pv.plane, sv.plane, led, alm],
+    update(o) {
+      pv.paint(String(o.pvTxt ?? ""));
+      sv.paint(String(o.svTxt ?? ""));
+      setLed(led, !!o.salida);
+      setLed(alm, !!o.alarma);
+    },
+  };
+}
+/** Módulo de E/S remotas (RS-485 o Modbus TCP): 8 LED de entradas y 8 de salidas. */
+function remoteIoModel(tcp) {
+  const g = new THREE.Group();
+  const w = 0.11;
+  const h = 0.18;
+  const body = box(w, h, 0.08, mat(0xd8dce0, { metalness: 0.2, roughness: 0.45 }));
+  body.position.z = 0.04;
+  const face = box(w - 0.01, 0.1, 0.004, mat(0x2b2f35));
+  face.position.set(0, 0.012, 0.082);
+  const lb = plate(0.09, 0.014, tcp ? "E/S Modbus TCP" : "E/S RS-485", { bg: "#2b2f35", fg: "#ffffff", font: "bold 60px sans-serif" });
+  lb.position.set(0, 0.048, 0.0845);
+  g.add(body, face, lb);
+  const pwr = statusLed(0.004, 0x2fd05a);
+  pwr.position.set(-0.04, 0.03, 0.085);
+  g.add(pwr);
+  const di = [];
+  const dq = [];
+  for (let i = 0; i < 8; i++) {
+    const x = -0.035 + i * 0.01;
+    const a = statusLed(0.0035, 0x2fd05a);
+    a.position.set(x, 0.012, 0.085);
+    const b = statusLed(0.0035, 0xffb020);
+    b.position.set(x, -0.006, 0.085);
+    di.push(a);
+    dq.push(b);
+    g.add(a, b);
+  }
+  for (const [t, y] of [["DI", 0.012], ["DO", -0.006]]) {
+    const tl = plate(0.012, 0.008, t, { bg: "#2b2f35", fg: "#c9ced4", font: "bold 90px sans-serif" });
+    tl.position.set(-0.045, y, 0.0845);
+    g.add(tl);
+  }
+  // Conector de bus: RJ45 (TCP) o bornera verde de 2 polos (RS-485).
+  const jack = tcp ? box(0.018, 0.016, 0.01, mat(0x9aa3ad, { metalness: 0.5 })) : box(0.02, 0.012, 0.012, PM.termGreen);
+  jack.position.set(0.032, -0.03, 0.086);
+  g.add(jack);
+  if (tcp) {
+    const hole = box(0.012, 0.009, 0.002, PM.black);
+    hole.position.set(0.032, -0.03, 0.0915);
+    g.add(hole);
+  }
+  const xs = Array.from({ length: 6 }, (_, i) => -0.045 + i * 0.018);
+  screwRow(g, xs, 0.077, 0.081, 0.005);
+  screwRow(g, xs, -0.077, 0.081, 0.005);
+  return {
+    group: g,
+    w,
+    h,
+    top: xs,
+    bottom: xs,
+    live: [pwr, ...di, ...dq],
+    update(o) {
+      setLed(pwr, !!(o.powered ?? o.connected));
+      di.forEach((m, i) => setLed(m, !!o[`di${i + 1}`]));
+      dq.forEach((m, i) => setLed(m, !!o[`do${i + 1}`]));
+    },
+  };
+}
+/** Equipo de riel con pantalla: instrumentos, fuente de señal, potenciómetro y adaptador. */
+function dinMeter(t) {
+  const g = new THREE.Group();
+  const spec = {
+    ammeter: { w: 0.072, label: "A", fg: "#ff3b30" },
+    voltmeter: { w: 0.072, label: "V", fg: "#ff3b30" },
+    "energy-meter": { w: 0.108, label: "kWh", fg: "#7dff9a" },
+    "signal-source": { w: 0.072, label: "Señal", fg: "#ffcc00" },
+    potentiometer: { w: 0.054, label: "Pot", fg: "#7dff9a" },
+    "usb-rs485": { w: 0.054, label: "USB/485", fg: "#ffffff" },
+  }[t];
+  const w = spec.w;
+  const body = box(w, 0.18, 0.07, PM.white);
+  body.position.z = 0.035;
+  g.add(body);
+  let sc = null;
+  if (t !== "usb-rs485") {
+    sc = screen(w - 0.012, 0.03, { bg: "#0b0d10", fg: spec.fg, font: "bold 90px monospace" });
+    sc.plane.position.set(0, 0.035, 0.0705);
+    g.add(sc.plane);
+  }
+  const lb = plate(w - 0.012, 0.014, spec.label, { bg: "#eef0f2", fg: "#1e2226", font: "bold 60px sans-serif" });
+  lb.position.set(0, 0.06, 0.0705);
+  g.add(lb);
+  if (t === "potentiometer" || t === "signal-source") {
+    const knob = cyl(0.014, 0.012, mat(0x3a4048), 20);
+    knob.rotation.x = Math.PI / 2;
+    knob.position.set(0, -0.012, 0.076);
+    g.add(knob);
+  }
+  if (t === "usb-rs485") {
+    const usb = box(0.014, 0.008, 0.012, mat(0x9aa3ad, { metalness: 0.5 }));
+    usb.position.set(0, 0.02, 0.074);
+    const led = statusLed(0.003, 0x2fd05a);
+    led.position.set(0, -0.005, 0.071);
+    g.add(usb, led);
+  }
+  const xs = w > 0.1 ? [-0.036, -0.012, 0.012, 0.036] : [-0.012, 0.012];
+  screwRow(g, xs, 0.075, 0.071, 0.005);
+  screwRow(g, xs, -0.075, 0.071, 0.005);
+  const text = (o) =>
+    t === "energy-meter" ? (o.powered ? `${Math.round(o.watts ?? 0)} W` : "----")
+    : t === "potentiometer" ? `${Number(o.pos ?? 0).toFixed(0)} %`
+    : String(o.texto ?? o.lcd ?? "---").replace(/ (V|A|mA)$/, "");
+  return { group: g, w, h: 0.18, top: xs, bottom: xs, live: sc ? [sc.plane] : [], update: (o) => sc?.paint(text(o)) };
+}
+/** Relé térmico suelto (no acoplado a un contactor): dial azul, TEST rojo y RESET. */
+function dinOverload() {
+  const g = new THREE.Group();
+  const w = 0.09;
+  const body = box(w, 0.13, 0.08, PM.white);
+  body.position.z = 0.04;
+  const dial = cyl(0.012, 0.006, mat(0x2f8be0), 16);
+  dial.rotation.x = Math.PI / 2;
+  dial.position.set(-0.02, 0.01, 0.083);
+  const test = box(0.012, 0.008, 0.006, PM.red);
+  test.position.set(0.02, 0.02, 0.083);
+  const reset = cyl(0.008, 0.008, PM.blueBtn, 14);
+  reset.rotation.x = Math.PI / 2;
+  reset.position.set(0.02, -0.01, 0.084);
+  g.add(body, dial, test, reset);
+  const xs = [-0.03, 0, 0.03];
+  screwRow(g, xs, 0.055, 0.081, 0.005);
+  screwRow(g, xs, -0.055, 0.081, 0.005);
+  return { group: g, w, h: 0.13, top: xs, bottom: xs, keys: [[test, "test"], [reset, "reset"]] };
+}
+// Barra de tierra (PE): pletina de cobre sobre dos aisladores verde-amarillo
+// con 8 tornillos; los conductores PE llegan desde la canaleta de abajo.
+function earthBarModel() {
+  const g = new THREE.Group();
+  const w = 0.17;
+  const gy = mat(0x3fae49, { roughness: 0.5 });
+  for (const x of [-w / 2 + 0.012, w / 2 - 0.012]) {
+    const ins = box(0.018, 0.03, 0.03, gy);
+    ins.position.set(x, 0, 0.015);
+    const band = box(0.0185, 0.008, 0.0305, mat(0xf2cf1d, { roughness: 0.5 }));
+    band.position.set(x, 0, 0.015);
+    g.add(ins, band);
+  }
+  const bar = box(w, 0.014, 0.006, mat(0xc98a4b, { metalness: 0.75, roughness: 0.3 }));
+  bar.position.z = 0.033;
+  g.add(bar);
+  const xs = Array.from({ length: 8 }, (_, i) => -w / 2 + 0.03 + (i * (w - 0.06)) / 7);
+  screwRow(g, xs, 0, 0.037, 0.0045);
+  const terms = {};
+  xs.forEach((x, i) => (terms[`PE${i + 1}`] = [x, 0.006, 0.04, true]));
+  return { group: g, w, h: 0.03, terms };
+}
+
+/**
+ * Bloque de 4 bornes de paso (6,2 mm cada uno: 2,5 cm el bloque), con su tapa
+ * final, marcador blanco numerado y el puente enchufable rojo si lo lleva.
+ */
+function feedthroughModel(p = {}) {
+  const g = new THREE.Group();
+  const pitch = 0.0062;
+  const w = pitch * 4 + 0.0012; // + tapa final
+  const h = 0.056;
+  const col = { azul: 0x2f6fd0, "verde-amarillo": 0x3fae49 }[p.color] ?? 0x9aa3ad;
+  const bodyM = mat(col, { roughness: 0.55 });
+  const xs = [0, 1, 2, 3].map((i) => -w / 2 + pitch / 2 + i * pitch);
+  for (const x of xs) {
+    const b = box(pitch * 0.94, h, 0.036, bodyM);
+    b.position.set(x, 0, 0.018);
+    // Escalón del medio (donde va el marcador) un poco más alto.
+    const mid = box(pitch * 0.94, 0.018, 0.006, bodyM);
+    mid.position.set(x, 0, 0.039);
+    g.add(b, mid);
+    if (p.color === "verde-amarillo") {
+      const st = box(pitch * 0.95, 0.006, 0.0365, mat(0xf2cf1d));
+      st.position.set(x, 0.012, 0.018);
+      g.add(st);
+    }
+  }
+  const cap = box(0.0012, h, 0.036, mat(0x7c848d));
+  cap.position.set(w / 2 - 0.0006, 0, 0.018);
+  g.add(cap);
+  xs.forEach((x, i) => {
+    const mk = plate(pitch * 0.85, 0.012, String(i + 1), { bg: "#ffffff", fg: "#1a1d21", font: "bold 150px sans-serif" });
+    mk.position.set(x, 0, 0.0425);
+    g.add(mk);
+  });
+  screwRow(g, xs, 0.02, 0.037, 0.0024);
+  screwRow(g, xs, -0.02, 0.037, 0.0024);
+  // Puente: barra roja enchufada en el canal central de los bornes unidos.
+  const groups = p.puente && p.puente !== "sin puente" ? String(p.puente).split(" y ").map((q) => q.split("-").map(Number)) : [];
+  for (const gr of groups) {
+    const a = xs[gr[0] - 1];
+    const z = xs[gr.at(-1) - 1];
+    const br = box(z - a + pitch * 0.7, 0.005, 0.004, mat(0xd8282d, { roughness: 0.4 }));
+    br.position.set((a + z) / 2, 0.009, 0.043);
+    g.add(br);
+  }
+  const terms = {};
+  xs.forEach((x, i) => {
+    terms[`${i + 1}A`] = [x, 0.02, 0.04, true];
+    terms[`${i + 1}B`] = [x, -0.02, 0.04, false];
+  });
+  return { group: g, w, h, terms };
+}
+
 function dinRelay() {
   const g = new THREE.Group();
   const w = 0.036;
@@ -1857,6 +2614,10 @@ function loadBoard() {
           entry: Number(b.dataset.entrada) - vy,
         };
       });
+      const keys = [...svg.querySelectorAll(".tecla")].map((k) => {
+        const r = k.querySelector("rect");
+        return { sig: k.dataset.btn, x: Number(r.getAttribute("x")) - vx, y: Number(r.getAttribute("y")) - vy, w: Number(r.getAttribute("width")), h: Number(r.getAttribute("height")) };
+      });
       const leds = [...svg.querySelectorAll(".led-ancla")].map((c) => ({ sig: c.dataset.senal, x: Number(c.getAttribute("cx")) - vx, y: Number(c.getAttribute("cy")) - vy }));
       const t = svg.querySelector("#tft");
       const tft = { x: Number(t.getAttribute("x")) - vx, y: Number(t.getAttribute("y")) - vy, w: Number(t.getAttribute("width")), h: Number(t.getAttribute("height")) };
@@ -1867,7 +2628,7 @@ function loadBoard() {
         c.width = Math.round(vw * k);
         c.height = Math.round(vh * k);
         c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        Object.assign(BOARD, { ready: true, canvas: c, vw, vh, bornes, leds, tft });
+        Object.assign(BOARD, { ready: true, canvas: c, vw, vh, bornes, leds, tft, keys });
         // Si la vista ya está armada, se rearma con el PLC fiel.
         if (V.visible) {
           V.sig = null;
@@ -1945,11 +2706,19 @@ function plcBasic() {
     g.add(m);
     return { sig: l.sig, mesh: m };
   });
+  // Teclas de la botonera: una tapa apenas en relieve sobre el dibujo (se hunde al apretar).
+  const keyM = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const keys = (BOARD.keys ?? []).map((k) => {
+    const m = box(k.w * S, k.h * S, 0.004, keyM);
+    m.position.set(X(k.x + k.w / 2), Y(k.y + k.h / 2), zU + 0.004);
+    g.add(m);
+    return { sig: k.sig, mesh: m };
+  });
   // Bornes: el cable entra por el borde de la bornera (arriba, o abajo en relés y RS-485).
   const terms = {};
   // (el cable del RS-485 baja por delante de la base, como en la placa real).
   for (const b of BOARD.bornes) terms[b.id] = [X(b.x), Y(b.entry < b.y ? b.y - 50 : b.y + 50), b.block === "med" ? zL + 0.012 : (b.y < 990 ? zU : zL) - 0.01, b.entry < b.y];
-  return { group: g, w, h, up: h / 2, down: h / 2, terms, leds, tft: !!TFT_TEX, tftMesh, top: [], bottom: [] };
+  return { group: g, w, h, up: h / 2, down: h / 2, terms, leds, keys, tft: !!TFT_TEX, tftMesh, top: [], bottom: [] };
 }
 
 // ------------------------------------------------------------------ campo
@@ -1958,8 +2727,8 @@ function plcBasic() {
 // soporte en la fila de campo, con su canalización desde el tablero, y se
 // acciona con clic (como en el esquema) cuando la simulación corre.
 const FIELD = {
-  motor: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph"]),
-  kinds: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph", "jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-capacitive", "jwsim/buzzer", "jwsim/water-valve", "jwsim/pressure-switch", "jwsim/float-switch", "jwsim/chlorine-rs485", "jwsim/pressure-rs485", "jwsim/thermostat", "jwsim/level-electrodes"]),
+  motor: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph", "jwsim/motor-2v"]),
+  kinds: new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph", "jwsim/motor-2v", "jwsim/pt100-rs485", "jwsim/ph-rs485", "jwsim/fermentador", "jwsim/usb-pc", "jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-capacitive", "jwsim/buzzer", "jwsim/water-valve", "jwsim/pressure-switch", "jwsim/float-switch", "jwsim/chlorine-rs485", "jwsim/pressure-rs485", "jwsim/thermostat", "jwsim/level-electrodes", "jwsim/pc-modbus-tcp"]),
 };
 const FM = {
   post: mat(0x4b5563, { metalness: 0.4, roughness: 0.5 }),
@@ -1994,8 +2763,8 @@ const setLed = (m, on) => {
 /** Motor de campo sobre su base, con un volante pintado para ver el giro y el sentido. */
 function fieldMotor(d) {
   const g = new THREE.Group();
-  const three = d.type === "jwsim/motor-3ph" || (d.type === "jwsim/motor" && !/DC/i.test(String(d.params?.rating ?? "")));
-  const bodyM = mat(three ? 0x2f6fb5 : 0x8b939c, { metalness: 0.35, roughness: 0.45 });
+  const three = d.type === "jwsim/motor-3ph" || d.type === "jwsim/motor-2v" || (d.type === "jwsim/motor" && !/DC/i.test(String(d.params?.rating ?? "")));
+  const bodyM = mat(three ? 0x3d6585 : 0x8b939c, { metalness: 0.35, roughness: 0.45 });
   const base = box(0.5, 0.08, 0.36, FM.concrete);
   base.position.y = 0.04;
   const bed = box(0.4, 0.04, 0.26, PUMP.base);
@@ -2024,7 +2793,7 @@ function fieldMotor(d) {
   fan.rotation.z = Math.PI / 2;
   fan.position.set(-0.2, ay, 0);
   g.add(fan);
-  const tb = box(0.1, 0.07, 0.1, mat(three ? 0x24578f : 0x6f7882));
+  const tb = box(0.1, 0.07, 0.1, mat(three ? 0x2f4f6b : 0x6f7882));
   tb.position.set(-0.03, ay + R + 0.035, 0);
   const gland = cyl(0.014, 0.03, FM.dark, 10);
   gland.rotation.x = Math.PI / 2;
@@ -2101,7 +2870,7 @@ function fieldProx(d) {
     n.position.set(x, 0.5, 0.05);
     return n;
   });
-  const face = cyl(0.023, 0.006, cap ? mat(0xf08a24) : mat(0x2f6fb5), 18);
+  const face = cyl(0.023, 0.006, cap ? mat(0xf08a24) : mat(0x3d6585), 18);
   face.rotation.z = Math.PI / 2;
   face.position.set(0.113, 0.5, 0.05);
   const led = statusLed(0.01);
@@ -2137,7 +2906,7 @@ function fieldPhoto() {
   beam.rotation.z = Math.PI / 2;
   beam.position.set(0.465, 0.5, 0.05);
   const person = new THREE.Group();
-  const torso = cyl(0.09, 0.5, mat(0x2f6fb5), 14);
+  const torso = cyl(0.09, 0.5, mat(0x3d6585), 14);
   torso.position.y = 0.55;
   const headM = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 10), mat(COL.person));
   headM.position.y = 0.92;
@@ -2186,7 +2955,7 @@ function fieldBuzzer() {
 /** Electroválvula de agua en un tramo de tubería (cuerpo de bronce y bobina). */
 function fieldWaterValve() {
   const g = fieldStand(0.35);
-  const pipe = cyl(0.03, 0.5, mat(0x2f6fb5, { metalness: 0.3 }), 14);
+  const pipe = cyl(0.03, 0.5, mat(0x3d6585, { metalness: 0.3 }), 14);
   pipe.rotation.z = Math.PI / 2;
   pipe.position.set(0, 0.45, 0.05);
   const bodyV = box(0.1, 0.07, 0.07, FM.brass);
@@ -2211,7 +2980,7 @@ function fieldWaterValve() {
 /** Presostato / termostato / instrumento genérico sobre un tramo de tubería. */
 function fieldInstrument(d) {
   const g = fieldStand(0.4);
-  const pipe = cyl(0.03, 0.4, mat(0x2f6fb5, { metalness: 0.3 }), 14);
+  const pipe = cyl(0.03, 0.4, mat(0x3d6585, { metalness: 0.3 }), 14);
   pipe.rotation.z = Math.PI / 2;
   pipe.position.set(0, 0.45, 0.05);
   const stem = cyl(0.01, 0.08, FM.galv, 8);
@@ -2223,7 +2992,7 @@ function fieldInstrument(d) {
   const led = statusLed(0.009);
   led.position.set(0.035, 0.585, 0.087);
   g.add(pipe, stem, head, sc.plane, led);
-  const q = { "jwsim/pressure-switch": "presion", "jwsim/thermostat": "temperatura", "jwsim/chlorine-rs485": "cloro", "jwsim/pressure-rs485": "presion" }[d.type];
+  const q = { "jwsim/pressure-switch": "presion", "jwsim/thermostat": "temperatura", "jwsim/chlorine-rs485": "cloro", "jwsim/pressure-rs485": "presion", "jwsim/pt100-rs485": "temp", "jwsim/ph-rs485": "ph" }[d.type];
   return {
     group: g,
     anchor: [0, 0.62, 0.0],
@@ -2232,6 +3001,153 @@ function fieldInstrument(d) {
       const v = o[q];
       sc.paint(v == null ? "---" : typeof v === "number" ? v.toFixed(v < 10 ? 2 : 1) : String(v));
       setLed(led, !!(o.closed ?? o.powered));
+    },
+  };
+}
+/** PC con JW Modbus Tool: laptop sobre una mesita; la pantalla muestra holding y bobinas. */
+function fieldLaptop(_d, mode = "modbus") {
+  const g = new THREE.Group();
+  const top = box(0.6, 0.03, 0.4, mat(0xc9a77c, { roughness: 0.7 }));
+  top.position.y = 0.72;
+  g.add(top);
+  for (const x of [-0.26, 0.26])
+    for (const z of [-0.16, 0.16]) {
+      const leg = box(0.03, 0.705, 0.03, FM.post);
+      leg.position.set(x, 0.3525, z);
+      g.add(leg);
+    }
+  const lap = new THREE.Group();
+  lap.position.set(0, 0.735, 0.02);
+  const base = box(0.34, 0.016, 0.23, mat(0x3a3f46, { metalness: 0.4, roughness: 0.4 }));
+  base.position.y = 0.008;
+  const keys = box(0.28, 0.002, 0.1, PM.black);
+  keys.position.set(0, 0.017, 0.02);
+  const lid = new THREE.Group();
+  lid.position.set(0, 0.016, -0.11);
+  lid.rotation.x = -0.25;
+  const shell = box(0.34, 0.22, 0.01, mat(0x3a3f46, { metalness: 0.4, roughness: 0.4 }));
+  shell.position.y = 0.11;
+  // Pantalla: lienzo de varias líneas (título, holding y bobinas).
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 320;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.31, 0.194), new THREE.MeshBasicMaterial({ map: tex }));
+  scr.position.set(0, 0.11, 0.0055);
+  lid.add(shell, scr);
+  lap.add(base, keys, lid);
+  g.add(lap);
+  let last = "";
+  const paint = (o) => {
+    if (mode === "serial") return paintSerial(o);
+    const on = !!o.connected;
+    const hs = Array.from({ length: 8 }, (_, k) => o[`h${k}`]);
+    const cs = Array.from({ length: 8 }, (_, k) => !!o[`c${k}`]);
+    const key = JSON.stringify([on, o.estado, hs, cs]);
+    if (key === last) return;
+    last = key;
+    const x = c.getContext("2d");
+    x.fillStyle = "#f4f6f8";
+    x.fillRect(0, 0, 512, 320);
+    x.fillStyle = "#1f8a46";
+    x.fillRect(0, 0, 512, 44);
+    x.fillStyle = "#ffffff";
+    x.font = "bold 26px sans-serif";
+    x.textBaseline = "middle";
+    x.fillText("JW Modbus Tool", 14, 22);
+    x.font = "20px sans-serif";
+    x.textAlign = "right";
+    x.fillText(String(o.estado ?? "sin conexión"), 498, 22);
+    x.textAlign = "left";
+    x.fillStyle = "#1e2226";
+    x.font = "bold 22px monospace";
+    hs.forEach((v, k) => {
+      const cx = 14 + (k % 4) * 124;
+      const cy = 76 + Math.floor(k / 4) * 50;
+      x.fillStyle = "#5b6470";
+      x.font = "16px monospace";
+      x.fillText(`H${k + 1}`, cx, cy - 12);
+      x.fillStyle = on ? "#1e2226" : "#9aa3ad";
+      x.font = "bold 24px monospace";
+      x.fillText(v == null ? "---" : String(v), cx, cy + 10);
+    });
+    cs.forEach((v, k) => {
+      const cx = 30 + k * 60;
+      x.beginPath();
+      x.arc(cx, 250, 16, 0, Math.PI * 2);
+      x.fillStyle = v ? "#2fd05a" : "#c9ced4";
+      x.fill();
+      x.fillStyle = "#5b6470";
+      x.font = "15px monospace";
+      x.textAlign = "center";
+      x.fillText(`B${k + 1}`, cx, 290);
+      x.textAlign = "left";
+    });
+    tex.needsUpdate = true;
+  };
+  // PC por USB: monitor serie del puerto COM.
+  const paintSerial = (o) => {
+    const key = String(o.com ?? "");
+    if (key === last) return;
+    last = key;
+    const x = c.getContext("2d");
+    x.fillStyle = "#1e2226";
+    x.fillRect(0, 0, 512, 320);
+    x.fillStyle = "#2b2f35";
+    x.fillRect(0, 0, 512, 44);
+    x.fillStyle = "#ffffff";
+    x.font = "bold 24px sans-serif";
+    x.textBaseline = "middle";
+    x.fillText(`Monitor serie · ${key || "COM"}`, 14, 22);
+    x.fillStyle = "#7dff9a";
+    x.font = "20px monospace";
+    ["115200 baudios", "> _"].forEach((l, i) => x.fillText(l, 14, 80 + i * 34));
+    tex.needsUpdate = true;
+  };
+  paint({});
+  return {
+    group: g,
+    anchor: [0, 0.72, -0.18],
+    hit: [shell, base],
+    update: paint,
+  };
+}
+/** Fermentador: tanque de acero inoxidable con camisa, válvula y lectura de temperatura. */
+function fieldFermenter() {
+  const g = new THREE.Group();
+  const steel = mat(0xd5dae0, { metalness: 0.45, roughness: 0.3 });
+  for (const [x, z] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]]) {
+    const leg = cyl(0.02, 0.4, steel, 10);
+    leg.position.set(x, 0.2, z);
+    g.add(leg);
+  }
+  const shell = cyl(0.34, 0.9, steel, 32);
+  shell.position.y = 0.85;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.25, 32), steel);
+  cone.rotation.x = Math.PI;
+  cone.position.y = 0.275;
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.34, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), steel);
+  dome.position.y = 1.3;
+  const jacket = cyl(0.348, 0.45, mat(0x9aa3ad, { metalness: 0.6, roughness: 0.4 }), 32);
+  jacket.position.y = 0.75;
+  const valve = box(0.08, 0.06, 0.06, FM.galv);
+  valve.position.set(0, 0.13, 0);
+  const head = box(0.14, 0.08, 0.03, mat(0xe7ebef));
+  head.position.set(0, 1.05, 0.35);
+  const sc = screen(0.12, 0.05, { bg: "#0b1a10", fg: "#7dff9a", font: "bold 80px monospace" });
+  sc.plane.position.set(0, 1.05, 0.3655);
+  const led = statusLed(0.012, 0x2f8be0);
+  led.position.set(0.1, 0.13, 0.04);
+  g.add(shell, cone, dome, jacket, valve, head, sc.plane, led);
+  return {
+    group: g,
+    anchor: [0, 0.6, 0.0],
+    hit: [shell],
+    update(o) {
+      const v = o.tMosto ?? o.tMasa;
+      sc.paint(v == null ? "---" : `${Number(v).toFixed(1)}°C`);
+      setLed(led, !!o.valvula);
     },
   };
 }
@@ -2288,6 +3204,9 @@ function buildField(d, role) {
   if (t === "jwsim/buzzer") return fieldBuzzer(d);
   if (t === "jwsim/water-valve") return fieldWaterValve(d);
   if (t === "jwsim/float-switch") return fieldFloat(d);
+  if (t === "jwsim/pc-modbus-tcp") return fieldLaptop(d);
+  if (t === "jwsim/usb-pc") return fieldLaptop(d, "serial");
+  if (t === "jwsim/fermentador") return fieldFermenter(d);
   return fieldInstrument(d);
 }
 /** Semáforo de poste para los pilotos rojo/ámbar/verde del ejercicio. */
@@ -2412,7 +3331,7 @@ function buildPanel(spec, { bench = false } = {}) {
   const devOfType = (id) => devs.find((d) => d.id === id)?.type ?? "";
   const mounted = new Set(devs.filter((d) => d.mount).map((d) => d.mount));
   const lift = devs.some((d) => d.type === "jwsim/lift");
-  const door = of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null));
+  const door = of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null));
   // Banco: los mandos van en filas de hasta 8 al frente del tablero didáctico.
   const benchCols = Math.max(1, Math.min(8, door.length));
   const benchRows = Math.max(1, Math.ceil(door.length / benchCols));
@@ -2420,21 +3339,57 @@ function buildPanel(spec, { bench = false } = {}) {
   const vfds = [];
   const plcs = [];
   const contactors = [];
+  const mods = []; // equipos del riel con indicadores vivos (pantallas, LED)
+  // Mandos del riel que se accionan con clic (palancas, teclas): { mesh, id, act }.
+  const railHits = [];
+  const keysOf = (m, id) => {
+    for (const [mesh, act] of m.keys ?? []) railHits.push({ mesh, id, act });
+  };
   const make = (d) => {
     const t = base(d.type);
-    if (t === "power-3ph" || t === "breaker" || t === "power-230vac" || t === "motor-protector") {
-      const poles = t === "power-230vac" ? 2 : t === "breaker" ? Number(String(d.params?.poles ?? "1").replace(/\D/g, "") || 1) : 3;
-      return dinBreaker(poles, t === "power-3ph" ? "3×380" : t === "power-230vac" ? "230 V" : t === "motor-protector" ? "QM" : "C16");
+    if (t === "power-3ph" || t === "breaker" || t === "power-230vac" || t === "motor-protector" || t === "rcd") {
+      const poles = t === "power-230vac" || t === "rcd" ? 2 : t === "breaker" ? Number(String(d.params?.poles ?? "1").replace(/\D/g, "") || 1) : 3;
+      const label = t === "power-3ph" ? "3×380" : t === "power-230vac" ? "230 V" : t === "motor-protector" ? "QM" : t === "rcd" ? `ID ${d.params?.idn ?? 30}mA` : `${d.params?.curve ?? "C"}${d.params?.In ?? 6}`;
+      const m = dinBreaker(poles, label, { test: t === "rcd" });
+      keysOf(m, d.id);
+      // La palanca sigue al estado (baja si dispara) y se acciona con clic:
+      // red 230 VAC y trifásica (interruptor general), termomagnético y guardamotor.
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      for (const l of m.levers) railHits.push({ mesh: l, id: d.id, act: t === "motor-protector" ? "knob" : "lever" });
+      return m;
     }
-    if (t === "power-24vdc") return dinPsu();
+    if (t === "power-24vdc") {
+      const m = dinPsu();
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      return m;
+    }
     if (t === "jwplc-basic") {
       const m = plcBasic();
       plcs.push({ id: d.id, paint: m.screen?.paint, leds: m.leds ?? [], tft: m.tft, tftMesh: m.tftMesh });
+      // Botonera de la placa: cada tecla es su señal BTN_* (se mantiene mientras se aprieta).
+      for (const k of m.keys ?? []) railHits.push({ mesh: k.mesh, id: k.sig, key: k.sig });
       return m;
     }
     if (t === "vfd-el") {
       const m = vfdModel();
       vfds.push({ id: d.id, paint: m.screen.paint, led: m.led, plane: m.screen.plane });
+      keysOf(m, d.id);
+      return m;
+    }
+    if (["ammeter", "voltmeter", "energy-meter", "signal-source", "potentiometer", "usb-rs485"].includes(t)) {
+      const m = dinMeter(t);
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      return m;
+    }
+    if (t === "feedthrough") return feedthroughModel(d.params ?? {});
+    if (t === "overload-relay") {
+      const m = dinOverload();
+      keysOf(m, d.id);
+      return m;
+    }
+    if (t === "temp-controller" || t === "remote-io" || t === "remote-io-tcp") {
+      const m = t === "temp-controller" ? tempCtrlModel() : remoteIoModel(t === "remote-io-tcp");
+      mods.push({ id: d.id, update: m.update, live: m.live });
       return m;
     }
     if (t === "contactor") {
@@ -2445,14 +3400,20 @@ function buildPanel(spec, { bench = false } = {}) {
     return dinRelay();
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
-  const row1 = [...of("power-230vac", "power-3ph", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("jwplc-basic")].map(withId);
-  const row2 = [...of("vfd-el"), ...of("contactor"), ...of("relay", "timer-relay", "ssr", "level-relay")].map(withId);
+  const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
+  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay"), ...of("feedthrough")].map(withId);
   const gap = 0.025;
   const rowW = (r) => r.reduce((a, m) => a + m.w + gap, -gap);
-  const W = Math.max(0.6, Math.min(1.7, Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.17 : 0) + 0.24));
+  // Tablero armado a mano (modo Armar › Tablero): medidas propias y el lugar
+  // de cada equipo en la placa, en metros desde su esquina inferior izquierda.
+  const PL = bench ? null : spec.plant3d?.panel ?? null;
+  const LAY = PL?.layout && Object.keys(PL.layout).length ? PL.layout : null;
+  const SIZE = Array.isArray(PL?.size) ? PL.size : null;
+  const DOOR = PL?.door && typeof PL.door === "object" ? PL.door : null;
+  const W = SIZE ? Math.max(0.4, Math.min(2.4, Number(SIZE[0]) || 0.8)) : Math.max(0.6, Math.min(1.7, Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.17 : 0) + 0.24));
   // Banco sin segunda fila (sin contactores ni relés): un solo riel.
   const oneRail = bench && !row2.length;
-  const H = bench ? (oneRail ? 0.6 : 1.05) + benchRows * 0.2 : 1.25;
+  const H = bench ? (oneRail ? 0.6 : 1.05) + benchRows * 0.2 : SIZE ? Math.max(0.4, Math.min(2.2, Number(SIZE[1]) || 1.25)) : 1.25;
   const D = 0.32;
   const legH = bench ? 0.8 : 0.4;
   const y0 = legH;
@@ -2544,10 +3505,11 @@ function buildPanel(spec, { bench = false } = {}) {
   const yR2 = y0 + H - 0.75;
   const yLow = bench ? y0 + H - (oneRail ? 0.52 : 0.97) : y0 + 0.26;
   const yTb = y0 + 0.13;
+  let yTbDuct = yLow;
   // Canaletas horizontales y una vertical a la izquierda (la que recibe el mazo de la puerta).
   const hx1 = -W / 2 + 0.085;
   const hx2 = W / 2 - 0.05;
-  for (const y of new Set([yTop, yMid, yLow])) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
+  if (!LAY) for (const y of new Set([yTop, yMid, yLow])) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
   const vdX = -W / 2 + 0.058;
   const vd = box(0.045, yTop - yLow + 0.06, 0.06, mat(0xa7adb4, { roughness: 0.7 }));
   vd.position.set(vdX, (yTop + yLow) / 2, zf + 0.03);
@@ -2556,21 +3518,90 @@ function buildPanel(spec, { bench = false } = {}) {
   g.add(vd, vdl);
   // Equipos sobre los rieles; se anota dónde quedó cada uno para cablear.
   const at = new Map();
+  const railM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
   const place = (row, y, upY, downY) => {
     let x = -rowW(row) / 2 + 0.035;
     for (const m of row) {
       const cx = x + m.w / 2;
       m.group.position.set(cx, y, zf);
+      m.group.userData.panelDev = m.id;
+      m.group.userData.panelSize = [m.w, m.h];
       g.add(m.group);
       at.set(m.id, { m, cx, y, upY, downY });
       x += m.w + gap;
     }
-    const rail = box(hx2 - hx1, 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
+    if (LAY) return; // el riel va por fila de lo armado a mano
+    const rail = box(hx2 - hx1, 0.035, 0.008, railM);
     rail.position.set((hx1 + hx2) / 2, y, zf + 0.004);
     g.add(rail);
   };
   place(row1, yR1, yTop, yMid);
   if (!oneRail) place(row2, yR2, yMid, yLow);
+  // Barra de tierra al pie, a la derecha (la bornera de salida va a la izquierda).
+  for (const d of of("earth-bar")) {
+    const m = earthBarModel();
+    const cx = hx2 - m.w / 2 - 0.02;
+    m.group.position.set(cx, yTb, zf);
+    m.group.userData.panelDev = d.id;
+    m.group.userData.panelSize = [m.w, m.h];
+    g.add(m.group);
+    at.set(d.id, { m, cx, y: yTb, upY: yLow, downY: yLow });
+  }
+  // Placa de montaje (para armar el tablero a mano): esquina inferior izquierda y medidas.
+  const PLATE = { left: -W / 2 + 0.03, bottom: y0 + 0.03, w: W - 0.06, h: H - 0.06, z: zf };
+  g.userData.plate = PLATE;
+  if (LAY) {
+    // Cada equipo en su lugar (esquina inferior izquierda, en la placa).
+    for (const [id, a] of at) {
+      const xy = LAY[id];
+      if (!Array.isArray(xy)) continue;
+      a.cx = PLATE.left + Number(xy[0]) + a.m.w / 2;
+      a.y = PLATE.bottom + Number(xy[1]) + a.m.h / 2;
+      a.m.group.position.set(a.cx, a.y, zf);
+    }
+    // Filas: equipos con el centro a menos de 5 cm; un riel DIN por fila,
+    // canaletas arriba, entre filas (si hay lugar) y abajo.
+    const items = [...at.values()].sort((p, q) => q.y - p.y);
+    const rows = [];
+    for (const a of items) {
+      const r = rows.find((r) => Math.abs(r.y - a.y) < 0.05);
+      if (r) r.items.push(a);
+      else rows.push({ y: a.y, items: [a] });
+    }
+    const top = (a) => a.y + a.m.h / 2;
+    const bot = (a) => a.y - a.m.h / 2;
+    const ducts = [];
+    const plateTop = PLATE.bottom + PLATE.h;
+    const hiTop = Math.max(...items.map(top));
+    if (plateTop - hiTop >= 0.07) ducts.push(Math.min(plateTop - 0.04, hiTop + 0.05));
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const lo = Math.min(...rows[i].items.map(bot));
+      const hi = Math.max(...rows[i + 1].items.map(top));
+      if (lo - hi >= 0.07) ducts.push((lo + hi) / 2);
+    }
+    const loBot = Math.min(...items.map(bot));
+    // Abajo queda la bornera de salida (hasta yTb + 4 cm): la canaleta de abajo va sobre ella.
+    const tbTop = yTb + 0.04;
+    if (loBot - tbTop >= 0.07) ducts.push(Math.max(tbTop + 0.035, loBot - 0.05));
+    for (const y of ducts) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
+    for (const r of rows) {
+      const x1 = Math.min(...r.items.map((a) => a.cx - a.m.w / 2)) - 0.03;
+      const x2 = Math.max(...r.items.map((a) => a.cx + a.m.w / 2)) + 0.03;
+      const rail = box(x2 - x1, 0.035, 0.008, railM);
+      rail.position.set((x1 + x2) / 2, r.y, zf + 0.004);
+      g.add(rail);
+    }
+    g.userData.board = { rails: rows.length, ducts: ducts.length };
+    // La bornera de salida sube a la canaleta más cercana sobre ella.
+    yTbDuct = ducts.filter((y) => y > yTb + 0.05).sort((p, q) => p - q)[0] ?? yLow;
+    // Cada borne sale a la canaleta más cercana hacia su lado.
+    for (const a of at.values()) {
+      const up = ducts.filter((y) => y > a.y).sort((p, q) => p - q)[0];
+      const dn = ducts.filter((y) => y < a.y).sort((p, q) => q - p)[0];
+      a.upY = up ?? dn ?? a.y + 0.1;
+      a.downY = dn ?? up ?? a.y - 0.1;
+    }
+  }
   // Puerta con bisagras, burlete, manija y bolsillo de planos; mandos en su cara exterior.
   const hinge = new THREE.Group();
   hinge.position.set(-W / 2, y0, D / 2);
@@ -2602,7 +3633,8 @@ function buildPanel(spec, { bench = false } = {}) {
   }
   const lamps = [];
   const doorAt = new Map();
-  const hits = [];
+  const doorGroups = [];
+  const hits = [...railHits];
   const controls = [];
   if (bench && door.length) {
     const top = yLow - y0 - 0.14 + 0.065;
@@ -2613,38 +3645,50 @@ function buildPanel(spec, { bench = false } = {}) {
   }
   door.forEach((d, i) => {
     const cols = bench ? benchCols : Math.max(1, Math.min(4, door.length));
-    const cx = ((i % cols) + 0.5) * (W / cols);
-    const cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : H * 0.72 - Math.floor(i / cols) * 0.22;
+    let cx = ((i % cols) + 0.5) * (W / cols);
+    let cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : H * 0.72 - Math.floor(i / cols) * 0.22;
+    // Puerta armada a mano: centro de cada mando, en metros desde la esquina inferior izquierda de la puerta.
+    const dxy = DOOR?.[d.id];
+    if (Array.isArray(dxy)) [cx, cy] = [Number(dxy[0]), Number(dxy[1])];
     doorAt.set(d.id, { cx, cy });
+    // Cada mando es un grupo (se arrastra entero en «Armar el tablero»).
+    const dg = new THREE.Group();
+    dg.position.set(cx, cy, 0);
+    if (!bench) {
+      dg.userData.doorDev = d.id;
+      dg.userData.panelSize = [0.07, 0.07];
+    }
+    hinge.add(dg);
+    doorGroups.push(dg);
     const t = base(d.type);
-    const isPush = t === "pushbutton-no" || t === "pushbutton-nc" || t === "pushbutton-lit";
+    const isPush = t.startsWith("pushbutton");
     if (isPush || t.startsWith("selector")) {
       // Mando de 22 mm: marco cuadrado oscuro y aro claro (así no se confunde con un piloto).
       const frame = box(0.058, 0.058, 0.012, PM.black);
-      frame.position.set(cx, cy, 0.017);
+      frame.position.set(0, 0, 0.017);
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0255, 0.0045, 10, 28), mat(0xd9dde2, { metalness: 0.55, roughness: 0.3 }));
-      ring.position.set(cx, cy, 0.024);
-      hinge.add(frame, ring);
+      ring.position.set(0, 0, 0.024);
+      dg.add(frame, ring);
     } else if (t === "lamp") {
       // Piloto: cuerpo angosto con aro negro y lente en cúpula.
       const ring = cyl(0.026, 0.016, PM.black, 24);
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(cx, cy, 0.019);
-      hinge.add(ring);
+      ring.position.set(0, 0, 0.019);
+      dg.add(ring);
     } else if (t !== "emergency-stop" && t !== "buzzer") {
       const ring = cyl(0.036, 0.02, mat(0x8b929b, { metalness: 0.6, roughness: 0.3 }), 24);
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(cx, cy, 0.02);
-      hinge.add(ring);
+      ring.position.set(0, 0, 0.02);
+      dg.add(ring);
     }
     if (t === "lamp" || t === "pushbutton-lit") {
       const hex = LAMP_HEX[d.params?.color] ?? LAMP_HEX.verde;
       const r = t === "lamp" ? 0.02 : 0.021;
       const lens = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat(dimHex(hex), { emissive: 0x000000, transparent: true, opacity: 0.95, roughness: 0.25 }));
       lens.rotation.x = Math.PI / 2;
-      lens.position.set(cx, cy, t === "lamp" ? 0.027 : 0.026);
+      lens.position.set(0, 0, t === "lamp" ? 0.027 : 0.026);
       if (t === "pushbutton-lit") lens.scale.set(1, 0.35, 1); // casi plano: es un botón
-      hinge.add(lens);
+      dg.add(lens);
       lamps.push({ id: d.id, lens, hex });
       if (t === "pushbutton-lit") {
         hits.push({ mesh: lens, id: d.id });
@@ -2652,32 +3696,32 @@ function buildPanel(spec, { bench = false } = {}) {
       }
     } else if (t === "emergency-stop") {
       const yb = box(0.09, 0.09, 0.004, mat(0xf2cf1d));
-      yb.position.set(cx, cy, 0.013);
+      yb.position.set(0, 0, 0.013);
       const mush = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), PM.red);
       mush.rotation.x = Math.PI / 2;
-      mush.position.set(cx, cy, 0.035);
-      hinge.add(yb, mush);
+      mush.position.set(0, 0, 0.035);
+      dg.add(yb, mush);
       hits.push({ mesh: mush, id: d.id });
       controls.push({ id: d.id, action: "press", kind: "push", mesh: mush, z0: 0.035 });
     } else if (t === "buzzer") {
       // Zumbador: cuerpo negro con rejilla.
       const bz = cyl(0.03, 0.03, PM.black, 20);
       bz.rotation.x = Math.PI / 2;
-      bz.position.set(cx, cy, 0.03);
-      hinge.add(bz);
+      bz.position.set(0, 0, 0.03);
+      dg.add(bz);
       for (const r of [0.008, 0.016]) {
         const gr = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0018, 6, 20), PM.grey);
-        gr.position.set(cx, cy, 0.046);
-        hinge.add(gr);
+        gr.position.set(0, 0, 0.046);
+        dg.add(gr);
       }
     } else if (t.startsWith("selector")) {
       const knob = cyl(0.026, 0.02, PM.black, 20);
       knob.rotation.x = Math.PI / 2;
-      knob.position.set(cx, cy, 0.034);
+      knob.position.set(0, 0, 0.034);
       const bar = box(0.012, 0.045, 0.02, PM.black);
-      bar.position.set(cx, cy, 0.05);
+      bar.position.set(0, 0, 0.05);
       bar.rotation.z = -0.6;
-      hinge.add(knob, bar);
+      dg.add(knob, bar);
       hits.push({ mesh: knob, id: d.id }, { mesh: bar, id: d.id });
       controls.push({ id: d.id, action: "position", kind: "rot", mesh: bar });
     } else {
@@ -2686,30 +3730,32 @@ function buildPanel(spec, { bench = false } = {}) {
       const nc = t === "pushbutton-nc";
       const btn = cyl(0.021, 0.012, bc != null ? mat(bc, { roughness: 0.45 }) : nc ? PM.red : PM.green, 28);
       btn.rotation.x = Math.PI / 2;
-      btn.position.set(cx, cy, 0.027);
+      btn.position.set(0, 0, 0.027);
       const glyph = plate(0.026, 0.026, nc ? "O" : "I", { bg: "rgba(0,0,0,0)", fg: "#ffffff", font: "bold 120px sans-serif" });
       glyph.rotation.x = -Math.PI / 2;
       glyph.position.y = 0.0062;
       btn.add(glyph);
-      hinge.add(btn);
+      dg.add(btn);
       hits.push({ mesh: btn, id: d.id });
       controls.push({ id: d.id, action: "press", kind: "push", mesh: btn, z0: 0.027 });
     }
     // Por dentro de la puerta: los bloques de contacto del mando, con sus cables.
     const blk = box(0.05, 0.05, 0.04, PM.white);
-    blk.position.set(cx, cy, -0.035);
+    blk.position.set(0, 0, -0.035);
     const blkScr = box(0.04, 0.008, 0.004, PM.screw);
-    blkScr.position.set(cx, cy + 0.02, -0.056);
-    hinge.add(blk, blkScr);
+    blkScr.position.set(0, 0.02, -0.056);
+    dg.add(blk, blkScr);
     const tag = plate(0.1, 0.024, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
-    tag.position.set(cx, cy - 0.06, 0.012);
-    hinge.add(tag);
+    tag.position.set(0, -0.06, 0.012);
+    dg.add(tag);
   });
   const brand = plate(0.24, 0.05, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" });
   brand.position.set(W / 2, H - 0.08, 0.012);
   if (!bench) hinge.add(brand);
   hinge.rotation.y = bench ? 0 : -1.7;
   g.add(hinge);
+  // Puerta (para armar a mano los mandos): su grupo y medidas; origen abajo a la izquierda, cara exterior en z = 0,011.
+  if (!bench) g.userData.door = { hinge, w: W, h: H, z: 0.011 };
   const termPts = new Map();
   wirePanel();
   // Modo Diagnóstico: un punto por borne (se ven con el multímetro abierto),
@@ -2859,7 +3905,7 @@ function buildPanel(spec, { bench = false } = {}) {
       const hex = tb.hexes[0];
       // La borna de salida lleva el borne del equipo de campo que alimenta.
       mark(tb.end, g, x, yTb + 0.02, zf + 0.064);
-      g.add(run([[x, yTb + 0.035, zf + 0.05], [x, yLow - 0.03, zIn]], R, wm(hex)));
+      g.add(run([[x, yTb + 0.035, zf + 0.05], [x, yTbDuct - 0.03, zIn]], R, wm(hex)));
       g.add(run([[x, yTb - 0.035, zf + 0.05], [x, y0 + 0.012, zf + 0.05]], R * 1.3, wm(hex)));
     });
     const endStop = box(0.006, 0.08, 0.065, mat(0x2b2f35));
@@ -2899,16 +3945,42 @@ function buildPanel(spec, { bench = false } = {}) {
       g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.011, 8), new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 })));
     }
   }
+  // Torres de señalización (jwsim/stack-light) sobre el techo del tablero:
+  // base negra, rojo arriba, ámbar y verde abajo; tapa con zumbador.
+  const towers = of("stack-light");
+  towers.forEach((d, i) => {
+    const tw = new THREE.Group();
+    tw.position.set((i - (towers.length - 1) / 2) * Math.min(0.16, (W - 0.1) / Math.max(1, towers.length)), y0 + H + (bench ? 0.02 : 0.08), bench ? -D / 2 + 0.03 : 0);
+    const foot = cyl(0.034, 0.03, PM.black, 24);
+    foot.position.y = 0.015;
+    const pole = cyl(0.009, 0.08, mat(0x8b929b, { metalness: 0.6, roughness: 0.3 }), 12);
+    pole.position.y = 0.07;
+    tw.add(foot, pole);
+    ["green", "amber", "red"].forEach((key, k) => {
+      const hex = LAMP_HEX[{ green: "verde", amber: "amarillo", red: "rojo" }[key]];
+      const off = new THREE.Color(hex).multiplyScalar(0.2).getHex(); // apagada: bien oscura para que se note el destello
+      const lens = cyl(0.032, 0.065, mat(off, { emissive: 0x000000, transparent: true, opacity: 0.92, roughness: 0.25 }), 24);
+      lens.position.y = 0.11 + 0.0325 + k * 0.068;
+      const ring = cyl(0.033, 0.004, PM.black, 24);
+      ring.position.y = 0.11 + k * 0.068;
+      tw.add(lens, ring);
+      lamps.push({ id: d.id, key, lens, hex, off });
+    });
+    const cap = cyl(0.033, 0.035, PM.black, 24);
+    cap.position.y = 0.11 + 3 * 0.068 + 0.0175;
+    tw.add(cap);
+    g.add(tw);
+  });
   const glandX = (k, n) => -W / 2 + 0.12 + (k * (W - 0.24)) / Math.max(1, n - 1);
-  bakeStatic(g, [...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh])]);
-  return { group: g, W, D, H, legH, vfds, plcs, contactors, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio };
+  bakeStatic(g, [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live)]);
+  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio };
 }
 
 // Electrobomba y válvulas de la sala de bombas. Eje de la bomba a lo largo de z
 // (motor hacia +z, voluta hacia −z); origen en el centro de la base, sobre la losa.
 const PUMP = {
-  blue: mat(0x2f6fb5, { metalness: 0.35, roughness: 0.45 }),
-  blueDk: mat(0x24578f, { metalness: 0.35, roughness: 0.5 }),
+  blue: mat(0x3d6585, { metalness: 0.35, roughness: 0.45 }),
+  blueDk: mat(0x2f4f6b, { metalness: 0.35, roughness: 0.5 }),
   iron: mat(0x6f7882, { metalness: 0.5, roughness: 0.45 }),
   steel: mat(0xb8c0c8, { metalness: 0.6, roughness: 0.35 }),
   base: mat(0x3a4048, { metalness: 0.4, roughness: 0.55 }),
@@ -3025,9 +4097,25 @@ function electroPump(id, ay) {
   fan.rotation.x = Math.PI / 2;
   fan.position.set(0, ay, mz + 0.24);
   g.add(fan);
+  // Aspas del ventilador detrás de la rejilla: giran con el motor.
+  const fanRotor = new THREE.Group();
+  const bladeM = mat(0xe8eaed, { roughness: 0.5 });
+  for (let k = 0; k < 6; k++) {
+    const bl = box(0.026, 0.1, 0.006, bladeM);
+    bl.position.y = 0.06;
+    const arm = new THREE.Group();
+    arm.add(bl);
+    arm.rotation.z = (k / 6) * Math.PI * 2;
+    fanRotor.add(arm);
+  }
+  const fanHub = cyl(0.02, 0.012, bladeM, 12);
+  fanHub.rotation.x = Math.PI / 2;
+  fanRotor.add(fanHub);
+  fanRotor.position.set(0, ay, mz + 0.3);
+  g.add(fanRotor);
   for (const r of [0.04, 0.075, 0.11]) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.005, 6, 28), PUMP.iron);
-    ring.position.set(0, ay, mz + 0.296);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.004, 6, 28), PUMP.iron);
+    ring.position.set(0, ay, mz + 0.31);
     g.add(ring);
   }
   // Caja de bornes con prensaestopa hacia el tablero, y placa de datos al costado.
@@ -3070,7 +4158,7 @@ function electroPump(id, ay) {
   inF.rotation.x = Math.PI / 2;
   inF.position.set(0, ay, -0.3);
   g.add(out, outF, inl, inF);
-  return { group: g, gland: [0.105, ay + R + 0.04, mz], dischargeY: ay + 0.25, suctionZ: -0.31 };
+  return { group: g, fan: fanRotor, gland: [0.105, ay + R + 0.04, mz], dischargeY: ay + 0.25, suctionZ: -0.31 };
 }
 
 /** Tanque elevado de la azotea (polietileno, con tapa), para la cisterna del edificio. */
@@ -3112,47 +4200,159 @@ function buildBuilding(p, spec = { devices: [] }) {
     .split(/[\s,;]+/)
     .filter(Boolean);
   const n = Math.max(1, ids.length);
+  // Edificio a escala real (pisos de 2,80 m): a la izquierda los departamentos
+  // (macizo, con ventanas que se encienden con el consumo) y a la derecha la
+  // caja de escalera, hueca y caminable (vista «Caminar»): puerta en la
+  // fachada, dos tramos por piso con sus descansos y la caseta en la azotea.
   const floors = 5;
-  const FH = 0.72;
+  const FH = 2.8;
   const BH = floors * FH;
-  const W = Math.max(5.6, 3.6 + 0.9 * n);
-  const DP = 2.8;
-  const steel = mat(0xb8c0c8, { metalness: 0.6, roughness: 0.35 });
-  const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
+  const We = Math.max(5.6, 3.6 + 0.9 * n); // ancho de azotea que ocupan los equipos
+  const DP = 6;
+  const CW = 2.8; // caja de escalera
+  const cx0 = We + 0.3;
+  const W = cx0 + CW;
+  const WT = 0.15; // muros de la caja
+  const steel = mat(0xb8c0c8, { metalness: 0.6, roughness: 0.35, map: tex("cepillado", 1, 4) });
+  const pipeM = mat(0x3d6585, { metalness: 0.3 });
   const conduitM = mat(0x5f6670, { roughness: 0.6 });
-  // Edificio: fachada con ventanas que se encienden con el consumo, ingreso y parapeto.
-  const bldg = box(W, BH, DP, mat(0xd9dee4, { roughness: 0.85 }));
-  bldg.position.set(W / 2, BH / 2, 0);
+  const wallM = mat(0xd9dee4, { roughness: 0.88, map: tex("concreto", 4, 4) });
+  const trimM = mat(0xc4cad1, { roughness: 0.85, map: tex("concreto", 6, 1) });
+  const bldg = box(cx0, BH, DP, wallM);
+  bldg.position.set(cx0 / 2, BH / 2, 0);
   g.add(bldg);
   const winM = mat(0x2a2e33, { emissive: 0x000000 });
-  const cols = Math.floor((W - 0.6) / 0.62);
+  const cols = Math.max(1, Math.floor((cx0 - 0.6) / 1.9));
+  const gapW = (cx0 - cols * 1.2) / (cols + 1);
   for (let f = 0; f < floors; f++)
     for (let c = 0; c < cols; c++) {
-      if (f === 0 && c === Math.floor(cols / 2)) continue;
-      const w = box(0.34, 0.4, 0.02, winM);
-      w.position.set(0.5 + c * 0.62 + 0.17, f * FH + 0.36, DP / 2 + 0.01);
+      const w = box(1.2, 1.3, 0.02, winM);
+      w.position.set(gapW + c * (1.2 + gapW) + 0.6, f * FH + 1.5, DP / 2 + 0.01);
       g.add(w);
     }
-  const doorB = box(0.5, 0.6, 0.02, mat(0x3a4048));
-  doorB.position.set(0.5 + Math.floor(cols / 2) * 0.62 + 0.17, 0.3, DP / 2 + 0.01);
-  g.add(doorB);
   for (let f = 1; f < floors; f++) {
-    const slabLine = box(W + 0.04, 0.05, DP + 0.04, mat(0xc4cad1));
-    slabLine.position.set(W / 2, f * FH, 0);
+    const slabLine = box(cx0 + 0.04, 0.12, DP + 0.04, trimM);
+    slabLine.position.set(cx0 / 2, f * FH, 0);
     g.add(slabLine);
   }
-  const roofM = mat(0x8e959d, { roughness: 0.95 });
-  const roof = box(W, 0.04, DP, roofM);
-  roof.position.set(W / 2, BH + 0.02, 0);
+  // Caja de escalera: muros (vistos por dentro y por fuera), puerta de calle y caseta.
+  const coreM = mat(0xe4e7eb, { roughness: 0.9, side: THREE.DoubleSide, map: tex("concreto", 2, 4) });
+  const CH = BH + 2.7; // con la caseta
+  const wall = (w, h, d, x, y, z, m = coreM) => {
+    const o = box(w, h, d, m);
+    o.position.set(x, y, z);
+    g.add(o);
+    return o;
+  };
+  const doorX = cx0 + CW / 2; // puerta de calle, al centro de la caja
+  const DW = 1.1;
+  const DH = 2.2;
+  wall(WT, CH, DP, W - WT / 2, CH / 2, 0); // derecha
+  wall(CW, CH, WT, cx0 + CW / 2, CH / 2, -DP / 2 + WT / 2); // fondo
+  // Fachada de la caja con la puerta abajo.
+  const fz = DP / 2 - WT / 2;
+  wall(doorX - DW / 2 - cx0, CH, WT, (cx0 + doorX - DW / 2) / 2, CH / 2, fz);
+  wall(W - doorX - DW / 2, CH, WT, (W + doorX + DW / 2) / 2, CH / 2, fz);
+  wall(DW, CH - DH, WT, doorX, DH + (CH - DH) / 2, fz);
+  const frameM = mat(0x3a4048, { metalness: 0.4 });
+  wall(DW + 0.12, 0.08, WT + 0.04, doorX, DH + 0.04, fz, frameM);
+  const sign = label("Escalera · azotea");
+  sign.position.set(doorX, DH + 0.5, DP / 2 + 0.2);
+  g.add(sign);
+  // Techo de la caseta y su puerta hacia la azotea (muro izquierdo, en el descanso de adelante).
+  wall(CW + 0.1, 0.15, DP, cx0 + CW / 2, CH + 0.075, 0, mat(0xc4cad1, { emissive: 0x34373b }));
+  const roofDoorZ0 = 1.75;
+  const roofDoor = { z0: roofDoorZ0, z1: 2.75, h: BH + 0.04 + 2.1 };
+  // Muro izquierdo (lado departamentos): entero hasta la azotea; en la caseta, con el vano de la puerta.
+  wall(WT, BH + 0.04, DP, cx0 + WT / 2, (BH + 0.04) / 2, 0);
+  const capH = CH - (BH + 0.04);
+  const zc = (roofDoor.z0 + roofDoor.z1) / 2;
+  wall(WT, capH, roofDoor.z0 + DP / 2, cx0 + WT / 2, BH + 0.04 + capH / 2, (-DP / 2 + roofDoor.z0) / 2);
+  wall(WT, capH, DP / 2 - roofDoor.z1, cx0 + WT / 2, BH + 0.04 + capH / 2, (roofDoor.z1 + DP / 2) / 2);
+  wall(WT, CH - roofDoor.h, roofDoor.z1 - roofDoor.z0, cx0 + WT / 2, roofDoor.h + (CH - roofDoor.h) / 2, zc);
+  const rSign = label("Escalera");
+  rSign.position.set(cx0 - 0.1, roofDoor.h + 0.35, zc);
+  g.add(rSign);
+  // Escalera: por piso, tramo A (mitad izquierda) sube hacia el fondo y tramo
+  // B (mitad derecha) vuelve hacia adelante; descansos atrás y adelante.
+  const inX0 = cx0 + WT;
+  const inX1 = W - WT;
+  const midX = (inX0 + inX1) / 2;
+  const LZ = 1.4; // los tramos van de z = +LZ a z = −LZ
+  const zB = -DP / 2 + WT; // fondo interior
+  const zF = DP / 2 - WT; // frente interior
+  // Con un poco de luz propia: bajo las losas la luz del cielo no llega y se verían negras.
+  const stepM = mat(0xb9bfc6, { roughness: 0.9, emissive: 0x2a2d31 });
+  const slabM = mat(0xaab1b9, { roughness: 0.9, emissive: 0x34373b });
+  const railM = mat(0x5b6570, { metalness: 0.5 });
+  const NS = 8;
+  const rise = FH / 2 / NS;
+  const tread = (2 * LZ) / NS;
+  for (let f = 0; f < floors; f++) {
+    const y0 = f * FH;
+    // Peldaños en diente de sierra apoyados en la losa inclinada: cada uno baja
+    // solo hasta la losa (rise + 8 cm), así bajo el tramo queda la altura libre
+    // del piso (antes eran bloques macizos que colgaban 1,4 m bajo el tramo).
+    const SH = rise + 0.08;
+    for (let k = 0; k < NS; k++) {
+      // Tramo A: de adelante (z = +LZ) hacia el fondo.
+      const sa = box(midX - 0.05 - inX0, SH, tread, stepM);
+      sa.position.set((inX0 + midX - 0.05) / 2, y0 + rise * (k + 1) - SH / 2, LZ - tread * (k + 0.5));
+      // Tramo B: del fondo hacia adelante, sobre el descanso de atrás.
+      const sb = box(inX1 - midX - 0.05, SH, tread, stepM);
+      sb.position.set((midX + 0.05 + inX1) / 2, y0 + FH / 2 + rise * (k + 1) - SH / 2, -LZ + tread * (k + 0.5));
+      g.add(sa, sb);
+    }
+    // Losas inclinadas bajo cada tramo (se ven desde el tramo de abajo).
+    for (const [x0, x1, ya, yb] of [[inX0, midX - 0.05, y0, y0 + FH / 2], [midX + 0.05, inX1, y0 + FH / 2, y0 + FH]]) {
+      const L = Math.hypot(2 * LZ, FH / 2);
+      const sl = box(x1 - x0, 0.12, L, slabM);
+      sl.position.set((x0 + x1) / 2, (ya + yb) / 2 - 0.12, 0);
+      sl.rotation.x = (x0 === inX0 ? 1 : -1) * Math.atan2(FH / 2, 2 * LZ);
+      g.add(sl);
+    }
+    // Descanso de atrás (medio piso) y de adelante (piso siguiente).
+    wall(inX1 - inX0, 0.15, -LZ - zB, (inX0 + inX1) / 2, y0 + FH / 2 - 0.075, (zB - LZ) / 2, slabM);
+    wall(inX1 - inX0, 0.15, zF - LZ, (inX0 + inX1) / 2, y0 + FH - 0.075 + (f === floors - 1 ? 0.04 : 0), (zF + LZ) / 2, slabM);
+    // Baranda entre los tramos, con sus parantes en los descansos.
+    const ang = Math.atan2(FH / 2, 2 * LZ);
+    for (const [yc, sg] of [[y0 + FH / 4 + 0.9, 1], [y0 + (3 * FH) / 4 + 0.9, -1]]) {
+      const rl = box(0.04, 0.04, Math.hypot(2 * LZ, FH / 2), railM);
+      rl.position.set(midX, yc, 0);
+      rl.rotation.x = sg * ang;
+      g.add(rl);
+    }
+    const p1 = box(0.06, 1.0, 0.06, railM);
+    p1.position.set(midX, y0 + FH / 2 + 0.5, -LZ);
+    const p2 = box(0.06, 1.0, 0.06, railM);
+    p2.position.set(midX, y0 + FH + 0.5, LZ);
+    g.add(p1, p2);
+    // Puerta del departamento en cada descanso de adelante (no se entra).
+    if (f + 1 < floors) {
+      const dd = box(0.04, 2.1, 0.95, mat(0x8a5a35, { roughness: 0.7 }));
+      dd.position.set(inX0 + 0.02, (f + 1) * FH + 1.05, (zF + LZ) / 2);
+      const num = label(`Piso ${f + 2}`);
+      num.position.set(inX0 + 0.1, (f + 1) * FH + 2.4, (zF + LZ) / 2);
+      g.add(dd, num);
+    }
+  }
+  // Puerta del departamento del primer piso, junto al ingreso.
+  const dd1 = box(0.04, 2.1, 0.95, mat(0x8a5a35, { roughness: 0.7 }));
+  dd1.position.set(inX0 + 0.02, 1.05, (zF + LZ) / 2);
+  g.add(dd1);
+  // Losa de azotea: baldosa de 50 cm (la textura trae 2 × 2 baldosas).
+  const roofM = mat(0xa3a9b0, { roughness: 0.95 });
+  const roof = box(cx0, 0.04, DP, roofM);
+  roofM.map = tex("baldosa", cx0, DP);
+  roof.position.set(cx0 / 2, BH + 0.02, 0);
   g.add(roof);
   for (const [w, d, x, z] of [
-    [W, 0.08, W / 2, DP / 2 - 0.04],
-    [W, 0.08, W / 2, -DP / 2 + 0.04],
+    [cx0, 0.08, cx0 / 2, DP / 2 - 0.04],
+    [cx0, 0.08, cx0 / 2, -DP / 2 + 0.04],
     [0.08, DP, 0.04, 0],
-    [0.08, DP, W - 0.04, 0],
   ]) {
-    const par = box(w, 0.22, d, mat(0xc4cad1));
-    par.position.set(x, BH + 0.11, z);
+    const par = box(w, 1.0, d, trimM);
+    par.position.set(x, BH + 0.5, z);
     g.add(par);
   }
   const top = new THREE.Group();
@@ -3163,29 +4363,64 @@ function buildBuilding(p, spec = { devices: [] }) {
   const tankId = String(p.cisterna ?? "").split(".")[0];
   const tankDev = (spec.devices ?? []).find((d) => d.id === tankId && d.type === "jwsim/tank");
   let tank = null;
+  let floatRig = null;
+  let refill = null;
+  let ptRig = null;
+  const dyn = []; // piezas que se mueven: no entran al horneado estático
+  // Distribución de la azotea: los equipos van atrás (tanque, bombas,
+  // colectores e hidroneumático) y adelante queda el pasillo libre que viene
+  // de la caseta, con el tablero de frente a él. Ninguna tubería cruza el
+  // pasillo a la altura de la cabeza: la descarga sube por el muro de la
+  // caseta y pasa sobre la puerta a 2,45 m.
   const tx = 1.05;
-  const tz = -0.35;
+  const tz = -1.45;
   if (tankDev) {
     tank = buildRoofTank();
     tank.group.position.set(tx, 0, tz);
     top.add(tank.group);
     // Flotador colgado de su cable dentro del tanque.
+    // Interruptor de flotador (pera): el cable baja de la tapa hasta su
+    // contrapeso; desde ahí el flotador sigue el agua con su tramo libre y se
+    // da vuelta (contacto) al subir. Su altura sale de «Sube en» / «Baja en».
     const fl = (spec.devices ?? []).find((d) => d.type === "jwsim/float-switch" && String(d.params?.source ?? "").startsWith(`${tankId}.`));
     if (fl) {
-      const fy = 0.2 + tank.H * 0.45;
-      const floatB = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.1, 6, 12), mat(0xe7ebef));
-      floatB.position.set(tx + 0.25, fy, tz + 0.1);
-      floatB.rotation.z = 0.5;
-      top.add(floatB, run([[tx + 0.25, fy + 0.08, tz + 0.1], [tx + 0.25, tank.H + 0.32, tz + 0.1]], 0.008, mat(0x23272d)));
+      const hi = Number(fl.params?.alto ?? 80) / 100;
+      const lo = Number(fl.params?.bajo ?? 20) / 100;
+      const tie = [tx + 0.3, 0.2 + tank.H * ((hi + lo) / 2), tz + 0.12];
+      const cableM = mat(0x23272d);
+      top.add(run([[tie[0], tank.H + 0.32, tie[2]], tie], 0.008, cableM));
+      const weight = cyl(0.025, 0.06, mat(0x6b737d, { metalness: 0.6 }), 12);
+      weight.position.set(...tie);
+      const floatB = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.09, 6, 12), mat(0xe7ebef));
+      const free = cyl(0.007, 1, cableM, 8);
+      const tag = label(fl.id);
+      tag.position.set(tie[0] + 0.25, tank.H + 0.55, tie[2]);
+      top.add(weight, floatB, free, tag);
+      dyn.push(floatB, free);
+      const reach = Math.max(0.06, ((hi - lo) / 2) * tank.H + 0.05);
+      floatRig = {
+        id: fl.id,
+        update(level, up) {
+          const wy = 0.2 + Math.max(0, Math.min(1, level)) * tank.H;
+          const dy = Math.max(-reach, Math.min(reach * 0.9, wy - tie[1]));
+          const dx = Math.sqrt(Math.max(0, reach * reach - dy * dy));
+          const fp = [tie[0] - dx, tie[1] + dy, tie[2]];
+          floatB.position.set(...fp);
+          floatB.rotation.z = up ? -1.25 : -0.25;
+          aim(free, tie, fp);
+        },
+      };
+      floatRig.update(0.5, false);
     }
   }
 
   // Electrobombas sobre su base de concreto: motor (con caja de bornes y
   // ventilador), acople a la vista (gira con la velocidad) y voluta.
   const px0 = 2.35;
-  const pz = 0.15;
+  const pz = -0.95;
+  const zSuc = pz - 0.9; // colector de succión
   const skidW = 0.9 * n + 0.3;
-  const skid = box(skidW, 0.12, 1.0, mat(0x9aa0a6, { roughness: 0.9 }));
+  const skid = box(skidW, 0.12, 1.0, mat(0x9aa0a6, { roughness: 0.9, map: tex("concreto", 2, 1) }));
   skid.position.set(px0 - 0.45 + skidW / 2, 0.06, pz);
   top.add(skid);
   const ay = 0.36; // altura del eje
@@ -3212,61 +4447,143 @@ function buildBuilding(p, spec = { devices: [] }) {
     top.add(rotor, tag);
     // Succión desde el colector con su válvula de compuerta.
     const zs = pz + ep.suctionZ;
-    top.add(run([[x, ay, zs], [x, ay, -0.75]], 0.04, steel));
+    const suc = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
+    const dis = flowMat(0x3d6585, 0x9fd8ff, { metalness: 0.3 });
+    top.add(flowRun([[x, ay, zSuc], [x, ay, zs]], 0.04, suc));
     const sv = gateValve(0.04);
     sv.rotation.x = -Math.PI / 2;
-    sv.position.set(x, ay, (zs - 0.75) / 2);
+    sv.position.set(x, ay, (zs + zSuc) / 2);
     // Descarga vertical: retención y compuerta bridadas.
     const zd = pz - 0.16;
-    top.add(run([[x, ep.dischargeY, zd], [x, 1.05, zd]], 0.04, pipeM));
+    top.add(flowRun([[x, ep.dischargeY, zd], [x, 1.05, zd]], 0.04, dis));
     const cv = checkValve(0.04);
     cv.position.set(x, 0.6, zd);
     const dv = gateValve(0.04);
     dv.position.set(x, 0.86, zd);
     top.add(sv, cv, dv);
     const gl = ep.gland;
-    return { id, rotor, x, box: [x + gl[0] + 0.02, gl[1], pz + gl[2]] };
+    return { id, rotor, fan: ep.fan, suc, dis, x, grp: ep.group, box: [x + gl[0] + 0.02, gl[1], pz + gl[2]] };
   });
   // Colector de succión desde el pie del tanque, de descarga hasta el hidroneumático y la bajada.
   const xEnd = px0 + (n - 1) * 0.9;
-  top.add(run([[tank ? tx + 0.55 : px0 - 0.4, ay, -0.75], [xEnd + 0.15, ay, -0.75]], 0.05, steel));
+  const sucF = flowMat(0xb8c0c8, 0x9fd8ff, { metalness: 0.6, roughness: 0.35 });
+  const disF = flowMat(0x3d6585, 0x9fd8ff, { metalness: 0.3 });
+  const bajF = flowMat(0x3d6585, 0x9fd8ff, { metalness: 0.3 });
+  top.add(flowRun([[tank ? tx + 0.55 : px0 - 0.4, ay, zSuc], [xEnd + 0.15, ay, zSuc]], 0.05, sucF));
   const hx = xEnd + 0.75;
-  const downX = W - 0.25;
-  top.add(run([[px0 - 0.15, 1.05, pz - 0.16], [downX, 1.05, pz - 0.16], [downX, 1.05, DP / 2 + 0.12]], 0.05, pipeM));
-  const hydro = cyl(0.17, 0.6, mat(0x3a7bd5, { metalness: 0.3, roughness: 0.4 }), 28);
-  hydro.position.set(hx, 0.5, -0.6);
+  const hz = pz - 0.75;
+  // Descarga: colector detrás de las bombas, sube por el muro de la caseta,
+  // pasa sobre su puerta (2,45 m) y sale por el parapeto a la bajada.
+  const downX = cx0 - 0.2;
+  const zd0 = pz - 0.16;
+  const zUp = roofDoorZ0 - 0.35;
+  const yOver = 2.45;
+  top.add(flowRun([[px0 - 0.15, 1.05, zd0], [downX, 1.05, zd0], [downX, 1.05, zUp], [downX, yOver, zUp], [downX, yOver, DP / 2 + 0.12], [downX, 1.09, DP / 2 + 0.12]], 0.05, disF));
+  // Soportes de la tubería alta (sobre la puerta y en el parapeto).
+  for (const z of [zUp + 0.6, DP / 2 - 0.15]) {
+    const brk = box(0.2, 0.04, 0.06, steel);
+    brk.position.set(downX + 0.08, yOver - 0.07, z);
+    top.add(brk);
+  }
+  const hydro = cyl(0.17, 0.6, mat(0x45709a, { metalness: 0.3, roughness: 0.4 }), 28);
+  hydro.position.set(hx, 0.5, hz);
   const hfoot = cyl(0.12, 0.2, mat(0x3a4048), 16);
-  hfoot.position.set(hx, 0.1, -0.6);
+  hfoot.position.set(hx, 0.1, hz);
   top.add(hfoot);
   const dome = new THREE.Mesh(new THREE.SphereGeometry(0.17, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), hydro.material);
-  dome.position.set(hx, 0.8, -0.6);
-  top.add(hydro, dome, run([[hx, 0.9, -0.6], [hx, 1.05, -0.6], [hx, 1.05, pz - 0.16]], 0.03, pipeM));
-  const gg = gauge(0.08);
-  gg.position.set(hx - 0.25, 1.2, pz - 0.1);
+  dome.position.set(hx, 0.8, hz);
+  top.add(hydro, dome, run([[hx, 0.9, hz], [hx, 1.05, hz], [hx, 1.05, pz - 0.16]], 0.03, pipeM));
+  const gg = gauge(0.11);
+  gg.position.set(hx - 0.25, 1.23, pz - 0.1);
   top.add(gg, run([[hx - 0.25, 1.05, pz - 0.16], [hx - 0.25, 1.12, pz - 0.16]], 0.012, steel));
   // Transmisor de presión en el colector.
   const pt = (spec.devices ?? []).find((d) => d.type === "jwsim/pressure-rs485");
   let ptPos = null;
   if (pt) {
-    const tx2 = hx + 0.25;
+    const tx2 = xEnd + 0.28; // entre la última bomba y el manómetro, a la vista
     const body = cyl(0.035, 0.14, mat(0xb8c0c8, { metalness: 0.6 }), 16);
     body.position.set(tx2, 1.17, pz - 0.16);
     const head = cyl(0.05, 0.06, mat(0x23272d), 16);
     head.position.set(tx2, 1.27, pz - 0.16);
+    // Visor con la lectura (Err con el sensor abierto, apagado sin 24 V).
+    const lcd = screen(0.1, 0.045, { bg: "#0b1a10", fg: "#5dff8a", font: "bold 60px monospace" });
+    lcd.plane.position.set(tx2, 1.27, pz - 0.16 + 0.052);
+    lcd.paint("--");
     const tag = label(pt.id);
-    tag.position.set(tx2, 1.42, pz - 0.16);
-    top.add(body, head, tag);
+    tag.position.set(tx2, 1.45, pz - 0.16);
+    top.add(body, head, lcd.plane, tag);
     ptPos = [tx2, 1.27, pz - 0.16];
+    ptRig = { id: pt.id, lcd };
+    dyn.push(lcd.plane);
   }
   // Bajada por la fachada con una derivación hacia cada piso.
   const front = DP / 2 + 0.12;
-  g.add(run([[downX, BH + 1.09, front], [downX, 0.3, front]], 0.05, pipeM));
-  for (let f = 0; f < floors; f++) g.add(run([[downX, f * FH + 0.55, front], [downX - 0.25, f * FH + 0.55, front], [downX - 0.25, f * FH + 0.55, DP / 2]], 0.025, pipeM));
+  g.add(flowRun([[downX, BH + 1.09, front], [downX, 0.3, front]], 0.05, bajF));
+  for (let f = 0; f < floors; f++) g.add(flowRun([[downX, f * FH + 0.55, front], [downX - 0.25, f * FH + 0.55, front], [downX - 0.25, f * FH + 0.55, DP / 2]], 0.025, bajF));
 
-  // Tablero en la azotea, adelante a la derecha, con canalizaciones a los motores.
+  // Acometida de la red pública hasta el tanque elevado: viene por la vereda,
+  // pasa por el medidor y su llave, sube por la fachada y entra por la tapa,
+  // donde la válvula de flotador corta al llenarse (RED1.reposicion).
+  if (tank) {
+    const acoF = flowMat(0x8f9aa6, 0x9fd8ff, { metalness: 0.5, roughness: 0.4 });
+    const yG = -(BH + 0.04);
+    const xs = -0.12;
+    const zs = DP / 2 + 0.7;
+    const inX = tx - 0.32;
+    const inZ = tz + 0.18;
+    const vIn = 1.12; // válvula de flotador, bajo la tapa
+    top.add(flowRun([[-2.2, yG + 0.08, zs], [xs, yG + 0.08, zs], [xs, yG + 0.08, DP / 2 - 0.4], [xs, 1.6, DP / 2 - 0.4], [xs, 1.6, inZ], [inX, 1.6, inZ], [inX, vIn, inZ]], 0.03, acoF));
+    // Caja del medidor en la vereda (tapa con su visor) y llave de paso.
+    const niche = box(0.42, 0.1, 0.3, mat(0x9aa0a6, { roughness: 0.95 }));
+    niche.position.set(-1.35, yG + 0.05, zs);
+    const lid = box(0.38, 0.015, 0.26, mat(0x3a4048, { metalness: 0.4 }));
+    lid.position.set(-1.35, yG + 0.105, zs);
+    const meter = cyl(0.05, 0.05, mat(0x1f56c8, { metalness: 0.3 }), 16);
+    meter.position.set(-1.35, yG + 0.12, zs);
+    const mDial = new THREE.Mesh(new THREE.CircleGeometry(0.04, 20), mat(0xf4f5f6));
+    mDial.rotation.x = -Math.PI / 2;
+    mDial.position.set(-1.35, yG + 0.146, zs);
+    const mNeedle = box(0.004, 0.002, 0.034, mat(0xd8282d));
+    mNeedle.position.set(-1.35, yG + 0.149, zs);
+    const llave = gateValve(0.03);
+    llave.rotation.z = Math.PI / 2;
+    llave.position.set(-0.75, yG + 0.08, zs);
+    const aTag = label("Acometida");
+    aTag.position.set(-1.35, yG + 0.45, zs);
+    top.add(niche, lid, meter, mDial, mNeedle, llave, aTag);
+    // Válvula de flotador: cuerpo en la boca, brazo y boya que sigue el agua.
+    const vBody = box(0.07, 0.06, 0.06, mat(0xc9a227, { metalness: 0.6, roughness: 0.35 }));
+    vBody.position.set(inX, vIn, inZ);
+    const ARM = 0.36;
+    const arm = new THREE.Group();
+    arm.position.set(inX, vIn - 0.02, inZ);
+    arm.rotation.y = Math.atan2(-(tz - inZ), tx - inX); // hacia el centro del tanque
+    const pitch = new THREE.Group();
+    const rod = box(ARM, 0.012, 0.012, mat(0xc9a227, { metalness: 0.6 }));
+    rod.position.x = ARM / 2;
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.065, 18, 12), mat(0xe9edf1, { roughness: 0.4 }));
+    ball.position.x = ARM;
+    pitch.add(rod, ball);
+    arm.add(pitch);
+    top.add(vBody, arm);
+    dyn.push(arm, mNeedle);
+    refill = {
+      flow: acoF,
+      update(level, on, dt) {
+        const wy = 0.2 + Math.max(0, Math.min(1, level)) * tank.H;
+        const dy = Math.max(-ARM * 0.85, Math.min(0.02, wy - (vIn - 0.02)));
+        pitch.rotation.z = Math.asin(dy / ARM);
+        flow(acoF, on ? 0.45 : 0, dt);
+        if (on) mNeedle.rotation.y -= dt * 4;
+      },
+    };
+  }
+
+  // Tablero en la azotea, junto a la salida de la caseta y de frente al
+  // pasillo (con 2 m libres delante), con canalizaciones a los motores.
   const panel = buildPanel(spec);
-  const cx = Math.min(W - 0.3 - panel.W / 2, hx + 0.2 + panel.W / 2);
-  const cz = DP / 2 - 1.05;
+  const cx = Math.max(hx - 0.1, cx0 - 0.55 - panel.W / 2);
+  const cz = pz + 1.0;
   panel.group.position.set(cx, 0, cz);
   top.add(panel.group);
   const yc = 0.06; // canalización apoyada en la losa
@@ -3281,8 +4598,65 @@ function buildBuilding(p, spec = { devices: [] }) {
   tag.position.set(cx, panel.bottom + panel.H + 0.2, cz);
   top.add(tag);
   const height = BH + 1.6;
-  bakeStatic(g, [panel.group, tank?.group, gg, ...pumps.map((pm) => pm.rotor)], new Set([winM, pipeM]));
-  return { group: g, pumps, gauge: gg, windows: winM, pipes: pipeM, panel, tank, tankId: tankDev?.id ?? null, height, roofY: BH + 0.04, size: [W, DP] };
+  const flows = [sucF, disF, bajF, ...pumps.flatMap((pm) => [pm.suc, pm.dis]), ...(refill ? [refill.flow] : [])];
+  g.updateMatrixWorld(true);
+  const obstacles = [panel.group, tank?.group, skid, hydro, hfoot, ...pumps.map((pm) => pm.grp)].filter(Boolean).map((o) => {
+    const b = new THREE.Box3().setFromObject(o);
+    return [b.min.x, b.max.x, b.min.z, b.max.z];
+  });
+  // Tuberías a la altura del cuerpo: colector de descarga y su subida por el muro de la caseta.
+  obstacles.push([px0 - 0.2, downX + 0.06, zd0 - 0.06, zd0 + 0.06], [downX - 0.06, cx0, zd0 - 0.06, zUp + 0.06]);
+  // Sombras de contacto de los equipos sobre la losa de la azotea.
+  for (const o of [panel.group, tank?.group, skid, hydro, ...pumps.map((pm) => pm.grp)].filter(Boolean)) {
+    const b = new THREE.Box3().setFromObject(o);
+    const sh = softShadow(b.max.x - b.min.x, b.max.z - b.min.z, 0.8);
+    sh.position.set((b.min.x + b.max.x) / 2 - top.position.x, 0.006, (b.min.z + b.max.z) / 2 - top.position.z);
+    top.add(sh);
+  }
+  bakeStatic(g, [panel.group, tank?.group, gg, ...dyn, ...pumps.flatMap((pm) => [pm.rotor, pm.fan])], new Set([winM, pipeM, ...flows.map((f) => f.mat)]));
+  // Lugares por donde se camina (vista «Caminar», scene3d-caminar.js), en
+  // coordenadas del edificio: rectángulos con su altura (fija o en rampa en
+  // los tramos de escalera). Fuera de la planta del edificio, el suelo.
+  const R = 0.22; // radio del cuerpo
+  const RY = BH + 0.04;
+  const rects = [{ x0: doorX - DW / 2 + R, x1: doorX + DW / 2 - R, z0: zF - 0.4, z1: DP / 2 + 0.6, y: 0 }];
+  for (let f = 0; f <= floors; f++) {
+    const y0 = f * FH;
+    rects.push({ x0: inX0 + R, x1: inX1 - R, z0: LZ, z1: zF - R, y: f === floors ? RY : y0 });
+    if (f === floors) break;
+    rects.push({ x0: inX0 + R, x1: midX - 0.05 - R, z0: -LZ, z1: LZ, y: (x, z) => y0 + ((LZ - z) / (2 * LZ)) * (FH / 2) });
+    rects.push({ x0: inX0 + R, x1: inX1 - R, z0: zB + R, z1: -LZ, y: y0 + FH / 2 });
+    rects.push({ x0: midX + 0.05 + R, x1: inX1 - R, z0: -LZ, z1: LZ, y: (x, z) => y0 + FH / 2 + ((z + LZ) / (2 * LZ)) * (FH / 2) });
+  }
+  rects.push({ x0: cx0 - 0.6, x1: inX0 + R + 0.05, z0: roofDoor.z0 + R, z1: roofDoor.z1 - R, y: RY });
+  rects.push({ x0: 0.08 + R, x1: cx0 - R, z0: -DP / 2 + 0.08 + R, z1: DP / 2 - 0.08 - R, y: RY, roof: true });
+  const walk = {
+    r: R,
+    footprint: [-R, W + R, -DP / 2 - R, DP / 2 + R],
+    rects,
+    roofY: RY,
+    spawn: { x: doorX, z: DP / 2 + 7, yaw: 0 },
+    // Equipos de la azotea que no se atraviesan (cajas en planta, en coordenadas del edificio).
+    obstacles,
+    door: { x: doorX, zIn: zF - 0.5 },
+    core: { x0: cx0, zF },
+    roofDoor,
+    panel: { x: cx, z: cz, d: panel.D },
+    // Recorrido de la puerta a la azotea (pruebas): puntos x, z en orden.
+    route: [
+      [doorX, DP / 2 + 2],
+      [doorX, (LZ + zF) / 2],
+      ...Array.from({ length: floors }, () => [
+        [(inX0 + midX) / 2, LZ - 0.05],
+        [(inX0 + midX) / 2, (zB - LZ) / 2],
+        [(midX + inX1) / 2, (zB - LZ) / 2],
+        [(midX + inX1) / 2, (LZ + zF) / 2],
+      ]).flat(),
+      [inX0 + 0.3, (roofDoor.z0 + roofDoor.z1) / 2],
+      [cx0 - 0.8, (roofDoor.z0 + roofDoor.z1) / 2],
+    ],
+  };
+  return { group: g, pumps, gauge: gg, windows: winM, pipes: pipeM, sucF, disF, bajF, floatRig, refill, ptRig, panel, tank, tankId: tankDev?.id ?? null, height, roofY: BH + 0.04, size: [W, DP], walk };
 }
 
 /** Montacargas a escala 1:2: pozo de perfiles, cabina con su carga, losas y puertas de piso, máquina arriba. */
@@ -3339,7 +4713,7 @@ function buildLift(p) {
   const top = (n - 1) * H;
   const tall = top + 1.6;
   const steel = mat(0x4c5561, { metalness: 0.55, roughness: 0.45 });
-  const yellow = mat(0xf2b705, { metalness: 0.2, roughness: 0.55 });
+  const yellow = mat(0xd9a92a, { metalness: 0.2, roughness: 0.55 });
   const concrete = mat(0xa9adb2, { roughness: 0.95, metalness: 0 });
   const beamX = (len, y, z, m = steel) => {
     const b = box(len, 0.05, 0.05, m);
@@ -3427,7 +4801,7 @@ function buildLift(p) {
   const mot = fm.group;
   mot.scale.setScalar(0.75);
   mot.position.set(0.12, tall + 0.03 - 0.06, 0);
-  const gearbox = box(0.2, 0.22, 0.24, mat(0x2f6fb5, { metalness: 0.3 }));
+  const gearbox = box(0.2, 0.22, 0.24, mat(0x3d6585, { metalness: 0.3 }));
   gearbox.position.set(0.5, tall + 0.15, 0);
   const drum = new THREE.Group();
   const dr = cyl(0.11, 0.3, mat(0x9aa3ad, { metalness: 0.5 }), 20);
@@ -3648,7 +5022,7 @@ function buildLift(p) {
 /** Filtro de arena: tanque a presión con su lecho (se oscurece al colmatarse), válvulas y manómetro diferencial. */
 function buildFilter() {
   const g = new THREE.Group();
-  const shell = cyl(0.42, 1.5, mat(0x2f6fb5, { metalness: 0.3, roughness: 0.4, transparent: true, opacity: 0.55 }), 32);
+  const shell = cyl(0.42, 1.5, mat(0x3d6585, { metalness: 0.3, roughness: 0.4, transparent: true, opacity: 0.55 }), 32);
   shell.position.set(0.6, 0.95, 0);
   const capT = new THREE.Mesh(new THREE.SphereGeometry(0.42, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), shell.material);
   capT.position.set(0.6, 1.7, 0);
@@ -3667,7 +5041,7 @@ function buildFilter() {
     leg.position.set(x, 0.12, 0);
     g.add(leg);
   }
-  const pipeM = mat(0x2f6fb5, { metalness: 0.3 });
+  const pipeM = mat(0x3d6585, { metalness: 0.3 });
   const inP = cyl(0.04, 0.6, pipeM, 12);
   inP.rotation.z = Math.PI / 2;
   inP.position.set(0.0, 1.85, 0);
@@ -3704,7 +5078,7 @@ const outOf = (id) => V.snap?.devices.find((d) => d.id === id)?.outputs ?? {};
  * hasta reabrir la app.
  */
 function checkQuality(now) {
-  if (V.lowQuality || !V.envMap) return;
+  if (V.lowQuality || V.forceHigh || !V.envMap) return;
   V.qualityFrom ??= now;
   if (now - V.qualityFrom < 3000) return;
   if (V.frames.length >= 24) {
@@ -3713,6 +5087,7 @@ function checkQuality(now) {
   }
   V.lowQuality = true;
   V.scene.environment = null;
+  if (V.sun) V.sun.castShadow = false;
   const p = V.palette(V.isDark());
   V.scene.children.forEach((o) => {
     if (o.isHemisphereLight) o.intensity = p.hemi * 1.6;
@@ -3732,6 +5107,7 @@ function frame(now) {
   const running = !!window.JwsimScene?.isRunning?.();
   // Tiempo simulado desde la última instantánea (extrapolación).
   const dt = running ? Math.min(0.2, ((performance.now() - V.snapWall) / 1000) * V.simRate) : 0;
+  for (const pf of V.pipeFlows ?? []) flow(pf.fm, Number(outOf(pf.id).caudalEntrada ?? 0) > 0 ? 0.45 : 0, 1 / 60);
   for (const [id, o] of V.objects) {
     const out = outOf(id);
     const m = o.model;
@@ -3745,12 +5121,19 @@ function frame(now) {
       while (m.pieces.children.length < xs.length) m.pieces.add(m.makePiece ? m.makePiece() : box(m.len, m.len * 0.8, m.len, mat(COL.piece)));
       while (m.pieces.children.length > xs.length) m.pieces.remove(m.pieces.children.at(-1));
       xs.forEach((px, i) => m.pieces.children[i].position.set(px, m.pieceY ?? 0.74 + (m.len * 0.8) / 2, 0));
+      if (m.blade) m.blade.position.y = out.topeArriba ? 0.8 : 0.62;
+      if (m.paddle) m.paddle.position.z = out.desviadorAfuera ? m.W / 2 - 0.02 : -m.W / 2 + 0.02;
+    } else if (FLOW.has(o.type)) {
+      m.update(out);
     } else if (o.type === "jwsim/tank") {
       const lvl = Math.max(0.001, Math.min(1, Number(out.nivelPct ?? 0) / 100));
       m.water.scale.y = lvl * m.H;
       m.water.position.y = 0.2 + (lvl * m.H) / 2;
       if (m.cone) m.water.scale.x = m.water.scale.z = 0.23 + 0.77 * lvl;
-      if (out.bombeando) m.impeller.rotation.x += 0.4;
+      if (out.bombeando) {
+        m.impeller.rotation.x += 0.2;
+        if (m.fan) m.fan.rotation.z += 0.2;
+      }
       m.water.material.color.setHex(out.rebalse ? COL.warn : COL.water);
     } else if (o.type === "jwsim/door") {
       const pos = Math.max(0, Math.min(1, Number(out.posicionPct ?? 0) / 100));
@@ -3789,7 +5172,37 @@ function frame(now) {
       });
       m.extra.visible = !!out.sobrecarga;
     } else if (o.type === "jwsim/building-water") {
-      for (const pm of m.pumps) pm.rotor.rotation.z += valOf(outOf(pm.id).speed) * 0.6;
+      // Giro a una velocidad que se vea (a 60 Hz real se vería quieto) y
+      // bandas de flujo según el caudal de cada tramo.
+      const dtf = 1 / 60;
+      const qB = Number(out.qBombas ?? 0);
+      const nOn = Math.max(1, Number(out.bombas ?? 1));
+      for (const pm of m.pumps) {
+        const sp = valOf(outOf(pm.id).speed);
+        pm.rotor.rotation.z += sp * 0.2;
+        if (pm.fan) pm.fan.rotation.z += sp * 0.2;
+        const vq = Math.abs(sp) > 0.05 && qB > 0.5 ? 0.2 + 0.5 * Math.min(1, qB / nOn / 150) : 0;
+        if (pm.suc) {
+          flow(pm.suc, vq, dtf);
+          flow(pm.dis, vq, dtf);
+        }
+      }
+      if (m.sucF) {
+        const vb = qB > 0.5 ? 0.2 + 0.5 * Math.min(1, qB / 300) : 0;
+        flow(m.sucF, vb, dtf);
+        flow(m.disF, vb, dtf);
+        const qc = Number(out.qConsumo ?? 0);
+        flow(m.bajF, qc > 0.5 ? 0.2 + 0.5 * Math.min(1, qc / 200) : 0, dtf);
+      }
+      if (m.ptRig) {
+        const po = outOf(m.ptRig.id);
+        m.ptRig.lcd.paint(po.powered === false ? "" : po.sensor === "abierto" ? "Err" : `${Number(po.presion ?? 0).toFixed(2)}`);
+      }
+      if (m.tankId) {
+        const lvl = Number(outOf(m.tankId).nivelPct ?? 0) / 100;
+        m.refill?.update(lvl, !!out.reposicion, dtf);
+        if (m.floatRig) m.floatRig.update(lvl, !!outOf(m.floatRig.id).up);
+      }
       needleTo(m.gauge, Number(out.presion ?? 0), 10);
       const q = Math.min(1, Number(out.qConsumo ?? 0) / 120);
       m.windows.emissive.setRGB(0.55 * q, 0.75 * q, 1.0 * q);
@@ -3828,10 +5241,12 @@ function frame(now) {
       v.led.material.emissive.setHex(o.running ? 0x1f8a46 : 0x000000);
     }
     for (const l of V.panel.lamps) {
-      const lit = !!outOf(l.id).lit;
+      const o = outOf(l.id);
+      const lit = !!(l.key ? o[l.key] : o.lit);
       l.lens.material.emissive.setHex(lit ? l.hex : 0x000000);
-      l.lens.material.color.setHex(lit ? l.hex : dimHex(l.hex));
+      l.lens.material.color.setHex(lit ? l.hex : (l.off ?? dimHex(l.hex)));
     }
+    for (const k of V.panel.mods ?? []) k.update(outOf(k.id));
     for (const k of V.panel.contactors ?? []) {
       const on = !!outOf(k.id).closed;
       if (k.on === on) continue;
@@ -3859,7 +5274,8 @@ function frame(now) {
     }
   }
   orientProbes();
-  V.controls.update();
+  // Caminando (primera persona) la cámara la mueve el caminante, no la órbita.
+  if (!V.walk?.update()) V.controls.update();
   V.renderer.render(V.scene, V.camera);
   // Puntas del multímetro: encima de todo, con su propia profundidad.
   if (V.overlay && V.diagMarks && (V.diagMarks.red.visible || V.diagMarks.black.visible || V.diagMarks.ring.visible)) {
@@ -3872,6 +5288,14 @@ function frame(now) {
 }
 
 window.Jwsim3D = {
+  /** Vista «Caminar» (primera persona en el edificio del bombeo); ver scene3d-caminar.js. */
+  get walk() {
+    return V.walk;
+  },
+  /** Para pruebas: posición de la cámara [x, y, z]. */
+  cameraPos() {
+    return V.camera ? V.camera.position.toArray() : null;
+  },
   /** Para pruebas: coloca la cámara (posición y objetivo en metros). */
   camera(pos, target) {
     if (!V.ready) return;
@@ -3936,6 +5360,37 @@ window.Jwsim3D = {
   fps: () => V.frames.length,
   /** Para pruebas: true si la vista bajó la calidad por falta de cuadros. */
   lowQuality: () => !!V.lowQuality,
+  /** Modo Presentación (giro lento de la cámara, sin rótulos). */
+  showcase(on) {
+    if (on !== undefined) V.setShowcase?.(!!on);
+    return !!V.showcase;
+  },
+  /** Para pruebas: caja de cada objeto de la planta (para revisar sombras). */
+  rootBoxes() {
+    const b = new THREE.Box3();
+    return V.root.children.filter((o) => !o.userData.isLabel && !o.userData.isShadow).map((o) => {
+      b.setFromObject(o, true);
+      return { n: o.name || o.userData.arm?.id || o.type, min: b.min.toArray().map((v) => +v.toFixed(2)), max: b.max.toArray().map((v) => +v.toFixed(2)) };
+    });
+  },
+  /** Para pruebas: estado de las sombras del sol. */
+  shadowInfo() {
+    const c = V.sun?.shadow.camera;
+    let cast = 0;
+    V.root?.traverse((o) => o.castShadow && cast++);
+    return { on: !!V.sun?.castShadow, map: V.renderer.shadowMap.enabled, r: c?.right, far: c?.far, sun: V.sun?.position.toArray().map((v) => +v.toFixed(2)), target: V.sun?.target.position.toArray().map((v) => +v.toFixed(2)), cast };
+  },
+  /** Para capturas: calidad alta fija (reflejos y sombras), aunque haya pocos FPS. */
+  forceHighQuality() {
+    V.forceHigh = true;
+    V.lowQuality = false;
+    V.scene.environment = V.envMap;
+    if (V.sun) V.sun.castShadow = true;
+    const p = V.palette(V.isDark());
+    V.scene.children.forEach((o) => {
+      if (o.isHemisphereLight) o.intensity = p.hemi;
+    });
+  },
   /** Para pruebas: rótulos visibles y su escala en pantalla. */
   labels: () => {
     const out = [];
@@ -4001,6 +5456,55 @@ window.Jwsim3D = {
     if (on !== undefined) V.armarUi?.setOn(!!on);
     return V.armarUi ? { ...V.armarUi.state(), ids: [...(V.armIndex?.keys() ?? [])] } : null;
   },
+  /** Para pruebas: lugar de un equipo en la placa del tablero (m, esquina inferior izquierda) y su punto de pantalla. */
+  boardDev(id) {
+    const P = V.panel;
+    const pl = P?.group.userData.plate;
+    let q = null;
+    P?.group.traverse((o) => {
+      if (!q && (o.userData?.panelDev === id || o.userData?.doorDev === id)) q = o;
+    });
+    if (!q || !pl) return null;
+    const [w, h] = q.userData.panelSize;
+    if (q.userData.doorDev) {
+      const dr = P.group.userData.door;
+      dr.hinge.updateMatrixWorld(true);
+      const v = dr.hinge.localToWorld(new THREE.Vector3(q.position.x, q.position.y, dr.z)).project(V.camera);
+      const r = V.renderer.domElement.getBoundingClientRect();
+      return { door: true, x: +q.position.x.toFixed(4), y: +q.position.y.toFixed(4), w, h, screen: [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height] };
+    }
+    P.group.updateMatrixWorld(true);
+    const v = P.group.localToWorld(new THREE.Vector3(q.position.x, q.position.y, pl.z)).project(V.camera);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return { x: +(q.position.x - w / 2 - pl.left).toFixed(4), y: +(q.position.y - h / 2 - pl.bottom).toFixed(4), w, h, screen: [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height] };
+  },
+  /** Para pruebas: punto de pantalla de un punto (x, y) de la placa del tablero. */
+  plateScreen(x, y) {
+    const P = V.panel;
+    const pl = P?.group.userData.plate;
+    if (!pl) return null;
+    P.group.updateMatrixWorld(true);
+    const v = P.group.localToWorld(new THREE.Vector3(pl.left + x, pl.bottom + y, pl.z)).project(V.camera);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+  },
+  /** Para pruebas: rieles y canaletas del tablero armado a mano. */
+  boardRails: () => V.panel?.group.userData.board ?? null,
+  /** Para pruebas: punto de pantalla de un punto (x, y) de la cara exterior de la puerta. */
+  doorScreen(x, y) {
+    const dr = V.panel?.group.userData.door;
+    if (!dr) return null;
+    dr.hinge.updateMatrixWorld(true);
+    const v = dr.hinge.localToWorld(new THREE.Vector3(x, y, dr.z)).project(V.camera);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+  },
+  /** Para pruebas: equipos montados en la placa del tablero. */
+  boardIds() {
+    const out = [];
+    V.panel?.group.traverse((o) => o.userData?.panelDev && out.push(o.userData.panelDev));
+    return out;
+  },
   /** Para pruebas: punto de pantalla (px del cliente) de un punto del piso. */
   groundScreen(x, z) {
     const v = new THREE.Vector3(x, 0, z).project(V.camera);
@@ -4015,6 +5519,20 @@ window.Jwsim3D = {
     return { x: +g.position.x.toFixed(3), z: +g.position.z.toFixed(3), r: Math.round(THREE.MathUtils.radToDeg(g.rotation.y)), fx: +b.min.x.toFixed(3), fz: +b.min.z.toFixed(3) };
   },
   /** Para pruebas: posición en la escena del origen de un equipo de planta. */
+  /** Para pruebas: punto de pantalla de un punto local (m) del modelo de un equipo. */
+  localScreen(id, p) {
+    const g = V.objects.get(id)?.model.group;
+    if (!g) return null;
+    g.updateMatrixWorld(true);
+    const v = g.localToWorld(new THREE.Vector3(...p)).project(V.camera);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+  },
+  /** Para pruebas: medidas del modelo de un equipo (cinta L, tanque H). */
+  modelSize(id) {
+    const m = V.objects.get(id)?.model;
+    return m ? { L: m.L ?? null, H: m.H ?? null, A: m.A ?? null } : null;
+  },
   objectAt(id) {
     const g = V.objects.get(id)?.model.group;
     if (!g) return null;

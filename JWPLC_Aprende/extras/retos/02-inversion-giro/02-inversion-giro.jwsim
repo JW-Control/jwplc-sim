@@ -46,8 +46,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 240,
-        "y": 0
+        "x": 200,
+        "y": 360
       },
       {
         "id": "PS1",
@@ -56,7 +56,7 @@
           "model": "MDR-60"
         },
         "x": 0,
-        "y": 0
+        "y": 360
       },
       {
         "id": "S1",
@@ -65,7 +65,7 @@
           "label": "Izquierda",
           "color": "verde"
         },
-        "x": 820,
+        "x": 200,
         "y": 0
       },
       {
@@ -75,7 +75,7 @@
           "label": "Derecha",
           "color": "verde"
         },
-        "x": 980,
+        "x": 400,
         "y": 0
       },
       {
@@ -85,20 +85,20 @@
           "label": "Parada",
           "color": "rojo"
         },
-        "x": 1160,
+        "x": 600,
         "y": 0
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 1400,
-        "y": 0
+        "x": 200,
+        "y": 1060
       },
       {
         "id": "KM2",
         "type": "jwsim/contactor",
-        "x": 1660,
-        "y": 0
+        "x": 480,
+        "y": 1060
       },
       {
         "id": "H1",
@@ -107,8 +107,8 @@
           "color": "amarillo",
           "label": "Marcha"
         },
-        "x": 1900,
-        "y": 0
+        "x": 760,
+        "y": 1060
       },
       {
         "id": "M1",
@@ -116,8 +116,8 @@
         "params": {
           "rating": "24VDC"
         },
-        "x": 1340,
-        "y": 420
+        "x": 220,
+        "y": 1540
       }
     ],
     "wiring": [
@@ -135,7 +135,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S1.13"
+        "to": "S1.13",
+        "ref": true
       },
       {
         "from": "S1.14",
@@ -143,7 +144,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S2.13"
+        "to": "S2.13",
+        "ref": true
       },
       {
         "from": "S2.14",
@@ -151,7 +153,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S0.11"
+        "to": "S0.11",
+        "ref": true
       },
       {
         "from": "S0.12",
@@ -167,7 +170,8 @@
       },
       {
         "from": "KM1.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -179,7 +183,8 @@
       },
       {
         "from": "KM2.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -191,11 +196,13 @@
       },
       {
         "from": "H1.X2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V2",
-        "to": "KM1.1"
+        "to": "KM1.1",
+        "ref": true
       },
       {
         "from": "KM1.2",
@@ -203,7 +210,8 @@
       },
       {
         "from": "PS1.-V2",
-        "to": "KM1.3"
+        "to": "KM1.3",
+        "ref": true
       },
       {
         "from": "KM1.4",
@@ -211,7 +219,8 @@
       },
       {
         "from": "PS1.+V2",
-        "to": "KM2.1"
+        "to": "KM2.1",
+        "ref": true
       },
       {
         "from": "KM2.2",
@@ -219,7 +228,8 @@
       },
       {
         "from": "PS1.-V2",
-        "to": "KM2.3"
+        "to": "KM2.3",
+        "ref": true
       },
       {
         "from": "KM2.4",

@@ -17,16 +17,19 @@ import { fermenter, phRs485, pt100Rs485, waterValve } from "./process.mjs";
 import { motor2v, overloadRelay } from "./drives.mjs";
 import { vfdEl } from "./vfd-el.mjs";
 import { potentiometer, signalSource } from "./analog.mjs";
-import { conveyor, door, tank } from "./plant.mjs";
+import { bin, conveyor, door, feeder, tank } from "./plant.mjs";
 import { conveyorPhysics } from "./conveyor-physics.mjs";
-import { breaker, motorProtector, ssr, stackLight, timerRelay } from "./panel.mjs";
+import { breaker, earthBar, feedthrough, motorProtector, rcd, ssr, stackLight, timerRelay } from "./panel.mjs";
 import { energyMeter, remoteIo, tempController } from "./fieldbus.mjs";
 import { usbPc, usbRs485 } from "./comms.mjs";
+import { pcModbusTcp, remoteIoTcp } from "./network.mjs";
 import { ammeter, floatSwitch, levelElectrodes, levelRelay, pressureSwitch, thermostat, voltmeter } from "./instruments.mjs";
 
 export const builtinDevices = [
   jwplcBasic,
   remoteIo,
+  remoteIoTcp,
+  pcModbusTcp,
   power24,
   power230,
   power3ph,
@@ -72,6 +75,9 @@ export const builtinDevices = [
   motor2v,
   overloadRelay,
   breaker,
+  rcd,
+  earthBar,
+  feedthrough,
   motorProtector,
   vfdEl,
   potentiometer,
@@ -87,6 +93,8 @@ export const builtinDevices = [
   fermenter,
   waterValve,
   conveyor,
+  feeder,
+  bin,
   conveyorPhysics,
   tank,
   door,

@@ -45,8 +45,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 240,
-        "y": 0
+        "x": 640,
+        "y": 480
       },
       {
         "id": "PS1",
@@ -54,7 +54,7 @@
         "params": {
           "model": "MDR-60"
         },
-        "x": 0,
+        "x": 440,
         "y": 0
       },
       {
@@ -64,8 +64,8 @@
           "label": "Marcha",
           "color": "verde"
         },
-        "x": 820,
-        "y": 0
+        "x": 740,
+        "y": 120
       },
       {
         "id": "S0",
@@ -74,14 +74,14 @@
           "label": "Parada",
           "color": "rojo"
         },
-        "x": 980,
-        "y": 0
+        "x": 940,
+        "y": 120
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 1240,
-        "y": 0
+        "x": 640,
+        "y": 1180
       },
       {
         "id": "H1",
@@ -90,20 +90,31 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 1500,
-        "y": 0
+        "x": 920,
+        "y": 1180
       },
       {
         "id": "L1",
         "type": "jwsim/power-230vac",
         "x": 0,
-        "y": 440
+        "y": 0
+      },
+      {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 220,
+        "y": 0
       },
       {
         "id": "M1",
         "type": "jwsim/motor",
-        "x": 1180,
-        "y": 420
+        "x": 660,
+        "y": 1660
       }
     ],
     "wiring": [
@@ -121,7 +132,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S1.13"
+        "to": "S1.13",
+        "ref": true
       },
       {
         "from": "S1.14",
@@ -129,7 +141,8 @@
       },
       {
         "from": "PS1.+V1",
-        "to": "S0.11"
+        "to": "S0.11",
+        "ref": true
       },
       {
         "from": "S0.12",
@@ -145,7 +158,8 @@
       },
       {
         "from": "KM1.A2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "PS1.+V1",
@@ -157,11 +171,13 @@
       },
       {
         "from": "H1.X2",
-        "to": "PS1.-V2"
+        "to": "PS1.-V2",
+        "ref": true
       },
       {
         "from": "L1.L",
-        "to": "KM1.1"
+        "to": "KM1.1",
+        "ref": true
       },
       {
         "from": "KM1.2",
@@ -169,7 +185,24 @@
       },
       {
         "from": "M1.U2",
-        "to": "L1.N"
+        "to": "L1.N",
+        "ref": true
+      },
+      {
+        "from": "L1.L",
+        "to": "Q1.1"
+      },
+      {
+        "from": "L1.N",
+        "to": "Q1.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N"
       }
     ]
   }

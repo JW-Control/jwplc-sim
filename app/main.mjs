@@ -8,6 +8,7 @@ import { basename, dirname, extname, join, relative, resolve, sep } from "node:p
 
 import { spawn } from "node:child_process";
 import { Worker } from "node:worker_threads";
+import { networkInterfaces } from "node:os";
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell } from "electron";
 
@@ -44,6 +45,7 @@ import { ComponentBench } from "./lib/component-bench.mjs";
 import { createUpdater } from "./lib/updater.mjs";
 import { createLadderEditor } from "./lib/ladder-edit.mjs";
 import { PlcDebugLink, debugMapFor } from "./lib/plc-debug.mjs";
+import { LiveRunner, LiveSession } from "./lib/plc-live.mjs";
 
 // Portable (scripts/dist.mjs): la app empaquetada sin el desinstalador al
 // lado guarda sus datos (compilaciones, estado y dispositivos instalados) en
@@ -1084,10 +1086,26 @@ async function offerAvExclusion(auto) {
   });
 }
 
+// Cancelar la compilación del Sim (botón Detener mientras compila, o Esc):
+// corta los compiladores y cierra el worker; el próximo Ejecutar abre otro.
+let buildCancelled = false;
+ipcMain.handle("sketch:buildCancel", async () => {
+  if (!builds.size) return { ok: false };
+  buildCancelled = true;
+  const pending = [...builds.values()];
+  builds.clear();
+  await stopBuilder();
+  for (const resolveBuild of pending) resolveBuild({ ok: false, cancelled: true, message: "Compilación cancelada.", diagnostics: [], output: "" });
+  forward("build:log", "[build] compilación cancelada");
+  return { ok: true };
+});
+
 ipcMain.handle("sketch:build", async (_e, dir) => {
+  buildCancelled = false;
   await stopRunner();
   if (warmup && !warmupDone) forward("build:log", "[build] esperando a que termine la preparación del compilador (solo la primera vez)…");
   await warmup;
+  if (buildCancelled) return { ok: false, cancelled: true, message: "Compilación cancelada.", diagnostics: [], output: "", ms: 0 };
   const outDir = join(app.getPath("userData"), "build", basename(dir));
   const t0 = Date.now();
   const r = await buildInWorker(dir, outDir);
@@ -1115,6 +1133,35 @@ function copyDir(from, to) {
 // la red ("ip" para el DHCP de la red virtual, "listenHost" "0.0.0.0" para
 // publicar en la LAN y "portOffset" para los puertos de escucha).
 let bridge = null;
+// «Panel web desde el celular» (Herramientas): publica los puertos del PLC en
+// la red de la PC (0.0.0.0) para entrar desde el celular por el mismo Wi-Fi.
+// Prendido por defecto (decisión de Jeykco, 28/11): el panel se abre igual desde
+// la PC y desde el celular; el botón lo apaga si no se quiere abrir a la red.
+const panelCelular = () => readPref("panelCelular") !== false;
+// IPv4 de la PC en la red local: privada, no interna y sin adaptadores
+// virtuales (Hyper-V/WSL, VirtualBox, VMware, Docker).
+function lanIPv4() {
+  const virtual = /vethernet|virtualbox|vmware|vbox|wsl|docker|hyper-v|loopback|tailscale|zerotier|vpn/i;
+  const priv = (a) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a);
+  const found = [];
+  for (const [name, addrs] of Object.entries(networkInterfaces())) {
+    if (virtual.test(name)) continue;
+    for (const a of addrs ?? []) if (a.family === "IPv4" && !a.internal && priv(a.address)) found.push({ name, address: a.address });
+  }
+  // Wi-Fi primero: es por donde llega el celular.
+  found.sort((x, y) => Number(/wi-?fi|wlan|wireless/i.test(y.name)) - Number(/wi-?fi|wlan|wireless/i.test(x.name)));
+  return found[0]?.address ?? null;
+}
+// Botón «Celular» de la barra y casilla de Herramientas: los dos quedan iguales.
+function setPanelCelular(on) {
+  writePref("panelCelular", !!on);
+  buildMenu();
+  const st = { on: !!on, lan: lanIPv4() };
+  forward("net:celular", st);
+  if (runner) forward("sim:stderr", "[jwsim] Panel desde el celular: se aplica al volver a iniciar la simulación\n");
+  return st;
+}
+ipcMain.handle("net:celular", (_e, on) => (on === undefined ? { on: panelCelular(), lan: lanIPv4() } : setPanelCelular(on)));
 // Puente de E/S (G8): la bornera como esclavo Modbus TCP para Open Industry
 // Project o FUXA (app/lib/io-bridge.mjs). En el proyecto,
 // simulation.ioBridge: { "present": false } lo quita; "port" (5020) y
@@ -1125,6 +1172,8 @@ let comBridge = null;
 // Cliente del depurador OpenPLC sobre la UART0 del runner (app/lib/plc-debug.mjs).
 let plcDebug = null;
 ipcMain.handle("plcdbg:read", async (_e, names) => {
+  // «Ejecutar en vivo»: los valores son los que leyó la sesión del JWPLC real.
+  if (live) return liveValues ?? { error: "conectando con el JWPLC…" };
   if (!plcDebug || !runner) return { error: "sin depurador" };
   try {
     return await plcDebug.read(names);
@@ -1206,7 +1255,7 @@ ipcMain.handle("sim:start", async (_e, { exe, stim, projectFile, rtc, scene }) =
     if (m.type !== "horizon" && m.type !== "uart_tx" && m.type !== "uart_out") forward("sim:message", m);
   });
   if (sceneObj) {
-    sceneSession = new SceneSession(r, sceneObj);
+    sceneSession = new SceneSession(r, sceneObj, { hostNet: !!ethernetConfig(projectFile) });
     goalTracker = activeGoals?.length ? new GoalTracker(activeGoals) : null;
     sceneSession.on("snapshot", (snap) => {
       lastSceneInputs = snap.inputs ?? null;
@@ -1245,18 +1294,27 @@ ipcMain.handle("sim:start", async (_e, { exe, stim, projectFile, rtc, scene }) =
     if (hasBreakpoints()) await attachDebugger();
   };
   const eth = ethernetConfig(projectFile);
-  r.start(exe, [...(stim ? ["--stim", stim] : []), "--state", stateDir, "--rtc", rtcArg, ...(eth ? [] : ["--no-eth"])], { env: { JWSIM_DEBUG: "1" }, onRestart });
+  // Celular: escucha en la LAN y le pasa al firmware la IP de la PC para que
+  // JWPLC_Web arme la URL y el QR con ella (solo con los puertos por defecto).
+  const listenHost = eth?.listenHost ?? (eth && panelCelular() ? "0.0.0.0" : "127.0.0.1");
+  const lan = eth && !stim && listenHost === "0.0.0.0" && eth.portOffset === undefined ? lanIPv4() : null;
+  const env = { JWSIM_DEBUG: "1", ...(lan ? { JWSIM_LAN_HOST: lan } : {}) };
+  r.start(exe, [...(stim ? ["--stim", stim] : []), "--state", stateDir, "--rtc", rtcArg, ...(eth ? [] : ["--no-eth"])], { env, onRestart });
   // Red del host para el W5500 (al reproducir una grabación, la red sale
   // del .stim: sin puente).
   if (eth && !stim) {
     bridge = new NetBridge({
       plcIp: eth.ip,
-      listenHost: eth.listenHost ?? "127.0.0.1",
+      listenHost,
       ...(eth.portOffset !== undefined ? { listenPort: (p) => p + eth.portOffset } : {}),
     });
-    bridge.on("listening", (p, hp) => forward("sim:stderr", `[jwsim] Ethernet: puerto ${p} del PLC en ${bridge.listenHost}:${hp}\n`));
+    bridge.on("listening", (p, hp) =>
+      forward("sim:stderr", lan ? `[jwsim] Ethernet: puerto ${p} del PLC en http://${lan}:${hp}/ (celular en la misma red Wi-Fi)\n` : `[jwsim] Ethernet: puerto ${p} del PLC en ${bridge.listenHost}:${hp}\n`),
+    );
     bridge.on("error", (err) => forward("sim:stderr", `[jwsim] Ethernet: ${err.message}\n`));
     bridge.attach(r);
+    // Lo que va a los equipos de red de la escena no sale a la PC.
+    bridge.skip = (m) => !!sceneSession?.vnet?.claims(m);
   }
   const iob = !stim && ioBridgeConfig(projectFile);
   if (iob) {
@@ -1595,6 +1653,11 @@ ipcMain.handle("scene:clearFault", (_e, key) => {
   return !!sceneSession;
 });
 
+ipcMain.handle("scene:touch", (_e, id) => {
+  sceneSession?.touch(id);
+  return !!sceneSession;
+});
+
 // Modo Diagnóstico: bloqueo y etiquetado, multímetro y pinza (scene/meter.mjs).
 ipcMain.handle("scene:lockout", (_e, on) => {
   sceneSession?.lockout(on);
@@ -1626,6 +1689,13 @@ ipcMain.handle("scene:rearm", () => {
 });
 
 ipcMain.handle("sim:command", (_e, msg) => {
+  // En vivo: un clic en una entrada fuerza esa variable en el JWPLC real.
+  if (live) {
+    if (msg?.type === "set" && /^I\d+_\d+$/.test(msg.signal ?? "")) {
+      live.setSignal(msg.signal, msg.value).catch((err) => forward("sim:stderr", `[en vivo] ${err.message}\n`));
+    }
+    return true;
+  }
   if (msg?.type === "run" && msg.speed !== undefined) sceneSession?.setSpeed(msg.speed);
   runner?.send(msg);
   return !!runner;
@@ -1698,10 +1768,16 @@ ipcMain.handle("jwplc:uploadInfo", async () => {
 ipcMain.handle("jwplc:installTools", async () => {
   if (uploading) return { ok: false, message: "ya hay una carga en curso" };
   uploading = true;
+  // El botón Cancelar del panel corta también la descarga (jwplc:uploadCancel).
+  uploadAbort = new AbortController();
   const log = (l) => forward("build:log", l);
   try {
     const env = prepareEsp32({ dataDir: arduinoData() });
-    await installEsp32Tools(env, { log });
+    const r = await installEsp32Tools(env, { log, signal: uploadAbort.signal });
+    if (r.cancelled) {
+      log("[subir] descarga cancelada: lo ya bajado se reutiliza la próxima vez");
+      return { ok: false, cancelled: true, message: "Descarga cancelada. Lo ya descargado se reutiliza al volver a intentarlo." };
+    }
     log("[subir] herramientas del ESP32 listas");
     return { ok: true };
   } catch (err) {
@@ -1709,11 +1785,17 @@ ipcMain.handle("jwplc:installTools", async () => {
     return { ok: false, message: err.message.split("\n")[0] };
   } finally {
     uploading = false;
+    uploadAbort = null;
   }
 });
 ipcMain.handle("jwplc:upload", async (_e, { dir, port }) => {
   if (uploading) return { ok: false, message: "ya hay una carga en curso" };
   if (isOpenPlcProject(dir)) return { ok: false, message: "Los proyectos IEC todavía se cargan desde el OpenPLC Editor. «Subir al JWPLC» por ahora es para sketches C++." };
+  // «Ejecutar en vivo» usa el mismo COM: se corta antes de cargar.
+  if (live) {
+    await stopLive();
+    forward("live:closed", { error: null });
+  }
   uploading = true;
   uploadAbort = new AbortController();
   const { signal } = uploadAbort;
@@ -1774,7 +1856,88 @@ ipcMain.handle("equipo:open", async (_e, kind) => {
   return { ok: true, web: true };
 });
 
+// ------------------------------------------------- Ejecutar en vivo (alpha.19)
+// El Sim muestra el JWPLC real conectado por USB (app/lib/plc-live.mjs).
+let live = null;
+let liveValues = null;
+let liveRunner = null;
+ipcMain.handle("live:start", async (_e, { exe, port, scene }) => {
+  await stopLive();
+  await stopRunner();
+  let sceneObj = null;
+  if (scene?.devices?.length) {
+    try {
+      sceneObj = new Scene(scene, { registry: await registry() });
+    } catch (err) {
+      return { ok: false, message: `escena: ${err.message}` };
+    }
+  }
+  if (uploading) return { ok: false, message: "Espere a que termine la carga al JWPLC." };
+  if (comBridge && comBridge.path.toUpperCase() === String(port).toUpperCase()) {
+    const b = comBridge;
+    comBridge = null;
+    await b.close();
+    forward("com:closed", b.path);
+  }
+  let s;
+  try {
+    s = new LiveSession({ ops: await ladderEditor.ops(), exe, path: port });
+  } catch (err) {
+    return { ok: false, message: err.message };
+  }
+  live = s;
+  liveValues = null;
+  s.on("values", ({ tick, values, changes }) => {
+    if (live !== s) return;
+    liveValues = { tick, values };
+    if (changes.length) forward("sim:message", { type: "signals", changes, t_ns: 0 });
+  });
+  s.on("lost", (err) => {
+    if (live !== s) return;
+    live = null;
+    liveValues = null;
+    forward("live:closed", { error: `se perdió la conexión con el JWPLC en ${port} (${err.message})` });
+  });
+  // Escena: el esquema y la planta 3D siguen al equipo real.
+  if (sceneObj) {
+    liveRunner = new LiveRunner(s);
+    liveRunner.on("stderr", (t) => forward("sim:stderr", t));
+    sceneSession = new SceneSession(liveRunner, sceneObj);
+    sceneSession.on("snapshot", (snap) => {
+      lastSceneInputs = snap.inputs ?? null;
+      forward("scene:snapshot", snap);
+    });
+    sceneSession.on("error", (err) => forward("sim:stderr", `[jwsim] escena: ${err.message}\n`));
+  }
+  try {
+    const info = await s.start();
+    forward("build:log", `[en vivo] conectado al JWPLC en ${port}: mismo programa (MD5 ${info.md5}), ${info.vars} variables`);
+    return { ok: true, ...info };
+  } catch (err) {
+    if (live === s) live = null;
+    return { ok: false, message: err.message };
+  }
+});
+async function stopLive() {
+  const s = live;
+  live = null;
+  liveValues = null;
+  if (liveRunner) {
+    sceneSession?.stop();
+    sceneSession = null;
+    liveRunner.stop();
+    liveRunner = null;
+  }
+  if (s) await s.stop();
+}
+ipcMain.handle("live:stop", async () => {
+  const was = !!live;
+  await stopLive();
+  return { ok: was };
+});
+
 ipcMain.handle("sim:stop", async () => {
+  await stopLive();
   await stopRunner();
   return true;
 });
@@ -1848,7 +2011,7 @@ ipcMain.handle("stim:open", async () => {
   return file ? { file, text: readFileSync(file, "utf8") } : null;
 });
 
-// Pantalla de un JWPLC Basic real (JWPLC_WebScreen): ventana aparte que pide la IP
+// Panel de un JWPLC Basic real (JWPLC_Web): ventana aparte que pide la IP
 // y carga la página que sirve el equipo. Sin preload: es contenido de la red.
 let realWin = null;
 function openRealDevice() {
@@ -1870,7 +2033,7 @@ function openRealDevice() {
 
 const EXAMPLE_SECTIONS = [
   ["JWPLC_Aprende", "JWPLC_GlobalPeripherals"],
-  ["JWPLC_Display", "JWPLC_UI_Widgets", "JWPLC_Runtime", "JWPLC_WebScreen"],
+  ["JWPLC_Display", "JWPLC_UI_Widgets", "JWPLC_Runtime", "JWPLC_Web"],
   ["JWPLC_Ethernet", "JWPLC_RS485", "JWPLC_ModbusRTU", "JWPLC_ModbusTCP", "JWPLC_Expansion"],
   ["JW_DWIN", "JW_FRAM", "JW_MatrixButtons", "JW_ModbusRTU", "JW_RS485", "JW_RTC", "JW_SD"],
 ];
@@ -1978,6 +2141,12 @@ function buildMenu() {
           ...(process.platform === "win32" ? [{ type: "separator" }, { label: "Acelerar la compilación (antivirus)…", click: () => offerAvExclusion(false) }] : []),
           { type: "separator" },
           { label: "Package JWPLC", submenu: packageMenuItems() },
+          {
+            label: "Panel web desde el celular (misma red Wi-Fi)",
+            type: "checkbox",
+            checked: panelCelular(),
+            click: (item) => setPanelCelular(item.checked),
+          },
           { type: "separator" },
           { label: "Buscar actualizaciones…", click: () => updater.check(true) },
           {
@@ -2125,6 +2294,7 @@ app.on("window-all-closed", async () => {
   watcher?.close();
   await stopBuilder();
   await stopRunner();
+  await stopLive();
   await comBridge?.close();
   app.quit();
 });

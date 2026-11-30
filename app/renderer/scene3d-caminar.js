@@ -1,0 +1,408 @@
+// SPDX-FileCopyrightText: 2026 JW Control
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Planta 3D: vista «Caminar» (primera persona). Con un edificio de bombeo en
+// la planta se entra por la puerta de la caja de escalera, se sube piso por
+// piso hasta la caseta y se sale a la azotea, donde están las bombas y el
+// tablero. Con el mouse capturado (clic en la vista) se mira alrededor; WASD o
+// las flechas caminan, Mayús corre y el clic acciona lo que está en la mira
+// (selector, pulsadores, palanca del termomagnético y del guardamotor, teclas
+// del variador y del térmico, botonera del JWPLC Basic) igual que en el esquema. Esc suelta el
+// mouse; Esc otra vez (o «Salir») vuelve a la vista de siempre.
+//
+// El edificio declara por dónde se camina (model.walk, en sus coordenadas):
+// rectángulos con su altura (fija o en rampa en los tramos), su planta (fuera
+// de ella es suelo) y las cajas de los equipos de la azotea, que no se
+// atraviesan. Aquí no hay física: en cada paso se busca el piso que queda bajo
+// los pies a una altura alcanzable; si no hay, el paso no se da (muro).
+
+import * as THREE from "three";
+
+const EYE = 1.6; // altura de los ojos (m)
+const WALK = 1.5; // m/s
+const RUN = 3.2;
+const STEP_UP = 0.45; // desnivel máximo de un paso a otro
+const REACH = 2.6; // distancia para accionar un mando
+const ACT = { lever: "palanca", knob: "perilla", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
+
+export function setupCaminar({ V, host, canvas }) {
+  const st = { active: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, keys: new Set(), saved: null, last: 0 };
+
+  // ---- interfaz: botón, mira y ayuda
+  const btn = document.createElement("button");
+  btn.id = "view3d-walk";
+  btn.type = "button";
+  btn.className = "view3d-walk";
+  btn.textContent = "Caminar";
+  btn.title = "Entrar al edificio y subir por la escalera hasta la azotea (primera persona)";
+  btn.hidden = true;
+  btn.setAttribute("aria-pressed", "false");
+  host.appendChild(btn);
+  const hud = document.createElement("div");
+  hud.className = "view3d-walk-hud";
+  hud.hidden = true;
+  hud.innerHTML = `
+    <div class="vw-cross" aria-hidden="true"></div>
+    <div class="vw-target" id="vw-target" hidden></div>
+    <div class="vw-help" id="vw-help">
+      <strong>Caminar</strong>
+      <span id="vw-lock">Clic en la vista para mirar con el mouse</span>
+      <span>W A S D o flechas: caminar · Mayús: correr</span>
+      <span>Clic: accionar lo que está en la mira</span>
+      <span>Esc: soltar el mouse · Esc otra vez: salir</span>
+      <span class="vw-where" id="vw-where"></span>
+      <button type="button" id="vw-exit">Salir</button>
+    </div>`;
+  host.appendChild(hud);
+  const $ = (id) => hud.querySelector("#" + id);
+
+  const building = () => {
+    for (const o of V.objects?.values?.() ?? []) if (o.type === "jwsim/building-water" && o.model?.walk) return o.model;
+    return null;
+  };
+
+  // ---- dónde se puede pisar
+  function groundAt(walk, x, z, y) {
+    const [fx0, fx1, fz0, fz1] = walk.footprint;
+    let best = null;
+    const take = (h) => {
+      if (Math.abs(h - y) <= STEP_UP && (best === null || Math.abs(h - y) < Math.abs(best - y))) best = h;
+    };
+    if (!(x > fx0 && x < fx1 && z > fz0 && z < fz1) && Math.abs(x) < 60 && Math.abs(z) < 60) take(0);
+    for (const r of walk.rects) {
+      if (x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) continue;
+      if (r.roof && walk.obstacles.some(([a, b, c, d]) => x > a - walk.r && x < b + walk.r && z > c - walk.r && z < d + walk.r)) continue;
+      take(typeof r.y === "function" ? r.y(x, z) : r.y);
+    }
+    return best;
+  }
+
+  function move(walk, dx, dz) {
+    for (const [mx, mz] of [[dx, dz], [dx, 0], [0, dz]]) {
+      if (!mx && !mz) continue;
+      const h = groundAt(walk, st.x + mx, st.z + mz, st.y);
+      if (h !== null) {
+        st.x += mx;
+        st.z += mz;
+        st.y = h;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function place(model) {
+    const g = model.group;
+    g.updateMatrixWorld(true);
+    V.camera.position.copy(g.localToWorld(new THREE.Vector3(st.x, st.y + EYE, st.z)));
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(st.pitch, st.yaw, 0, "YXZ"));
+    V.camera.quaternion.copy(g.getWorldQuaternion(new THREE.Quaternion()).multiply(q));
+  }
+
+  function where(model) {
+    const w = model.walk;
+    const roof = w.rects.find((r) => r.roof);
+    if (Math.abs(st.y - w.roofY) < 0.3) return st.x < roof.x1 + 0.3 ? "Azotea · sala de bombas" : "Caseta de la escalera";
+    const [fx0, fx1, fz0, fz1] = w.footprint;
+    if (st.y < 0.3) return st.x > fx0 && st.x < fx1 && st.z > fz0 && st.z < fz1 ? "Ingreso · primer piso" : "Calle, frente al edificio";
+    return `Escalera · piso ${Math.min(5, Math.floor((st.y + 0.3) / 2.8) + 1)}`;
+  }
+
+  // Caminando, los rótulos respetan los muros (no se ven a través de ellos).
+  function labelsDepth(on) {
+    V.root?.traverse((o) => {
+      if (o.userData?.isLabel && o.material.depthTest !== on) {
+        o.material.depthTest = on;
+        o.material.needsUpdate = true;
+      }
+    });
+  }
+
+  // ---- entrar y salir
+  function start() {
+    const model = building();
+    if (!model || st.active) return false;
+    st.saved = { pos: V.camera.position.clone(), target: V.controls.target.clone(), quat: V.camera.quaternion.clone() };
+    const sp = model.walk.spawn;
+    Object.assign(st, { active: true, x: sp.x, y: 0, z: sp.z, yaw: sp.yaw, pitch: 0.12, last: performance.now() });
+    st.keys.clear();
+    V.walking = true;
+    V.controls.enabled = false;
+    hud.hidden = false;
+    labelsDepth(true);
+    btn.classList.add("on");
+    btn.setAttribute("aria-pressed", "true");
+    place(model);
+    return true;
+  }
+
+  function stop() {
+    if (!st.active) return;
+    st.active = false;
+    V.walking = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+    hud.hidden = true;
+    labelsDepth(false);
+    btn.classList.remove("on");
+    btn.setAttribute("aria-pressed", "false");
+    if (st.saved) {
+      V.camera.position.copy(st.saved.pos);
+      V.camera.quaternion.copy(st.saved.quat);
+      V.controls.target.copy(st.saved.target);
+    }
+    V.controls.enabled = true;
+    V.controls.update();
+  }
+
+  btn.addEventListener("click", () => (st.active ? stop() : start()));
+  $("vw-exit").addEventListener("click", stop);
+
+  // ---- mouse: capturado para mirar; sin captura, arrastrar también mira
+  const locked = () => document.pointerLockElement === canvas;
+  const look = (mx, my) => {
+    st.yaw -= mx * 0.0024;
+    st.pitch = Math.max(-1.35, Math.min(1.35, st.pitch - my * 0.0024));
+  };
+  document.addEventListener("pointerlockchange", () => {
+    $("vw-lock").textContent = locked() ? "Mouse capturado: mueva para mirar" : "Clic en la vista para mirar con el mouse";
+    hud.classList.toggle("locked", locked());
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (st.active && locked()) look(e.movementX, e.movementY);
+  });
+  let drag = null;
+  // Antes que el clic de los mandos (scene3d.js) y que OrbitControls.
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!st.active || e.__walk || e.target !== canvas) return;
+      if (!locked()) {
+        if (e.button === 0) {
+          // Primer clic: captura el mouse (si el sistema lo permite) y, sin captura, arrastra para mirar.
+          canvas.requestPointerLock?.()?.catch?.(() => {});
+          drag = { x: e.clientX, y: e.clientY };
+        }
+        e.stopImmediatePropagation();
+        return;
+      }
+      // Con el mouse capturado, el clic acciona lo que está en el centro de la mira.
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const r = canvas.getBoundingClientRect();
+      const ev = new PointerEvent("pointerdown", { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, buttons: 1, bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "__walk", { value: true });
+      canvas.dispatchEvent(ev);
+    },
+    { capture: true },
+  );
+  window.addEventListener("pointermove", (e) => {
+    if (!st.active || !drag || locked()) return;
+    look(e.clientX - drag.x, e.clientY - drag.y);
+    drag = { x: e.clientX, y: e.clientY };
+  });
+  window.addEventListener("pointerup", () => (drag = null));
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (st.active) e.stopImmediatePropagation();
+    },
+    { capture: true },
+  );
+
+  // ---- teclado
+  const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName ?? "") || e.target?.isContentEditable;
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (!st.active || typing(e)) return;
+      if (e.key === "Escape") {
+        if (!locked()) stop();
+        return;
+      }
+      const k = e.code;
+      if (/^(KeyW|KeyA|KeyS|KeyD|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|ShiftLeft|ShiftRight)$/.test(k)) {
+        st.keys.add(k);
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    { capture: true },
+  );
+  window.addEventListener("keyup", (e) => st.keys.delete(e.code), { capture: true });
+  window.addEventListener("blur", () => st.keys.clear());
+
+  // ---- cada cuadro
+  const ray = new THREE.Raycaster();
+  const center = new THREE.Vector2(0, 0);
+  function aimed() {
+    if (!V.hits?.length) return null;
+    ray.setFromCamera(center, V.camera);
+    ray.far = REACH;
+    const hit = ray.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
+    return hit ? V.hits.find((h) => h.mesh === hit.object) : null;
+  }
+
+  function step(model, dt, input) {
+    const fwd = (input.has("KeyW") || input.has("ArrowUp") ? 1 : 0) - (input.has("KeyS") || input.has("ArrowDown") ? 1 : 0);
+    const side = (input.has("KeyD") ? 1 : 0) - (input.has("KeyA") ? 1 : 0);
+    const turn = (input.has("ArrowLeft") ? 1 : 0) - (input.has("ArrowRight") ? 1 : 0);
+    st.yaw += turn * 1.8 * dt;
+    if (!fwd && !side) return;
+    const sp = (input.has("ShiftLeft") || input.has("ShiftRight") ? RUN : WALK) * dt;
+    const n = Math.hypot(fwd, side);
+    const s = Math.sin(st.yaw);
+    const c = Math.cos(st.yaw);
+    // yaw = 0 mira hacia −z (hacia el edificio desde la calle).
+    const dx = ((-s * fwd + c * side) / n) * sp;
+    const dz = ((-c * fwd - s * side) / n) * sp;
+    // Pasos cortos para no saltar un muro delgado ni un escalón.
+    const k = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
+    for (let i = 0; i < k; i++) move(model.walk, dx / k, dz / k);
+  }
+
+  /** Se llama en cada cuadro desde scene3d.js; devuelve true si la cámara es la de caminar. */
+  function update() {
+    const model = building();
+    btn.hidden = !model;
+    if (!st.active) return false;
+    if (!model || !V.visible) {
+      stop();
+      return false;
+    }
+    V.controls.enabled = false;
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - st.last) / 1000);
+    st.last = now;
+    step(model, dt, st.keys);
+    place(model);
+    if ((st.frame = (st.frame ?? 0) + 1) % 30 === 0) labelsDepth(true); // rótulos nuevos tras reconstruir
+    const h = locked() ? aimed() : null;
+    const tg = $("vw-target");
+    tg.hidden = !h;
+    if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
+    $("vw-where").textContent = where(model);
+    return true;
+  }
+
+  /** Para pruebas: sigue el recorrido del edificio (de la calle a la azotea) caminando de verdad. */
+  function followRoute(maxSeconds = 240) {
+    const model = building();
+    if (!model) return { ok: false, motivo: "sin edificio" };
+    if (!st.active) start();
+    const dt = 1 / 30;
+    let t = 0;
+    const route = model.walk.route;
+    let i = 0;
+    let stuck = 0;
+    // Altura libre sobre la cabeza en cada paso (pruebas: no atravesar la losa de arriba).
+    const up = new THREE.Raycaster();
+    const meshes = [];
+    model.group.traverse((o) => o.isMesh && !o.material?.transparent && meshes.push(o));
+    let libre = { h: Infinity };
+    let libreEsc = { h: Infinity };
+    const medir = () => {
+      const g = model.group;
+      up.set(g.localToWorld(new THREE.Vector3(st.x, st.y + 0.05, st.z)), new THREE.Vector3(0, 1, 0));
+      up.far = 4;
+      const h = (up.intersectObjects(meshes, false)[0]?.distance ?? 4) + 0.05;
+      const m = { h: +h.toFixed(2), x: +st.x.toFixed(2), y: +st.y.toFixed(2), z: +st.z.toFixed(2) };
+      if (h < libre.h) libre = m;
+      if (st.y < model.walk.roofY - 0.3 && h < libreEsc.h) libreEsc = m;
+    };
+    model.group.updateMatrixWorld(true);
+    while (i < route.length && t < maxSeconds) {
+      const [tx, tz] = route[i];
+      const d = Math.hypot(tx - st.x, tz - st.z);
+      if (d < 0.12) {
+        i++;
+        stuck = 0;
+        continue;
+      }
+      st.yaw = Math.atan2(-(tx - st.x), -(tz - st.z));
+      const before = [st.x, st.z];
+      step(model, dt, new Set(["KeyW"]));
+      if (Math.hypot(st.x - before[0], st.z - before[1]) < 1e-4 && ++stuck > 10) return { ok: false, punto: i, x: st.x, y: st.y, z: st.z, t };
+      t += dt;
+      medir();
+    }
+    place(model);
+    return { ok: i >= route.length, punto: i, x: st.x, y: st.y, z: st.z, t, roofY: model.walk.roofY, donde: where(model), libre, libreEsc };
+  }
+
+  return {
+    start,
+    stop,
+    update,
+    followRoute,
+    get active() {
+      return st.active;
+    },
+    state: () => ({ active: st.active, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch }),
+    /** Para pruebas: coloca al caminante (coordenadas del edificio) y su vista. */
+    put(x, z, yaw = st.yaw, pitch = st.pitch, y = null) {
+      const model = building();
+      if (!model) return null;
+      if (!st.active) start();
+      Object.assign(st, { x, z, yaw, pitch });
+      st.y = y ?? groundAt(model.walk, x, z, model.walk.roofY) ?? groundAt(model.walk, x, z, 0) ?? 0;
+      place(model);
+      return st.y;
+    },
+    aimed: () => aimed()?.id ?? null,
+    /** Para pruebas: un paso de `dt` segundos con esas teclas apretadas. */
+    __paso(dt, keys) {
+      const model = building();
+      if (model && st.active) {
+        step(model, dt, new Set(keys));
+        place(model);
+      }
+    },
+    /** Para pruebas: puntos de vista (nombre, x, z, yaw, pitch, y) del recorrido. */
+    vistas() {
+      const w = building()?.walk;
+      if (!w) return [];
+      const d = w.door;
+      return [
+        ["02-ingreso", d.x, d.zIn, 0, 0.05, 0],
+        ["03-escalera", w.core.x0 + 0.5, w.core.zF - 0.4, 0.15, 0.35, 2.8],
+        ["05-caseta", w.core.x0 + 1.6, (w.roofDoor.z0 + w.roofDoor.z1) / 2, Math.PI / 2, 0, w.roofY],
+        ["06-azotea", w.core.x0 - 1.0, 0.9, Math.PI / 2 - 0.35, -0.2, w.roofY],
+        ["07-azotea-bombas", w.core.x0 - 2.2, 1.7, 0.25, -0.3, w.roofY],
+        ["08-tablero", w.panel.x, w.panel.z + 1.3, 0, -0.15, w.roofY],
+      ];
+    },
+    /** Para pruebas: se para frente a un mando de la azotea y lo pone en la mira. Devuelve lo que queda en la mira. */
+    apuntar(id, act) {
+      const model = building();
+      const h = V.hits?.find((x) => x.id === id && (!act || x.act === act));
+      if (!model || !h) return null;
+      if (!st.active) start();
+      const g = model.group;
+      g.updateMatrixWorld(true);
+      const p = g.worldToLocal(h.mesh.getWorldPosition(new THREE.Vector3()));
+      // Probar alrededor del mando un lugar pisable a ~1,2 m desde donde se vea.
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const x = p.x + Math.sin(a) * 1.1;
+        const z = p.z + Math.cos(a) * 1.1;
+        const y = groundAt(model.walk, x, z, model.walk.roofY);
+        if (y === null) continue;
+        Object.assign(st, { x, z, y });
+        st.yaw = Math.atan2(-(p.x - x), -(p.z - z));
+        st.pitch = Math.atan2(p.y - (y + EYE), Math.hypot(p.x - x, p.z - z));
+        place(model);
+        V.camera.updateMatrixWorld(true);
+        if (aimed()?.id === id && (!act || aimed()?.act === act)) return id;
+      }
+      return aimed()?.id ?? null;
+    },
+    /** Para pruebas: el clic con el mouse capturado (acciona lo que está en la mira). */
+    clicMira() {
+      const r = canvas.getBoundingClientRect();
+      const ev = new PointerEvent("pointerdown", { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, buttons: 1, bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "__walk", { value: true });
+      canvas.dispatchEvent(ev);
+      window.dispatchEvent(new PointerEvent("pointerup", { button: 0, bubbles: true }));
+    },
+  };
+}

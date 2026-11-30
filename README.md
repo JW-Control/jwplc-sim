@@ -6,19 +6,51 @@ el PC contra un HAL nativo del Arduino core ESP32, con un motor de tiempo
 virtual determinista y modelos de periféricos a nivel de registros.
 
 ```text
-Versión: 0.6.0 · package JWPLC 2.1.0-alpha.18 (package.lock) · OpenPLC Editor 4.3.3-jwplc.2 (editor.lock)
+Versión: 0.7.0 · package JWPLC 2.1.0-alpha.19 (package.lock) · OpenPLC Editor 4.3.3-jwplc.3 (editor.lock)
 Estado:  G0–G5 cerrados; G6 (OpenPLC): cadena real, Ladder en vivo, editor Ladder y depurador del editor PASS
 Matriz:  ejemplos del package compilan, corren y pasan su prueba (SIM_REGRESSION en cada publicación)
 ```
 
 ## Descargar (Windows)
 
-**[⬇ JWPLC Sim 0.6.0: instalador y portable](https://github.com/JW-Control/jwplc-sim/releases/latest)**. Traen el
+**[⬇ JWPLC Sim 0.7.0: instalador y portable](https://github.com/JW-Control/jwplc-sim/releases/latest)**. Traen el
 package JWPLC, sus dependencias, el compilador GCC y la caché de compilación, así que no hace falta Node.js ni
 red. No tienen firma de código: si Windows SmartScreen avisa, **Más información → Ejecutar de todas formas**.
 
 Desde 0.6.0 el Sim **se actualiza solo** desde las Releases de GitHub ([docs/ACTUALIZAR.md](docs/ACTUALIZAR.md)).
 La 0.6.0 se instala a mano una vez; las siguientes llegan con el botón **⟳ Actualizar**.
+
+Novedades de 0.7.0 (alpha.19):
+
+- **Ejecutar en vivo con el JWPLC real**: el Sim se conecta por COM a la placa (depurador del OpenPLC) y muestra
+  en el Ladder, la bornera, el esquema y la Planta 3D lo que pasa en el equipo; un clic en una entrada la fuerza.
+- **Cancelar** la compilación y la descarga de herramientas del ESP32, como en Arduino IDE, con el avance visible.
+- **Red Ethernet en la escena**: una **PC con JW Modbus Tool** que lee y escribe al JWPLC por Modbus TCP y unas
+  **E/S remotas** Modbus TCP, en la app y en el calificador. Soporte de `JWPLC_Red`, `JWPLC_WiFi`, `JWPLC_TLS`
+  (HTTPS) y `JWPLC_Cloud`.
+- **Panel web `JWPLC_Web`** del JWPLC simulado en el navegador de la PC o en el **celular** por el mismo Wi-Fi
+  (botón **Celular** de la barra).
+- **Curso C++ completo, unidades 1 a 9**: la Unidad 8, Ethernet y Modbus TCP, con la red del tablero, el JWPLC
+  servidor y cliente Modbus TCP y el panel web (lecciones 46 a 51). El calificador usa el panel web como un
+  celular: reclama el equipo, cambia consignas y reconoce alarmas.
+- **Unidad 10 · Conectividad e IoT** (lecciones 58 a 63): la bomba de pozo por cable o WiFi, hora de internet
+  (NTP), nombre en la red (`pozo1.local`), MQTT, avisos por HTTP y JW Cloud. Protocolos reales desde el Sim:
+  NTP, MQTT, HTTP y mDNS salen por la red de la PC.
+- **Tablero armable a mano en la Planta 3D**: placa en malla de 5 cm (o 2,5 cm), puerta con pulsadores, pilotos,
+  selectores y emergencia donde los quieras, equipos DIN que se juntan solos, bornes de paso con puentes, barra de
+  tierra con diferencial que dispara de verdad, sombras del sol y modo **Presentación**. Nueva arquitectura 04,
+  tablero de dos variadores y un motor con inversión.
+- **Curso IEC 61131-3, Unidad 5 · Comunicaciones**: servidor Modbus TCP del proyecto del OpenPLC Editor y
+  pulsadores remotos con acuse (lecciones 17 y 18), en ST, Ladder y FBD.
+- OpenPLC Editor **4.3.3-jwplc.3**: el servidor Modbus TCP de los proyectos OpenPLC abre el puerto 502 aunque la
+  red llegue después del arranque.
+- Prueba automática de la **app empaquetada** antes de publicar: abre todas las pestañas, incluida la Planta 3D.
+
+Novedades de 0.6.1:
+
+- **Planta 3D en la app instalada**: en 0.6.0 la pestaña quedaba en blanco porque el instalador no traía el
+  complemento `RoomEnvironment` de three.js (luz del entorno). Ahora el armado copia todos los complementos que
+  importa la vista 3D, leídos del código, y falla si alguno falta.
 
 Novedades de 0.6.0:
 
@@ -73,9 +105,9 @@ Va junto a:
 
 | Programa | Descarga |
 |---|---|
-| Package Arduino JWPLC 2.1.0-alpha.18 | [Release](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.18) |
-| OpenPLC Editor – JWPLC Edition 4.3.3-jwplc.2 y VPP | [Release](https://github.com/JW-Control/openplc-editor/releases/tag/jwplc-editor-v4.3.3-jwplc.2) |
-| JWPLC HMI Designer 2.1.0-alpha.18 | adjunto a la [Release del package](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.18) |
+| Package Arduino JWPLC 2.1.0-alpha.19 | [Release](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.19) |
+| OpenPLC Editor – JWPLC Edition 4.3.3-jwplc.3 y VPP | [Release](https://github.com/JW-Control/openplc-editor/releases/tag/jwplc-editor-v4.3.3-jwplc.3) |
+| JWPLC HMI Designer 2.1.0-alpha.19 | adjunto a la [Release del package](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.19) |
 
 ## Qué hace
 
@@ -85,7 +117,8 @@ Va junto a:
   El Ladder se ve y se edita en el Sim y se depura en vivo con el protocolo del editor.
 - **Runtime de panel** (`JWPLC_Runtime`): programa estilo LOGO! desde la pantalla, con la «Demo feria» y
   Diagnóstico › Simular entradas I.
-- **Pantalla en el navegador** (`JWPLC_WebScreen`) y una ventana para ver un JWPLC Basic real por Ethernet.
+- **Panel web con usuarios** (`JWPLC_Web`): variables, consignas, alarmas, tendencia y la pantalla en el navegador,
+  y una ventana para ver un JWPLC Basic real por Ethernet.
 - Buses I2C/SPI/UART/Modbus, depuración con breakpoints, FRAM, NVS, RTC y microSD persistentes, varios PLC en
   RS-485, red virtual, fallas inyectadas y ejercicios con calificación automática.
 
@@ -125,10 +158,11 @@ activo («JWPLC publicado» o «JWPLC local») y con un clic abre el mismo selec
 (la barra de menús se muestra con Alt). El Sim nunca modifica ese checkout.
 
 **Ver > JWPLC real (pantalla en vivo)…** (`Ctrl+Shift+R`) abre en una ventana
-aparte la pantalla de un JWPLC Basic real por Ethernet, con su botonera: el
-sketch del equipo usa `JWPLC_WebScreen` (ejemplos de esa librería) y se escribe
-su IP. Con un sketch que usa `JWPLC_WebScreen` corriendo en el simulador, la
-misma ventana lo muestra en `127.0.0.1:1080`.
+aparte el panel web de un JWPLC Basic real por Ethernet (pestaña Pantalla, con
+su botonera): el sketch del equipo usa `JWPLC_Web` (ejemplos de esa librería) y
+se escribe su IP. El primer ingreso pide el código de 6 dígitos del equipo. Con
+un sketch que usa `JWPLC_Web` corriendo en el simulador, la misma ventana lo
+muestra en `127.0.0.1:1080`.
 
 ### Instalador y portable (Windows)
 

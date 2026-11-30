@@ -4,7 +4,9 @@
 // columnas del esquema normalizado (scene/iec.mjs), con reglas fijas para que
 // los cables no se crucen:
 //
-//   1. El PLC al centro y las fuentes de mando a su izquierda.
+//   1. El PLC al centro; la red, el diferencial, los termomagnéticos y la
+//      fuente de 24 V en una fila (riel) arriba a la izquierda, y el
+//      termomagnético de cada carga en esa fila, encima de su carga.
 //   2. Entradas ARRIBA del PLC: una columna por entrada, en el mismo orden
 //      que sus bornes (I0.0, I0.1…), con los contactos en serie apilados.
 //   3. Salidas ABAJO del PLC: una columna por salida en el orden de Q0.0,
@@ -29,6 +31,7 @@
   const GRID = 20;
   const GAP = 40; // entre equipos de una fila
   const ROW_GAP = 120; // entre bandas (lugar para los cables)
+  const RAIL_GAP = 60; // entre equipos del riel (carril para sus cables)
   const REF_LEN = 520; // un cable de fuente más largo que esto va como referencia
   const LONG_LEN = 900; // cualquier otro cable más largo que esto, también
   const snap = (v) => Math.round(v / GRID) * GRID;
@@ -42,7 +45,7 @@
    * @param {{ id: string, type: string, w: number, h: number, mount?: string, terms: Record<string, [number, number, string]>, x?: number, y?: number }[]} devs
    * @param {{ from: string, to: string, ref?: boolean }[]} wiring
    * @param {{ mountDy?: Record<string, number> }} [opts]
-   * @returns {{ pos: Record<string, { x: number, y: number }>, refs: number[], bands: Record<string, string[]> }}
+   * @returns {{ pos: Record<string, { x: number, y: number }>, refs: number[], unrefs: number[], bands: Record<string, string[]> }}
    */
   function arrange(model, devs, wiring, opts = {}) {
     const byId = new Map(devs.map((d) => [d.id, d]));
@@ -53,7 +56,7 @@
     const fullW = (d) => Math.max(d.w, ...guestOf(d.id).map((g) => g.w));
     /** @type {Map<string, { x: number, y: number }>} */
     const pos = new Map();
-    const bands = { left: [], above: [], below: [], feed: [], aside: [], power: [], plant: [], rest: [] };
+    const bands = { rail: [], left: [], above: [], below: [], feed: [], aside: [], power: [], plant: [], rest: [] };
     const free = (id) => byId.has(id) && !pos.has(id) && !mounted.has(id);
     const place = (id, x, y, band) => {
       pos.set(id, { x, y });
@@ -80,17 +83,92 @@
     const sources = devs.filter((d) => isSource2(d.type));
 
     // ---- 1. PLC y fuentes
+    // La fuente de 24 V alimentada desde la red pasa por sus protecciones:
+    // red → diferencial → termomagnético → fuente, apiladas a la izquierda
+    // del PLC (entradas arriba, salidas abajo) y terminando sobre él, para
+    // que los +24 V bajen derecho a su bornera.
+    const isProt = (t) => /\/(breaker|rcd)$/.test(t);
+    const isMains = (t) => /\/(power-230vac|power-3ph)$/.test(t);
+    const feedOf = (end) => {
+      for (const w of wiring) {
+        const other = w.from === end ? w.to : w.to === end ? w.from : null;
+        if (other && devOf(other) !== devOf(end)) return other;
+      }
+      return null;
+    };
+    const chains = [];
+    const inChain = new Set();
+    for (const s of devs.filter((d) => /power-24vdc/.test(d.type))) {
+      const chain = [s.id];
+      let end = feedOf(`${s.id}.L`);
+      for (let k = 0; end && k < 8; k++) {
+        const d = byId.get(devOf(end));
+        if (!d || inChain.has(d.id) || chain.includes(d.id)) break;
+        if (isProt(d.type)) {
+          chain.unshift(d.id);
+          end = feedOf(`${d.id}.1`);
+        } else {
+          if (isMains(d.type)) chain.unshift(d.id);
+          break;
+        }
+      }
+      if (chain.length > 1) {
+        chains.push(chain);
+        for (const id of chain) inChain.add(id);
+      }
+    }
+    // Los termomagnéticos de mando que salen del riel (el de las bobinas de
+    // 220 VAC) también van en el riel, antes de la fuente. Los de una carga
+    // de potencia (variador, motor, polos de un contactor) van encima de ella.
+    const outsOf = (id) =>
+      wiring
+        .flatMap((w) => [[w.from, w.to], [w.to, w.from]])
+        .filter(([a, b]) => devOf(a) === id && devOf(b) !== id && /^[246]$/.test(termOf(a)))
+        .map(([, b]) => b);
+    const powerLoad = (end) => {
+      const d = byId.get(devOf(end));
+      return !d || /vfd|motor|heater|pump/.test(d.type) || (/contactor/.test(d.type) && /^(1|3|5|L\d)$/.test(termOf(end)));
+    };
+    for (const chain of chains) {
+      for (const id of chain.slice()) {
+        if (/power-24vdc/.test(byId.get(id).type)) continue;
+        for (const end of outsOf(id)) {
+          const d = byId.get(devOf(end));
+          if (!d || !isProt(d.type) || inChain.has(d.id) || mounted.has(d.id)) continue;
+          if (outsOf(d.id).some(powerLoad)) continue;
+          chain.splice(chain.length - 1, 0, d.id);
+          inChain.add(d.id);
+        }
+      }
+    }
     const X0 = 0;
     let leftW = 0;
     {
       let y = 0;
       for (const s of sources) {
+        if (inChain.has(s.id)) continue;
         place(s.id, X0, y, "left");
         y += s.h + GAP;
         leftW = Math.max(leftW, s.w);
       }
     }
-    const plcX = snap(X0 + (sources.length ? leftW + 2 * GAP + 40 : 0));
+    // El riel: red → diferencial → termomagnético → fuente en UNA fila, con
+    // las cabezas alineadas, a la izquierda y por encima del PLC (como un
+    // riel DIN). Entre equipo y equipo queda un carril para sus cables.
+    const railH = chains.length ? Math.max(...chains.flat().map((id) => byId.get(id).h)) : 0;
+    const railY = -ROW_GAP - railH;
+    {
+      let cx = X0 + leftW + (leftW ? 2 * GAP : 0);
+      for (const chain of chains) {
+        for (const id of chain) {
+          if (pos.has(id)) continue;
+          place(id, snap(cx), snap(railY), "rail");
+          cx += byId.get(id).w + RAIL_GAP;
+        }
+      }
+      if (chains.length) leftW = cx - RAIL_GAP - X0;
+    }
+    const plcX = snap(X0 + (sources.length ? leftW + GAP : 0));
     const plcY = 0;
     if (plc) place(plc.id, plcX, plcY, "left");
     const termX = (end) => {
@@ -258,7 +336,7 @@
         // Lo que lo alimenta: el bloque de arriba en la misma vertical del IEC.
         const up = blocks.filter((o) => o.y < b.y && Math.abs(o.x - b.x) < 30 && pos.has(o.dev) || o.y < b.y && Math.abs(o.x - b.x) < 30 && mounted.has(o.dev)).pop();
         const host = up && (mounted.has(up.dev) ? byId.get(up.dev).mount : up.dev);
-        const anchor = host && pos.has(host) ? host : pos.has(srcId) ? srcId : null;
+        const anchor = host && pos.has(host) && !inChain.has(host) ? host : pos.has(srcId) && !inChain.has(srcId) ? srcId : null;
         if (anchor) {
           const a = byId.get(anchor);
           const p = pos.get(anchor);
@@ -269,6 +347,40 @@
         }
       }
     }
+    // ---- 4c. Los termomagnéticos de cada carga que salen del riel (C10 de
+    // un variador) suben a la fila del riel, encima de su carga: los cables
+    // de reparto corren paralelos por arriba y no se cruzan con el mando.
+    if (chains.length) {
+      for (const id of [...bands.aside, ...bands.power]) {
+        const d = byId.get(id);
+        if (!isProt(d.type) || mounted.has(id)) continue;
+        const up = byId.get(devOf(feedOf(`${id}.1`) ?? ""));
+        if (!up || !(inChain.has(up.id) || isMains(up.type) || isProt(up.type))) continue;
+        pos.get(id).y = snap(railY);
+      }
+    }
+
+    // ---- 4d. Barra de tierra (PE) al pie, a la izquierda, como en el tablero:
+    // los conductores PE de las carcasas (motores, variadores, fuente) bajan a ella.
+    {
+      const earth = devs.filter((d) => /\/earth-bar$/.test(d.type) && free(d.id));
+      if (earth.length) {
+        const bottom = Math.max(plcY + plcH, ...[...pos].map(([id, p]) => p.y + fullH(byId.get(id))));
+        // Bajo los equipos que aterra (el centro de sus bornes PE).
+        const peX = wiring
+          .filter((w) => earth.some((e) => devOf(w.from) === e.id || devOf(w.to) === e.id))
+          .map((w) => (earth.some((e) => devOf(w.from) === e.id) ? w.to : w.from))
+          .map((end) => termX(end))
+          .filter((x) => x !== null);
+        const W = earth.reduce((a, d) => a + d.w + GAP, -GAP);
+        let x = peX.length ? peX.reduce((a, b) => a + b, 0) / peX.length - W / 2 : X0;
+        for (const d of earth) {
+          place(d.id, snap(x), snap(bottom + ROW_GAP), "power");
+          x += d.w + GAP;
+        }
+      }
+    }
+
     // ---- 6. Planta (sin bornes) y lo que quedó.
     let maxX = Math.max(...[...pos].map(([id, p]) => p.x + fullW(byId.get(id))), plcX + plcW);
     let px = maxX + 3 * GAP;
@@ -315,10 +427,30 @@
       return p && t ? { x: p.x + t[0], y: p.y + t[1] } : null;
     };
     const refs = [];
+    const unrefs = [];
+    // Reparto de la red entre protecciones: siempre como cable (se ve el riel).
+    const railDev = (d) => isProt(d.type) || isMains(d.type) || /power-24vdc/.test(d.type);
+    const feedWire = (a, b, w) =>
+      railDev(a) && railDev(b) && ![w.from, w.to].some((e) => /power-24vdc/.test(byId.get(devOf(e)).type) && !/^(L|N|PE)$/.test(termOf(e)));
     wiring.forEach((w, i) => {
       const a = byId.get(devOf(w.from));
       const b = byId.get(devOf(w.to));
-      if (!a || !b || w.ref) return;
+      if (!a || !b) return;
+      // Conductores de tierra (PE): como cable verde-amarillo hasta la barra,
+      // salvo los muy largos (la fuente del riel), que van como referencia.
+      if (/\/earth-bar$/.test(a.type) || /\/earth-bar$/.test(b.type)) {
+        const p = at(w.from);
+        const q = at(w.to);
+        const long = p && q && Math.abs(p.x - q.x) + Math.abs(p.y - q.y) > LONG_LEN;
+        if (long && !w.ref) refs.push(i);
+        else if (!long && w.ref) unrefs.push(i);
+        return;
+      }
+      if (feedWire(a, b, w)) {
+        if (w.ref) unrefs.push(i);
+        return;
+      }
+      if (w.ref) return;
       const src = isSource2(a.type) ? a : isSource2(b.type) ? b : null;
       // Lo que entra o sale del PLC queda como cable (se lee la E/S).
       if (isPlc(a.type) || isPlc(b.type)) return;
@@ -332,7 +464,7 @@
     });
     const out = {};
     for (const [id, p] of pos) out[id] = p;
-    return { pos: out, refs, bands };
+    return { pos: out, refs, unrefs, bands };
   }
 
   return { arrange };

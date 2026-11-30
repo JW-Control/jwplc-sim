@@ -42,7 +42,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 380
       },
       {
@@ -60,7 +60,7 @@
         "params": {
           "address": 1
         },
-        "x": 420,
+        "x": 340,
         "y": 0
       },
       {
@@ -70,7 +70,7 @@
           "color": "amarillo",
           "label": "Falla sensor"
         },
-        "x": 280,
+        "x": 200,
         "y": 1080
       },
       {
@@ -80,7 +80,7 @@
           "color": "rojo",
           "label": "Presión baja"
         },
-        "x": 480,
+        "x": 400,
         "y": 1080
       }
     ],

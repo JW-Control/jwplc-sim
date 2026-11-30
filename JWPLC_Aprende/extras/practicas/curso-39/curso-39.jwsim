@@ -44,8 +44,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
-        "y": 420
+        "x": 640,
+        "y": 480
       },
       {
         "id": "PS1",
@@ -53,8 +53,8 @@
         "params": {
           "model": "MDR-60"
         },
-        "x": 0,
-        "y": 420
+        "x": 440,
+        "y": 0
       },
       {
         "id": "TC1",
@@ -69,8 +69,8 @@
           "hist": 2,
           "alarma": 10
         },
-        "x": 420,
-        "y": 0
+        "x": 780,
+        "y": 60
       },
       {
         "id": "IO1",
@@ -79,7 +79,7 @@
           "address": 3,
           "baud": "9600"
         },
-        "x": 2180,
+        "x": 2540,
         "y": 0
       },
       {
@@ -88,8 +88,8 @@
         "params": {
           "label": "Automático"
         },
-        "x": 820,
-        "y": 420
+        "x": 1180,
+        "y": 480
       },
       {
         "id": "H1",
@@ -98,8 +98,8 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 1020,
-        "y": 420
+        "x": 1380,
+        "y": 480
       },
       {
         "id": "H2",
@@ -108,20 +108,31 @@
           "color": "rojo",
           "label": "Sin temperatura"
         },
-        "x": 1220,
-        "y": 420
+        "x": 1580,
+        "y": 480
       },
       {
         "id": "L1",
         "type": "jwsim/power-230vac",
         "x": 0,
-        "y": 820
+        "y": 0
+      },
+      {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 220,
+        "y": 0
       },
       {
         "id": "VF1",
         "type": "jwsim/vfd-el",
-        "x": 1420,
-        "y": 420,
+        "x": 1780,
+        "y": 480,
         "params": {
           "02-00": "3: RS-485",
           "02-01": "3: RS-485, STOP/RESET del teclado habilitado",
@@ -140,8 +151,8 @@
         "params": {
           "label": "Extractor"
         },
-        "x": 1580,
-        "y": 1240
+        "x": 1940,
+        "y": 1300
       }
     ],
     "wiring": [
@@ -255,6 +266,22 @@
       {
         "from": "VF1.W",
         "to": "M1.W1"
+      },
+      {
+        "from": "L1.L",
+        "to": "Q1.1"
+      },
+      {
+        "from": "L1.N",
+        "to": "Q1.3"
+      },
+      {
+        "from": "Q1.2",
+        "to": "PS1.L"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N"
       }
     ]
   }

@@ -425,13 +425,13 @@ export const motor = {
   name: "Motor genérico (230 VAC / 24 VDC)",
   category: "Actuadores",
   description:
-    "Motor monofásico de 230 VAC o de 24 VDC (U1-U2). speed va de -1 a 1 con rampa de arranque y de parada; en CC el sentido sigue a la polaridad.",
+    "Motor monofásico de 230 VAC o de 24 VDC (U1-U2) con borne de tierra PE en la carcasa. speed va de -1 a 1 con rampa de arranque y de parada; en CC el sentido sigue a la polaridad.",
   parameters: [
     { id: "rating", label: "Alimentación", type: "enum", options: ["230VAC", "24VDC"], default: "230VAC" },
     { id: "accelMs", label: "Arranque", type: "number", default: 300, unit: "ms" },
     { id: "stopMs", label: "Parada (inercia)", type: "number", default: 600, unit: "ms" },
   ],
-  terminals: [{ id: "U1" }, { id: "U2" }],
+  terminals: [{ id: "U1" }, { id: "U2" }, { id: "PE", label: "PE (tierra)" }],
   electrical: (p) => ({ loads: [{ id: "winding", a: "U1", b: "U2", rating: String(p.rating) }] }),
   create(ctx) {
     const speed = new Ramp(0);

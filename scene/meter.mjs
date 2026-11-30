@@ -84,9 +84,12 @@ const PHASES = ["L1", "L2", "L3"];
  * @param {string} red  borne de la punta roja
  * @param {string} black  borne de la punta negra
  * @param {"VDC" | "VAC"} mode
+ * @param {string[]} [earth]  bornes de tierra (barra PE): el neutro de la red está
+ *   aterrado en el transformador, así que entre una fase y tierra se leen los
+ *   230 V (127 V en la red trifásica de 220 V) y entre neutro y tierra 0
  * @returns {number} voltios (con signo en continua)
  */
-export function voltsBetween(net, loadStates, disabled, red, black, mode) {
+export function voltsBetween(net, loadStates, disabled, red, black, mode, earth = []) {
   const uf = new UF();
   for (const [a, b] of net.wires) uf.union(a, b);
   for (const s of net.switches) uf.union(s.a, s.b);
@@ -107,8 +110,19 @@ export function voltsBetween(net, loadStates, disabled, red, black, mode) {
       mark(s.neg, `${s.id}-`);
     }
   }
+  for (const t of earth) mark(t, "EARTH");
   const ma = marks.get(uf.find(red)) ?? new Set();
   const mb = marks.get(uf.find(black)) ?? new Set();
+  // Respecto a tierra: la fase de una red (no la salida aislada de una fuente de continua).
+  if (ma.has("EARTH") !== mb.has("EARTH")) {
+    const other = ma.has("EARTH") ? mb : ma;
+    for (const s of net.sources) {
+      if (disabled.has(s.id) || s.kind === "DC") continue;
+      if (s.phases && PHASES.some((p) => other.has(`${s.id}~${p}`))) return mode === "VAC" ? Math.round(s.volts / Math.sqrt(3)) : 0;
+      if (!s.phases && other.has(`${s.id}+`) && !other.has(`${s.id}-`)) return mode === "VAC" ? s.volts : 0;
+    }
+    return 0;
+  }
   for (const s of net.sources) {
     if (disabled.has(s.id)) continue;
     if (s.phases) {

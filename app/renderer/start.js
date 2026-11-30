@@ -287,13 +287,14 @@
       `</aside>`;
     // ---- Ruta (etapas)
     html +=
-      `<section class="ini-card ini-path"><div class="ini-row"><b class="ini-h">Ruta</b><small class="muted">${tot.total} pasos en ${T.length} etapas</small></div><ol>` +
+      `<section class="ini-card ini-path"><div class="ini-row"><b class="ini-h">Ruta</b><small class="muted">${tot.total} pasos en ${T.length} etapas</small></div>` +
+      `<div class="ini-path-wrap"><button class="icon ini-arrow" data-act="pathPrev" aria-label="Etapas anteriores">‹</button><ol id="ini-path-ol">` +
       T.map(
         (t) =>
           `<li><button class="ini-node ${t.key === cur?.key ? "now" : ""}" data-act="tier" data-k="${t.key}" ${t.open ? "" : 'title="Se abre al terminar el nivel anterior"'}>${hex(t)}` +
           `${t.key === cur?.key ? `<i class="ini-now">ahora</i>` : ""}<b><span class="ini-n">${t.n}</span>${esc(t.name)}</b><small>${esc(t.tag)} · ${t.done}/${t.total}</small></button></li>`,
       ).join("") +
-      `</ol></section>`;
+      `</ol><button class="icon ini-arrow" data-act="pathNext" aria-label="Etapas siguientes">›</button></div></section>`;
     return html + `</div>`;
   }
 
@@ -536,11 +537,46 @@
         `<div class="start-body">${wizard()}</div></div>`;
     }
     fadeChanges(box);
+    syncPath();
     if (focus && $(focus)) {
       $(focus).focus();
       if (caret !== undefined && $(focus).setSelectionRange) $(focus).setSelectionRange(caret, caret);
     }
   }
+
+  // Ruta de Inicio: carrusel con flechas. Muestra la etapa actual y habilita
+  // cada flecha solo si queda algo por ese lado.
+  function pathArrows() {
+    const ol = $("ini-path-ol");
+    if (!ol) return;
+    const wrap = ol.parentElement;
+    const max = ol.scrollWidth - ol.clientWidth;
+    wrap.querySelector('[data-act="pathPrev"]').disabled = ol.scrollLeft <= 2;
+    wrap.querySelector('[data-act="pathNext"]').disabled = ol.scrollLeft >= max - 2;
+    wrap.classList.toggle("fits", max <= 2);
+  }
+  // Ancho de etapa para que quepan etapas enteras (ninguna cortada al borde).
+  function pathFit() {
+    const ol = $("ini-path-ol");
+    if (!ol || !ol.clientWidth) return;
+    const gap = parseFloat(getComputedStyle(ol).columnGap) || 0;
+    const n = Math.max(1, Math.floor((ol.clientWidth + gap) / (150 + gap)));
+    ol.style.setProperty("--ini-path-li", `${(ol.clientWidth + gap) / n - gap}px`);
+  }
+  function syncPath() {
+    const ol = $("ini-path-ol");
+    if (!ol) return;
+    pathFit();
+    const now = ol.querySelector(".ini-node.now")?.parentElement;
+    if (now) ol.scrollLeft = Math.max(0, now.offsetLeft - ol.offsetLeft - (ol.clientWidth - now.offsetWidth) / 2);
+    ol.addEventListener("scroll", pathArrows, { passive: true });
+    pathArrows();
+    requestAnimationFrame(pathArrows);
+  }
+  window.addEventListener("resize", () => {
+    pathFit();
+    pathArrows();
+  });
 
   // ------------------------------------------------------------ acciones
   async function refreshStatus() {
@@ -686,6 +722,9 @@
     } else if (act === "arch") {
       close();
       window.openArchById?.(b.dataset.id);
+    } else if (act === "pathPrev" || act === "pathNext") {
+      const ol = $("ini-path-ol");
+      ol?.scrollBy({ left: (act === "pathNext" ? 1 : -1) * ol.clientWidth, behavior: "smooth" });
     } else if (act === "archSel" || act === "archPrev" || act === "archNext") {
       const n = st.archs?.length ?? 0;
       if (!n) return;

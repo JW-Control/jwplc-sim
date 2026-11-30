@@ -291,6 +291,12 @@ select:focus-visible {
   border-color: var(--ok);
   color: var(--on-ok);
 }
+/* «Ejecutar en vivo»: el Sim muestra el JWPLC real (color propio). */
+body[data-live] #btn-run.state-running {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
 #btn-run.state-running:hover:not(:disabled) {
   filter: brightness(1.06);
 }
@@ -328,6 +334,15 @@ select:focus-visible {
   background: var(--err-bg);
   border-color: var(--err-border);
   color: var(--err-text);
+}
+/* Compilando: Detener pasa a «✕ Cancelar» (corta la compilación). */
+#btn-stop.is-cancel {
+  border-color: var(--err-border);
+  color: var(--err-text);
+  font-weight: 600;
+}
+#btn-stop.is-cancel:hover:not(:disabled) {
+  background: var(--err-bg);
 }
 .tb-right {
   justify-self: end;
@@ -5200,17 +5215,45 @@ body.dock-collapsed #btn-dock-toggle {
 .ini-path {
   grid-area: path;
 }
+.ini-path-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ini-path-wrap .ini-arrow {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 17px;
+}
+.ini-path-wrap .ini-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ini-path-wrap.fits .ini-arrow {
+  visibility: hidden;
+}
+/* Carrusel: etapas de ancho fijo, se desliza con las flechas, la rueda o el dedo. */
 .ini-path ol {
   list-style: none;
-  margin: 10px 0 0;
+  margin: 0;
   padding: 0;
   display: flex;
   gap: 4px;
-}
-.ini-path li {
   flex: 1;
   min-width: 0;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.ini-path ol::-webkit-scrollbar {
+  display: none;
+}
+.ini-path li {
+  flex: 0 0 var(--ini-path-li, 150px);
+  min-width: 0;
   position: relative;
+  scroll-snap-align: start;
 }
 .ini-path li + li::before {
   content: "";
@@ -6583,6 +6626,93 @@ body[data-schem="iec"] .scene-float {
   stroke: #1f8a46;
   stroke-width: 1;
 }
+/* Vista «Caminar» (primera persona, scene3d-caminar.js): botón, mira y ayuda. */
+.view3d-walk {
+  position: absolute;
+  left: 272px;
+  top: 12px;
+  padding: 4px 12px;
+  font-size: 12px;
+  border-radius: 6px;
+  background: var(--surface-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  opacity: 0.92;
+}
+.view3d-walk.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.view3d-walk[hidden],
+.view3d-walk-hud[hidden],
+.view3d-walk-hud .vw-target[hidden] {
+  display: none;
+}
+.view3d-walk-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.view3d-walk-hud .vw-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  background:
+    linear-gradient(#fff, #fff) center / 2px 18px no-repeat,
+    linear-gradient(#fff, #fff) center / 18px 2px no-repeat;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
+  opacity: 0.85;
+}
+.view3d-walk-hud .vw-target {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 18px);
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: rgba(15, 20, 24, 0.82);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.view3d-walk-hud .vw-help {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 320px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(15, 20, 24, 0.78);
+  color: #e8ecef;
+  font-size: 12px;
+  pointer-events: auto;
+}
+.view3d-walk-hud .vw-help strong {
+  font-size: 13px;
+  color: #fff;
+}
+.view3d-walk-hud .vw-where {
+  margin-top: 4px;
+  color: #7ee08f;
+  font-weight: 600;
+}
+.view3d-walk-hud .vw-help button {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 3px 12px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.view3d-walk-hud.locked .vw-help {
+  opacity: 0.7;
+}
 /* Modo Diagnóstico en la Planta 3D: botón, tarjeta flotante y folio de planos. */
 .view3d-diag-btn {
   position: absolute;
@@ -7639,4 +7769,69 @@ body[data-tab="plant"] .plant-row.left-open .plant-left {
 }
 .ld-side .ld-view {
   min-width: 0;
+}
+.vb-hint.vb-warn {
+  color: var(--warn, #b26b00);
+}
+
+/* Modo «Presentación» de la Planta 3D: botón arriba al centro, sin el resto de la interfaz. */
+.view3d-show {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  background: var(--surface-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  opacity: 0.92;
+  z-index: 3;
+}
+.view3d-show.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.showcase > :not(canvas):not(.view3d-show):not(.view3d-brand) {
+  visibility: hidden;
+}
+.showcase .view3d-show {
+  opacity: 0.55;
+}
+.armando .view3d-show {
+  display: none;
+}
+.showcase .view3d-show:hover {
+  opacity: 1;
+}
+.view3d-brand {
+  position: absolute;
+  left: 22px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #fff;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  animation: view3d-brand-in 1.2s ease-out;
+}
+.view3d-brand[hidden] {
+  display: none;
+}
+.view3d-brand b {
+  font-size: 22px;
+  letter-spacing: 0.12em;
+}
+.view3d-brand span {
+  font-size: 13px;
+  opacity: 0.9;
+}
+@keyframes view3d-brand-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }

@@ -3,7 +3,7 @@
 # COMMIT, ejecutar `node scripts/fetch-package.mjs` y correr los gates
 # (ver docs/ARCHITECTURE.md §9 y docs/GATES.md).
 JWPLC_PACKAGE_REPO=https://github.com/JW-Control/platform-jwplc.git
-# 2.1.0-alpha.18 publicada el 27/11/2026 (Release v2.1.0-alpha.18 de platform-jwplc).
-JWPLC_PACKAGE_REF=v2.1.0-alpha.18
-JWPLC_PACKAGE_COMMIT=11574e5a99e081b5e95d5edb44fcf5b466b8c0ed
+# 2.1.0-alpha.19 publicada el 30/11/2026 (Release v2.1.0-alpha.19 de platform-jwplc).
+JWPLC_PACKAGE_REF=v2.1.0-alpha.19
+JWPLC_PACKAGE_COMMIT=797bf27f9bcc610321bec47459085e8e84b01d9e
 JWPLC_PACKAGE_TREE=JWPLC/2.1.0

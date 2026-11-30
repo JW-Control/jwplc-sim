@@ -1,0 +1,34 @@
+{
+  "$schema": "../../../schema/jwsim-test-1.json",
+  "$comment": "Lección 62: el térmico (I0_1 NC) se abre a los 5 s: la bomba para y el aviso se reintenta cada 10 s sin red.",
+  "sketch": "../../../JWPLC_Aprende/examples/Curso_JWPLC_Basic/10.Conectividad_e_IoT/62.Avisos_por_HTTP",
+  "runs": [
+    {
+      "until_ms": 25000,
+      "args": [
+        "--set",
+        "I0_1=1@0",
+        "--set",
+        "I0_0=1@1000",
+        "--set",
+        "I0_1=0@5000"
+      ],
+      "expect": {
+        "console": [
+          "^Lección 62: avisos del pozo por HTTP$",
+          {
+            "match": "^FALLA: térmico disparado$",
+            "count": 1
+          },
+          {
+            "match": "^No se pudo avisar \\(SIN RED\\), reintento en 10 s$",
+            "min": 2
+          }
+        ],
+        "console_absent": [
+          "Aviso enviado"
+        ]
+      }
+    }
+  ]
+}

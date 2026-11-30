@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **65** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **72** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -12,11 +12,20 @@ Total de tipos integrados: **65** · Grilla obligatoria: **20 px**.
 | `jwsim/jwplc-basic` | `plc` | 460×540 | `24VDC`, `M0`, `M1`, `I0_0`, `I0_1`, `I0_2`, `I0_3`, `I0_4`, `I0_5`, `I0_6`, `I0_7`, `RS485_GND`, `RS485_A`, `RS485_B`, `RS485_SHIELD`, `USB`, `Q0_0.1`, `Q0_0.2`, `Q0_1.1`, `Q0_1.2`, `Q0_2.1`, `Q0_2.2`, `Q0_3.1`, `Q0_3.2`, `Q0_4.1`, `Q0_4.2`, `Q0_5.1`, `Q0_5.2`, `Q0_6.1`, `Q0_6.2`, `Q0_7.1`, `Q0_7.2` | salidas: powered | Controlador JWPLC Basic: 8 entradas sink de 24 VDC (común M1) y 8 salidas a relé con bornera propia. Corre el firmware del proyecto. |
 | `jwsim/remote-io` | `KF` | 280×360 | `+`, `-`, `A`, `B`, `DC`, `DI1`, `DI2`, `DI3`, `DI4`, `DI5`, `DI6`, `DI7`, `DI8`, `C1`, `DO1`, `DO2`, `DO3`, `DO4`, `C2`, `DO5`, `DO6`, `DO7`, `DO8` | salidas: powered, salidas, entradas, do1, di1, do2… | Módulo de E/S remotas Modbus RTU de riel DIN, 8 entradas de 24 VDC (DI1-DI8, común DC al 0 V) y 8 salidas a relé (DO1-DO4 con el común C1... |
 
+## Comunicación
+
+| Tipo | Prefijo | Tamaño | Bornes | Variantes / Enlaces | Descripción corta |
+|---|---|---|---|---|---|
+| `jwsim/remote-io-tcp` | `KF` | 280×360 | `+`, `-`, `DC`, `DI1`, `DI2`, `DI3`, `DI4`, `DI5`, `DI6`, `DI7`, `DI8`, `C1`, `DO1`, `DO2`, `DO3`, `DO4`, `C2`, `DO5`, `DO6`, `DO7`, `DO8` | salidas: powered, salidas, entradas, do1, di1, do2… | Módulo de E/S remotas con Ethernet, servidor Modbus TCP (puerto 502): 8 entradas de 24 VDC (DI1-DI8, común DC al 0 V) y 8 salidas a relé ... |
+| `jwsim/pc-modbus-tcp` | `PC` | 300×260 | *(sin bornes)* | salidas: connected, estado, ok, errores, ip, plc… | Computadora en la red del tablero con JW Modbus Tool abierto como maestro Modbus TCP: se conecta al JWPLC (servidor, puerto 502) y le pre... |
+| `jwsim/usb-rs485` | `TF` | 120×360 | `A`, `B`, `GND` | salidas: com, eco | Conversor USB a RS-485 tipo ZK-U485 (CH340G + MAX485, semidúplex, alimentado por el USB): une el bus RS-485 del JWPLC con un puerto COM d... |
+| `jwsim/usb-pc` | `XD` | 160×160 | `USB` | salidas: com | Cable USB del puerto USB-C del JWPLC a la PC: el Monitor serie (UART0, Serial) queda en el puerto COM del parámetro, como con la placa re... |
+
 ## Alimentación
 
 | Tipo | Prefijo | Tamaño | Bornes | Variantes / Enlaces | Descripción corta |
 |---|---|---|---|---|---|
-| `jwsim/power-24vdc` | `PS` | 160×360 | `+V1`, `+V2`, `-V1`, `-V2`, `DCOK1`, `DCOK2`, `PE`, `N`, `L` | var: por defecto, model=HDR-60, model=NDR-120<br>salidas: on | Fuente de riel DIN de 24 VDC (modelos MDR-60, HDR-60 o NDR-120) con protección contra cortocircuito (dispara y se rearma desde la escena)... |
+| `jwsim/power-24vdc` | `PS` | 160×360 | `+V1`, `+V2`, `-V1`, `-V2`, `DCOK1`, `DCOK2`, `L`, `N`, `PE` | var: por defecto, model=HDR-60, model=NDR-120<br>salidas: on | Fuente de riel DIN de 24 VDC (modelos MDR-60, HDR-60 o NDR-120) con protección contra cortocircuito (dispara y se rearma desde la escena)... |
 | `jwsim/power-230vac` | `L` | 160×360 | `L`, `N` | salidas: on | Alimentación monofásica de 230 VAC (fase L y neutro N) con interruptor automático. |
 | `jwsim/power-3ph` | `Q` | 240×360 | `L1`, `L2`, `L3` | salidas: on | Red trifásica de 220 V entre fases, 60 Hz (L1, L2, L3), con interruptor automático tripolar. Dos fases unidas son un cortocircuito y la p... |
 
@@ -78,7 +87,7 @@ Total de tipos integrados: **65** · Grilla obligatoria: **20 px**.
 | `jwsim/solenoid-valve` | `Y` | 520×220 | `A1`, `A2` | enlaces: air<br>salidas: energized, position, extended, retracted | Electroválvula 5/2 monoestable (retorno por resorte) con cilindro de doble efecto. position va de 0 (adentro) a 1 (afuera) en el tiempo d... |
 | `jwsim/solenoid-valve-2` | `Y` | 520×220 | `A+1`, `A+2`, `A-1`, `A-2` | enlaces: air<br>salidas: coilPlus, coilMinus, spoolA, position, extended, retracted | Electroválvula 5/2 de doble solenoide (con memoria) y cilindro de doble efecto. Un pulso en A+ (A+1/A+2) pasa la corredera a P→A y el cil... |
 | `jwsim/chlorinator` | `CL` | 200×300 | `A1`, `A2` | enlaces: agua<br>salidas: cloro, dosificando, marcha, tanque, sinCaudal | Bomba dosificadora de diafragma con tanque de hipoclorito de sodio, bobina de 24 VDC en A1-A2 (marcha mientras está energizada). Inyecta ... |
-| `jwsim/motor` | `M` | 220×200 | `U1`, `U2` | salidas: energized, speed, running, direction | Motor monofásico de 230 VAC o de 24 VDC (U1-U2). speed va de -1 a 1 con rampa de arranque y de parada; en CC el sentido sigue a la polari... |
+| `jwsim/motor` | `M` | 220×200 | `U1`, `U2`, `PE` | salidas: energized, speed, running, direction | Motor monofásico de 230 VAC o de 24 VDC (U1-U2) con borne de tierra PE en la carcasa. speed va de -1 a 1 con rampa de arranque y de parad... |
 | `jwsim/motor-1ph` | `M` | 320×260 | `U1`, `U2`, `PE` | var: por defecto, bornera=4 cables<br>salidas: energized, bloqueado, corriente, speed, running, direction… | Motor monofásico de 220 V con capacitor de arranque (1 HP, 1720 rpm): bobinado principal U1-U2 y auxiliar Z1-Z2 con el capacitor. El auxi... |
 | `jwsim/motor-3ph` | `M` | 320×260 | `U1`, `V1`, `W1`, `PE` | var: por defecto, bornera=6 cables<br>salidas: energized, connection, faltaFase, speed, running, direction… | Motor de inducción trifásico 220Δ/380Y. La bornera (U1 V1 W1 / W2 U2 V2) se arma con chapas en triángulo (la conexión de la red de 220 V)... |
 | `jwsim/motor-2v` | `M` | 320×260 | `1U`, `1V`, `1W`, `2U`, `2V`, `2W`, `PE` | salidas: energized, corriente, velocidad, conflicto, faltaFase, speed… | Motor trifásico de 220 V con dos bobinados independientes, como el de lavado y centrifugado de la JWPLC Laundry: 1U 1V 1W para la velocid... |
@@ -99,7 +108,9 @@ Total de tipos integrados: **65** · Grilla obligatoria: **20 px**.
 | `jwsim/building-water` | `RED` | 360×400 | *(sin bornes)* | enlaces: bombas, cisterna<br>salidas: presion, qBombas, qConsumo, consumo, reposicion, seco… | Montante y red de un edificio con tanque hidroneumático. Las bombas (motores de la escena en «Bombas», p. ej. M1, M2) succionan de la cis... |
 | `jwsim/lift` | `ASC` | 300×520 | *(sin bornes)* | enlaces: motor<br>salidas: altura, piso, enPiso, pisoTxt, puerta0, puerta1… | Cabina de montacargas en su pozo, movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: positivo sube). altura es la del pi... |
 | `jwsim/sand-filter` | `FIL` | 320×420 | *(sin bornes)* | enlaces: bomba, servicio, retrolavado<br>salidas: dp, qServicio, qRetrolavado, qRel, colmatacion, turbidez… | Filtro a presión de arena y antracita. Lo alimenta la bomba de captación (parámetro Bomba, p. ej. M1.speed) y lo gobiernan dos válvulas: ... |
-| `jwsim/conveyor` | `CV` | 280×120 | *(sin bornes)* | enlaces: motor<br>salidas: sensorA, sensorB, piezas, avance, salidas, enCinta | Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se po... |
+| `jwsim/conveyor` | `CV` | 280×120 | *(sin bornes)* | enlaces: motor<br>salidas: sensorA, sensorB, piezas, velPiezas, avance, salidas… | Cinta de rodillos movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: la velocidad del motor de -1 a 1). Las piezas se po... |
+| `jwsim/feeder` | `AL` | 120×120 | *(sin bornes)* | salidas: salidas, quedan, vacio, activo | Entrega piezas a la cinta que tiene delante (en la cinta, «Recibe de» = F1; en Planta 3D se pone solo al juntarlos), como el generador de... |
+| `jwsim/bin` | `CJ` | 120×120 | *(sin bornes)* | salidas: piezas, total, llena, rebalse | Recibe las piezas que caen al final de una cinta (parámetro «Recibe de», p. ej. C1; en Planta 3D se pone solo al ponerla bajo el final) y... |
 | `jwsim/conveyor-physics` | `CV` | 280×120 | *(sin bornes)* | enlaces: motor<br>salidas: sensorA, sensorB, piezas, velPiezas, avance, salidas… | Cinta movida por un motor de la escena (Motor, p. ej. M1.speed de -1 a 1) en la que las cajas tienen masa y fricción: la siguen al arranc... |
 | `jwsim/tank` | `T` | 200×220 | *(sin bornes)* | enlaces: bomba, extraccion, valvula<br>salidas: nivel, nivelPct, alturaM, volumenL, caudalEntrada, caudalSalida… | Tanque con modelo de balance de volumen discretizado. Forma (cilindro vertical u horizontal, rectangular, cono, prisma en V, cuarto de cí... |
 | `jwsim/door` | `P` | 260×160 | *(sin bornes)* | enlaces: motor<br>salidas: posicion, posicionPct, abierta, cerrada, forzando, persona | Puerta corrediza movida por un motor de la escena (parámetro Motor, p. ej. M1.speed: positivo abre, negativo cierra). La posición (P1.pos... |
@@ -110,6 +121,9 @@ Total de tipos integrados: **65** · Grilla obligatoria: **20 px**.
 |---|---|---|---|---|---|
 | `jwsim/overload-relay` | `F` | 240×300 | `1`, `2`, `3`, `4`, `5`, `6`, `95`, `96`, `97`, `98` | salidas: tripped, faltaFase, sobrecarga, corriente, calor, test… | Relé de sobrecarga térmico tripolar (clase 10A, IEC 60947-4-1) que se monta bajo el contactor: polos 1-2, 3-4 y 5-6, contactos 95-96 NC (... |
 | `jwsim/breaker` | `Q` | 80×360 | `1`, `2` | var: por defecto, poles=2P, poles=3P<br>salidas: on, tripped, corriente, calor, rating | Interruptor termomagnético (IEC 60898-1) de 1, 2 o 3 polos: entrada 1/3/5 arriba y salida 2/4/6 abajo. Mide la corriente de la salida: di... |
+| `jwsim/rcd` | `Q` | 160×360 | `1`, `2`, `3`, `4` | salidas: on, tripped, rating, fuga | Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la ... |
+| `jwsim/earth-bar` | `XE` | 200×140 | `PE1`, `PE5`, `PE2`, `PE6`, `PE3`, `PE7`, `PE4`, `PE8` | — | Barra de cobre de puesta a tierra del tablero, unida al pozo de tierra: sus 8 bornes (PE1-PE4 arriba, PE5-PE8 abajo) son el mismo punto. ... |
+| `jwsim/feedthrough` | `X` | 200×140 | `1A`, `1B`, `2A`, `2B`, `3A`, `3B`, `4A`, `4B` | — | Bloque de 4 bornes de paso para riel DIN (como el UT 2,5 o el WDU 2,5: unos 6 mm cada uno, el bloque mide 2,5 cm). Cada borne une su torn... |
 | `jwsim/motor-protector` | `QM` | 320×360 | `1`, `2`, `3`, `4`, `5`, `6`, `13`, `14`, `21`, `22` | salidas: on, tripped, knob, faltaFase, corriente, calor… | Guardamotor (disyuntor de motor) con contacto auxiliar 13-14 / 21-22: polos 1-2, 3-4 y 5-6 con protección térmica de clase 10 ajustable (... |
 
 ## Instrumentación
@@ -121,13 +135,6 @@ Total de tipos integrados: **65** · Grilla obligatoria: **20 px**.
 | `jwsim/ammeter` | `PA` | 120×200 | `1`, `2` | salidas: amps, lcd, texto | Amperímetro digital de 22 mm tipo piloto con transformador de corriente incorporado (AD16-22FSA, 0-100 A): el conductor de la carga pasa ... |
 | `jwsim/energy-meter` | `PM` | 240×360 | `CT1`, `CT2`, `L`, `N`, `A`, `B` | salidas: powered, volts, amps, watts, kwh, alarma… | Medidor de energía monofásico (80-260 VAC, 100 A con TC) con RS-485 Modbus RTU: se alimenta de la tensión que mide (L-N) y la fase de la ... |
 | `jwsim/temp-controller` | `TC` | 200×300 | `11`, `14`, `21`, `24`, `L`, `N`, `A`, `B`, `R1`, `R2`, `R3` | salidas: powered, pv, sv, salida, alarma, pvTxt… | Controlador de temperatura de panel 48 × 48 mm con RS-485 Modbus RTU, entrada PT100 de 3 hilos (R1, R2, R3) y control ON-OFF con histéres... |
-
-## Comunicación
-
-| Tipo | Prefijo | Tamaño | Bornes | Variantes / Enlaces | Descripción corta |
-|---|---|---|---|---|---|
-| `jwsim/usb-rs485` | `TF` | 120×360 | `A`, `B`, `GND` | salidas: com, eco | Conversor USB a RS-485 tipo ZK-U485 (CH340G + MAX485, semidúplex, alimentado por el USB): une el bus RS-485 del JWPLC con un puerto COM d... |
-| `jwsim/usb-pc` | `XD` | 160×160 | `USB` | salidas: com | Cable USB del puerto USB-C del JWPLC a la PC: el Monitor serie (UART0, Serial) queda en el puerto COM del parámetro, como con la placa re... |
 
 ## Proceso
 

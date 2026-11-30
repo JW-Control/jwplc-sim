@@ -17,7 +17,7 @@ test("registro: los 16 dispositivos con tipo, versión, bornes y parámetros vá
   assert.equal(r.list().length, builtinDevices.length);
   for (const d of builtinDevices) {
     assert.match(d.type, /^jwsim\//);
-    assert.ok(d.terminals.length > 0 || ["Planta", "Neumática"].includes(d.category), d.type);
+    assert.ok(d.terminals.length > 0 || ["Planta", "Neumática", "Comunicación"].includes(d.category), d.type);
     for (const p of d.parameters ?? []) if (p.type === "enum") assert.ok(p.options.includes(p.default), `${d.type}.${p.id}`);
   }
   for (const t of ["pushbutton-no", "pushbutton-nc", "selector-2", "selector-3", "limit-switch", "sensor-inductive",
@@ -519,4 +519,52 @@ test("neumática: el cilindro sigue a la presión del compresor y la unidad FR",
   assert.ok(s.output("CP1", "pressure") < 8, "el cilindro en movimiento consume");
   s.advanceTo(ms(13000));
   assert.equal(s.output("Y1", "retracted"), true);
+});
+
+test("red 230 VAC: la palanca corta y repone; tras un disparo se rearma subiéndola", () => {
+  const s = scene(["L:power-230vac", "M:motor"], ["L.L - M.U1", "M.U2 - L.N"]);
+  assert.equal(s.output("M", "running"), true);
+  s.act("L", "lever", true, ms(1));
+  s.advanceTo(ms(500)); // el motor se detiene por inercia
+  assert.equal(s.output("M", "running"), false, "palanca abajo: sin tensión");
+  assert.equal(s.output("L", "on"), false);
+  assert.equal(s.snapshot().devices.find((d) => d.id === "L").tripped, false, "apagada no es disparada");
+  s.act("L", "lever", false, ms(501));
+  s.advanceTo(ms(1000));
+  assert.equal(s.output("M", "running"), true, "palanca arriba: vuelve la tensión");
+
+  const k = scene(["L:power-230vac", "S:pushbutton-no"], ["L.L - S.13", "S.14 - L.N"]);
+  k.act("S", "press", true, ms(1));
+  assert.equal(k.output("L", "on"), false, "cortocircuito: dispara");
+  k.act("S", "press", false, ms(2));
+  assert.equal(k.output("L", "on"), false, "sigue disparada hasta subir la palanca");
+  k.act("L", "lever", true, ms(3));
+  assert.equal(k.output("L", "on"), true, "rearmada al subir la palanca");
+});
+
+test("fuente 24 VDC: con la entrada L/N cableada solo da 24 V si recibe 230 VAC", () => {
+  const s = scene(["L:power-230vac", "PS:power-24vdc", "H:lamp"], ["L.L - PS.L", "L.N - PS.N", "PS.+V1 - H.X1", "H.X2 - PS.-V1"]);
+  assert.equal(s.output("H", "lit"), true);
+  s.act("L", "lever", true, ms(1));
+  assert.equal(s.output("PS", "on"), false, "sin red no hay 24 V");
+  assert.equal(s.output("H", "lit"), false);
+  s.act("L", "lever", false, ms(2));
+  assert.equal(s.output("H", "lit"), true);
+  // Sin cablear la entrada, la fuente sigue siendo ideal (proyectos anteriores).
+  const ideal = scene(["PS:power-24vdc", "H:lamp"], ["PS.+V1 - H.X1", "H.X2 - PS.-V1"]);
+  assert.equal(ideal.output("H", "lit"), true);
+  assert.deepEqual(ideal.findings.filter((f) => /PS\./.test(f.load ?? "")), []);
+});
+
+test("diferencial: corta fase y neutro con T y se rearma subiendo la palanca", () => {
+  const s = scene(["L:power-230vac", "Q:rcd", "M:motor"], ["L.L - Q.1", "L.N - Q.3", "Q.2 - M.U1", "M.U2 - Q.4"]);
+  assert.equal(s.output("M", "running"), true);
+  s.act("Q", "test", true, ms(1));
+  s.act("Q", "test", false, ms(2));
+  assert.equal(s.output("Q", "tripped"), true);
+  s.advanceTo(ms(500));
+  assert.equal(s.output("M", "running"), false, "disparado: sin tensión aguas abajo");
+  s.act("Q", "lever", true, ms(501));
+  s.advanceTo(ms(1000));
+  assert.deepEqual([s.output("Q", "on"), s.output("Q", "tripped"), s.output("M", "running")], [true, false, true]);
 });

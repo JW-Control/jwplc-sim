@@ -50,7 +50,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 360
       },
       {
@@ -60,19 +60,19 @@
           "color": "negro",
           "label": "Pieza"
         },
-        "x": 460,
+        "x": 380,
         "y": 0
       },
       {
         "id": "Y1",
         "type": "jwsim/solenoid-valve",
-        "x": 280,
+        "x": 200,
         "y": 1060
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 840,
+        "x": 760,
         "y": 1060
       },
       {
@@ -82,7 +82,7 @@
           "color": "amarillo",
           "label": "Lote listo"
         },
-        "x": 1120,
+        "x": 1040,
         "y": 1060
       }
     ],

@@ -279,6 +279,7 @@
             },
             "panel": {
               "type": "object",
+              "description": "Lugar del tablero en la planta (x, z, r; sin x/z queda en su sitio automático) y su armado a mano: size [ancho, alto], layout { id: [x, y] }, door { id: [cx, cy] } y grid.",
               "properties": {
                 "x": {
                   "type": "number"
@@ -293,12 +294,28 @@
                     180,
                     270
                   ]
+                },
+                "grid": {
+                  "enum": [
+                    0.025,
+                    0.05
+                  ]
+                },
+                "size": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "layout": {
+                  "type": "object"
+                },
+                "door": {
+                  "type": "object"
                 }
-              },
-              "required": [
-                "x",
-                "z"
-              ]
+              }
             },
             "pieces": {
               "type": "array",
