@@ -9,7 +9,10 @@
 //   - equipo con E/S → su p3 { x, z, r } en scene.devices (crear uno aquí lo
 //     crea también en el esquema, sin cablear);
 //   - tablero → scene.plant3d.panel;
-//   - piezas de ambiente → scene.plant3d.pieces[] { id, kind, x, z, r, params }.
+//   - piezas de ambiente → scene.plant3d.pieces[] { id, kind, x, z, r, params };
+//   - tablero armado a mano («Armar el tablero», malla de 5 cm o 2,5 cm) →
+//     scene.plant3d.panel.size [ancho, alto] y .layout { id: [x, y] } en
+//     metros desde la esquina inferior izquierda de la placa de montaje.
 // scene3d.js dibuja la planta (rebuild) y marca cada grupo movible con
 // userData.arm = { kind: "dev" | "panel" | "piece", id }.
 import * as THREE from "three";
@@ -177,7 +180,7 @@ export function setupArmar(ctx) {
   const Sc = () => window.JwsimScene;
   const canvas = V.renderer.domElement;
   const host = canvas.parentElement;
-  const A = { on: false, sel: null, drag: null, armed: null, helper: null };
+  const A = { on: false, sel: null, drag: null, armed: null, helper: null, board: false };
   V.armar = A;
   const ray = new THREE.Raycaster();
   const ptr = new THREE.Vector2();
@@ -232,6 +235,7 @@ export function setupArmar(ctx) {
     <div class="vb-foot">
       <label>Rejilla <select id="vb-grid"><option value="0.5">0,5 m</option><option value="0.25">0,25 m</option></select></label>
       <button type="button" id="vb-auto" title="Todos los equipos y el tablero vuelven a su lugar automático (las piezas de ambiente se quedan)">Acomodo automático</button>
+      <button type="button" id="vb-board" title="Armar el tablero a mano: mover los equipos sobre la placa de montaje con una malla de 5 cm">Armar el tablero</button>
     </div>`;
   host.appendChild(panel);
   const $ = (id) => panel.querySelector(`#${id}`);
@@ -261,6 +265,7 @@ export function setupArmar(ctx) {
 
   function paintProps() {
     const box = $("vb-props");
+    if (A.board) return paintBoard(box);
     const s = A.sel;
     if (!s) {
       box.innerHTML = A.msg ? `<div class="vb-hint vb-warn">${esc(A.msg)}</div>` : `<div class="vb-hint">Arrastre una pieza para moverla. R gira 90°, Supr la quita, Esc suelta. Los sensores se sueltan sobre el equipo que detectan.</div>`;
@@ -276,13 +281,153 @@ export function setupArmar(ctx) {
       for (const k of Object.keys(PIECES[pc.kind]?.params ?? {}))
         html += `<label class="vb-dim">${DIMS[k]} <input type="number" step="${grid()}" min="0.1" data-dim="${k}" value="${p[k]}"></label>`;
     } else if (s.kind === "panel") {
-      html += `<div class="vb-sel">Tablero</div><div class="vb-hint">Sus equipos se editan en el esquema.</div>`;
+      html += `<div class="vb-sel">Tablero</div><div class="vb-hint">Sus equipos se editan en el esquema. Con «Armar el tablero» se acomodan a mano sobre la placa.</div>`;
     } else {
       const d = spec.devices.find((q) => q.id === s.id);
       html += `<div class="vb-sel">${esc(s.id)} <small>${esc(d?.type?.split("/")[1] ?? "")}</small></div><div class="vb-hint">${A.msg ? esc(A.msg) : "Equipo con E/S: se cablea y se configura en Esquema eléctrico."}</div>`;
     }
     html += `<div class="vb-actions"><button type="button" data-act="rot">Girar 90° (R)</button>${s.kind === "panel" ? "" : `<button type="button" data-act="del">Quitar (Supr)</button>`}</div>`;
     box.innerHTML = html;
+  }
+
+  // ---- tablero armado a mano
+  const boardGrid = () => Number(Sc()?.specForView?.()?.plant3d?.panel?.grid ?? 0.05) || 0.05;
+  const boardOf = () => Sc()?.specForView?.()?.plant3d?.panel ?? {};
+  const plateOf = () => V.panel?.group?.userData?.plate ?? null;
+  const fmt = (v) => String(+v.toFixed(3)).replace(".", ",");
+
+  function paintBoard(box) {
+    const P = V.panel;
+    const pb = boardOf();
+    const g = boardGrid();
+    const plate = plateOf();
+    let html = `<div class="vb-sel">Armar el tablero</div>`;
+    html += `<div class="vb-hint">${A.msg ? esc(A.msg) : "Arrastre cada equipo sobre la placa de montaje: cae en la malla. Los rieles DIN y las canaletas se ponen solos por fila."}</div>`;
+    if (P) {
+      html += `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="0.4" max="2.4" data-board="w" value="${+P.W.toFixed(3)}"></label>`;
+      html += `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.4" max="2.2" data-board="h" value="${+P.H.toFixed(3)}"></label>`;
+    }
+    html += `<label class="vb-dim">Malla <select data-board="grid"><option value="0.05" ${g === 0.05 ? "selected" : ""}>5 cm</option><option value="0.025" ${g === 0.025 ? "selected" : ""}>2,5 cm</option></select></label>`;
+    if (A.boardSel && plate) html += `<div class="vb-hint">${esc(A.boardSel)} en x ${fmt(A.boardAt?.[0] ?? 0)} m, y ${fmt(A.boardAt?.[1] ?? 0)} m</div>`;
+    html += `<div class="vb-actions"><button type="button" data-act="board-auto" ${pb.layout || pb.size ? "" : "disabled"}>Acomodo automático del tablero</button><button type="button" data-act="board-done">Listo</button></div>`;
+    box.innerHTML = html;
+  }
+
+  /** Malla de la placa de montaje, dentro del tablero (cada 5 cm y marcada cada 25 cm). */
+  function paintBoardGrid() {
+    if (A.boardGrid) {
+      A.boardGrid.removeFromParent();
+      A.boardGrid.traverse((o) => o.geometry?.dispose());
+      A.boardGrid = null;
+    }
+    const plate = plateOf();
+    if (!A.board || !plate) return;
+    const step = boardGrid();
+    const pts = [];
+    const strong = [];
+    const nx = Math.floor(plate.w / step + 1e-6);
+    const ny = Math.floor(plate.h / step + 1e-6);
+    for (let i = 0; i <= nx; i++) {
+      const x = plate.left + i * step;
+      (Math.round((i * step) / 0.25 * 1000) % 1000 === 0 ? strong : pts).push(x, plate.bottom, 0, x, plate.bottom + plate.h, 0);
+    }
+    for (let j = 0; j <= ny; j++) {
+      const y = plate.bottom + j * step;
+      (Math.round((j * step) / 0.25 * 1000) % 1000 === 0 ? strong : pts).push(plate.left, y, 0, plate.left + plate.w, y, 0);
+    }
+    const grp = new THREE.Group();
+    for (const [arr, color, op] of [[pts, 0x3d6585, 0.45], [strong, 0x37d67a, 0.8]]) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
+      const m = new THREE.LineBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false });
+      grp.add(new THREE.LineSegments(geo, m));
+    }
+    grp.position.z = plate.z + 0.0015;
+    grp.renderOrder = 2;
+    V.panel.group.add(grp);
+    A.boardGrid = grp;
+  }
+
+  /** Cámara de frente a la placa del tablero. */
+  function lookAtBoard() {
+    const P = V.panel;
+    const plate = plateOf();
+    if (!P || !plate) return;
+    P.group.updateMatrixWorld(true);
+    const c = P.group.localToWorld(new THREE.Vector3(0, plate.bottom + plate.h / 2, plate.z));
+    const front = P.group.localToWorld(new THREE.Vector3(0, plate.bottom + plate.h / 2, plate.z + Math.max(plate.w, plate.h) * 1.25 + 0.4));
+    V.camera.position.copy(front);
+    V.controls.target.copy(c);
+    V.controls.update();
+    // Una cámara puesta a mano: el ajuste al tamaño de la ventana no la mueve.
+    V.userMoved = true;
+  }
+
+  function setBoard(on) {
+    if (on && (!V.panel || V.panel.bench)) {
+      A.msg = V.panel ? "El banco de trabajo de las prácticas no se arma a mano." : "Esta planta no tiene tablero.";
+      paintProps();
+      return;
+    }
+    A.board = on;
+    A.boardSel = "";
+    A.msg = "";
+    $("vb-board").classList.toggle("on", on);
+    if (on) {
+      select(null);
+      lookAtBoard();
+    }
+    paintBoardGrid();
+    paintProps();
+  }
+
+  /** Punto (x, y) de la placa bajo el puntero, en coordenadas del tablero. */
+  const plateAt = (e) => {
+    const P = V.panel;
+    const plate = plateOf();
+    if (!P || !plate) return null;
+    setPtr(e);
+    P.group.updateMatrixWorld(true);
+    const inv = P.group.matrixWorld.clone().invert();
+    const r = ray.ray.clone().applyMatrix4(inv);
+    const p = new THREE.Vector3();
+    return r.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -plate.z), p) ? p : null;
+  };
+  const panelDevOf = (o) => {
+    for (let q = o; q && q !== V.panel?.group; q = q.parent) if (q.userData?.panelDev) return q;
+    return null;
+  };
+  const pickBoard = (e) => {
+    setPtr(e);
+    for (const h of ray.intersectObject(V.panel.group, true)) {
+      if (h.object.userData?.isLabel) continue;
+      const q = panelDevOf(h.object);
+      if (q) return q;
+    }
+    return null;
+  };
+  /** Otro equipo del tablero con el que se cruza q (un milímetro de holgura), o "". */
+  function overlapOf(q) {
+    const [w, h] = q.userData.panelSize;
+    let hit = "";
+    V.panel.group.traverse((o) => {
+      const sz = o.userData?.panelSize;
+      if (hit || o === q || !o.userData?.panelDev || !sz) return;
+      if (Math.abs(o.position.x - q.position.x) < (sz[0] + w) / 2 - 0.001 && Math.abs(o.position.y - q.position.y) < (sz[1] + h) / 2 - 0.001) hit = o.userData.panelDev;
+    });
+    return hit;
+  }
+  /** Lugar de cada equipo del tablero (esquina inferior izquierda en la placa). */
+  function boardLayout() {
+    const plate = plateOf();
+    const out = {};
+    V.panel.group.traverse((o) => {
+      const id = o.userData?.panelDev;
+      const sz = o.userData?.panelSize;
+      if (!id || !sz) return;
+      out[id] = [+(o.position.x - sz[0] / 2 - plate.left).toFixed(4), +(o.position.y - sz[1] / 2 - plate.bottom).toFixed(4)];
+    });
+    return out;
   }
 
   /** Con la simulación en marcha no se arma: el botón se apaga y el modo se cierra. */
@@ -303,6 +448,7 @@ export function setupArmar(ctx) {
     if (!on) {
       select(null);
       A.armed = null;
+      if (A.board) setBoard(false);
     }
     $("vb-grid").value = String(grid());
     paintGrid();
@@ -430,7 +576,7 @@ export function setupArmar(ctx) {
       if (FLOWS.has(sc.specForView().devices.find((d) => d.id === id)?.type)) joinFlow();
       return ok;
     }
-    if (kind === "panel") return sc.editPlant3d((pl) => ({ ...pl, panel: clean(p) }));
+    if (kind === "panel") return sc.editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), x: p.x, z: p.z, r: p.r || undefined } }));
     return sc.editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).map((q) => (q.id === id ? { ...q, ...clean(p), ...(p.r ? {} : { r: undefined }) } : q)) }));
   }
 
@@ -653,6 +799,7 @@ export function setupArmar(ctx) {
   $("vb-auto").addEventListener("click", () => {
     if (!running()) Sc().resetPlant3d();
   });
+  $("vb-board").addEventListener("click", () => setBoard(!A.board));
   $("vb-list").addEventListener("click", (e) => {
     const it = e.target.closest(".vb-item[data-key]");
     if (!it) return;
@@ -681,10 +828,23 @@ export function setupArmar(ctx) {
   });
   $("vb-props").addEventListener("click", (e) => {
     const a = e.target.closest("[data-act]")?.dataset.act;
+    if (a === "board-done") return setBoard(false);
+    if (a === "board-auto") return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), layout: undefined, size: undefined } }));
     if (a === "rot") rotate();
     if (a === "del") remove();
   });
   $("vb-props").addEventListener("change", (e) => {
+    const b = e.target.dataset?.board;
+    if (b && A.board && V.panel) {
+      const v = Number(e.target.value);
+      if (b === "grid") return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), grid: v === 0.05 ? undefined : v } }));
+      if (!(v > 0)) return;
+      const q = (x) => Math.round(x / 0.05) * 0.05;
+      const size = [b === "w" ? q(v) : +V.panel.W.toFixed(3), b === "h" ? q(v) : +V.panel.H.toFixed(3)];
+      // Al cambiar la medida, los equipos guardan su lugar (si no lo tenían, el de ahora).
+      const layout = { ...boardLayout(), ...(boardOf().layout ?? {}) };
+      return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), size, layout } }));
+    }
     const k = e.target.dataset?.dim;
     const s = A.sel;
     const v = Number(e.target.value);
@@ -696,6 +856,19 @@ export function setupArmar(ctx) {
     "pointerdown",
     (e) => {
       if (!A.on || e.button !== 0 || running()) return;
+      if (A.board) {
+        const q = pickBoard(e);
+        const p0 = q && plateAt(e);
+        if (!q || !p0) return;
+        e.stopImmediatePropagation();
+        const sz = q.userData.panelSize;
+        A.boardSel = q.userData.panelDev;
+        A.drag = { board: true, g: q, p0, x0: q.position.x, y0: q.position.y, w: sz[0], h: sz[1], moved: false };
+        V.controls.enabled = false;
+        canvas.setPointerCapture(e.pointerId);
+        paintProps();
+        return;
+      }
       if (A.armed) {
         const p = groundAt(e);
         e.stopImmediatePropagation();
@@ -727,7 +900,30 @@ export function setupArmar(ctx) {
   canvas.addEventListener("pointermove", (e) => {
     const d = A.drag;
     if (!d) {
-      if (A.on && !e.buttons) canvas.style.cursor = A.armed ? "crosshair" : pickArm(e) ? "move" : "";
+      if (A.on && !e.buttons) canvas.style.cursor = A.armed ? "crosshair" : (A.board ? V.panel && pickBoard(e) : pickArm(e)) ? "move" : "";
+      return;
+    }
+    if (d.board) {
+      const p = plateAt(e);
+      const plate = plateOf();
+      if (!p || !plate) return;
+      const st = boardGrid();
+      const q = (v) => Math.round(+(v / st).toFixed(6)) * st;
+      // La esquina inferior izquierda del equipo cae en la malla, dentro de la placa.
+      let lx = q(d.x0 - d.w / 2 - plate.left + p.x - d.p0.x);
+      let ly = q(d.y0 - d.h / 2 - plate.bottom + p.y - d.p0.y);
+      // A la izquierda baja la canaleta vertical (5 cm): los equipos quedan a su derecha.
+      lx = Math.max(0.05, Math.min(lx, plate.w - d.w));
+      ly = Math.max(0, Math.min(ly, plate.h - d.h));
+      const x = plate.left + lx + d.w / 2;
+      const y = plate.bottom + ly + d.h / 2;
+      if (x !== d.g.position.x || y !== d.g.position.y) {
+        d.g.position.x = x;
+        d.g.position.y = y;
+        d.moved = true;
+        A.boardAt = [lx, ly];
+        paintProps();
+      }
       return;
     }
     const p = groundAt(e);
@@ -746,6 +942,24 @@ export function setupArmar(ctx) {
     if (!d) return;
     A.drag = null;
     V.controls.enabled = true;
+    if (d.board) {
+      if (d.moved) {
+        // Dos equipos no ocupan el mismo lugar: si se cruza con otro, vuelve.
+        const hit = overlapOf(d.g);
+        if (hit) {
+          d.g.position.x = d.x0;
+          d.g.position.y = d.y0;
+          A.msg = `Se cruza con ${hit}: ${d.g.userData.panelDev} vuelve a su lugar.`;
+          A.boardAt = null;
+          paintProps();
+          return;
+        }
+        A.msg = "";
+        const layout = { ...boardLayout() };
+        Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), layout, size: pl.panel?.size ?? [+V.panel.W.toFixed(3), +V.panel.H.toFixed(3)] } }));
+      }
+      return;
+    }
     if (d.moved) commit(d.kind, d.id, placeOf(d.g));
   };
   canvas.addEventListener("pointerup", end);
@@ -754,6 +968,7 @@ export function setupArmar(ctx) {
     if (!A.on || !V.visible || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName ?? "") || document.activeElement?.closest?.(".monaco-editor")) return;
     if (e.key === "r" || e.key === "R") rotate();
     else if (e.key === "Delete" || e.key === "Supr") remove();
+    else if (e.key === "Escape" && A.board) setBoard(false);
     else if (e.key === "Escape") {
       A.armed = null;
       A.pipeFrom = null;
@@ -769,6 +984,7 @@ export function setupArmar(ctx) {
     /** Tras volver a dibujar: la selección sigue al mismo equipo o pieza. */
     afterRebuild() {
       paintGrid();
+      paintBoardGrid();
       if (A.helper) A.helper.removeFromParent();
       A.helper = null;
       if (A.sel) select(A.sel);
@@ -778,6 +994,7 @@ export function setupArmar(ctx) {
     syncRun,
     select,
     create,
-    state: () => ({ on: A.on, sel: A.sel, armed: A.armed, grid: grid(), gridShown: A.gridMesh?.userData.step ?? null }),
+    state: () => ({ on: A.on, sel: A.sel, armed: A.armed, grid: grid(), gridShown: A.gridMesh?.userData.step ?? null, board: A.board, boardGrid: boardGrid(), boardSel: A.boardSel ?? "" }),
+    setBoard,
   };
 }

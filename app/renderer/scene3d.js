@@ -2360,6 +2360,29 @@ function dinOverload() {
   screwRow(g, xs, -0.055, 0.081, 0.005);
   return { group: g, w, h: 0.13, top: xs, bottom: xs, keys: [[test, "test"], [reset, "reset"]] };
 }
+// Barra de tierra (PE): pletina de cobre sobre dos aisladores verde-amarillo
+// con 8 tornillos; los conductores PE llegan desde la canaleta de abajo.
+function earthBarModel() {
+  const g = new THREE.Group();
+  const w = 0.17;
+  const gy = mat(0x3fae49, { roughness: 0.5 });
+  for (const x of [-w / 2 + 0.012, w / 2 - 0.012]) {
+    const ins = box(0.018, 0.03, 0.03, gy);
+    ins.position.set(x, 0, 0.015);
+    const band = box(0.0185, 0.008, 0.0305, mat(0xf2cf1d, { roughness: 0.5 }));
+    band.position.set(x, 0, 0.015);
+    g.add(ins, band);
+  }
+  const bar = box(w, 0.014, 0.006, mat(0xc98a4b, { metalness: 0.75, roughness: 0.3 }));
+  bar.position.z = 0.033;
+  g.add(bar);
+  const xs = Array.from({ length: 8 }, (_, i) => -w / 2 + 0.03 + (i * (w - 0.06)) / 7);
+  screwRow(g, xs, 0, 0.037, 0.0045);
+  const terms = {};
+  xs.forEach((x, i) => (terms[`PE${i + 1}`] = [x, 0.006, 0.04, true]));
+  return { group: g, w, h: 0.03, terms };
+}
+
 function dinRelay() {
   const g = new THREE.Group();
   const w = 0.036;
@@ -3191,10 +3214,15 @@ function buildPanel(spec, { bench = false } = {}) {
   const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay")].map(withId);
   const gap = 0.025;
   const rowW = (r) => r.reduce((a, m) => a + m.w + gap, -gap);
-  const W = Math.max(0.6, Math.min(1.7, Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.17 : 0) + 0.24));
+  // Tablero armado a mano (modo Armar › Tablero): medidas propias y el lugar
+  // de cada equipo en la placa, en metros desde su esquina inferior izquierda.
+  const PL = bench ? null : spec.plant3d?.panel ?? null;
+  const LAY = PL?.layout && Object.keys(PL.layout).length ? PL.layout : null;
+  const SIZE = Array.isArray(PL?.size) ? PL.size : null;
+  const W = SIZE ? Math.max(0.4, Math.min(2.4, Number(SIZE[0]) || 0.8)) : Math.max(0.6, Math.min(1.7, Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.17 : 0) + 0.24));
   // Banco sin segunda fila (sin contactores ni relés): un solo riel.
   const oneRail = bench && !row2.length;
-  const H = bench ? (oneRail ? 0.6 : 1.05) + benchRows * 0.2 : 1.25;
+  const H = bench ? (oneRail ? 0.6 : 1.05) + benchRows * 0.2 : SIZE ? Math.max(0.4, Math.min(2.2, Number(SIZE[1]) || 1.25)) : 1.25;
   const D = 0.32;
   const legH = bench ? 0.8 : 0.4;
   const y0 = legH;
@@ -3286,10 +3314,11 @@ function buildPanel(spec, { bench = false } = {}) {
   const yR2 = y0 + H - 0.75;
   const yLow = bench ? y0 + H - (oneRail ? 0.52 : 0.97) : y0 + 0.26;
   const yTb = y0 + 0.13;
+  let yTbDuct = yLow;
   // Canaletas horizontales y una vertical a la izquierda (la que recibe el mazo de la puerta).
   const hx1 = -W / 2 + 0.085;
   const hx2 = W / 2 - 0.05;
-  for (const y of new Set([yTop, yMid, yLow])) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
+  if (!LAY) for (const y of new Set([yTop, yMid, yLow])) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
   const vdX = -W / 2 + 0.058;
   const vd = box(0.045, yTop - yLow + 0.06, 0.06, mat(0xa7adb4, { roughness: 0.7 }));
   vd.position.set(vdX, (yTop + yLow) / 2, zf + 0.03);
@@ -3298,21 +3327,90 @@ function buildPanel(spec, { bench = false } = {}) {
   g.add(vd, vdl);
   // Equipos sobre los rieles; se anota dónde quedó cada uno para cablear.
   const at = new Map();
+  const railM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
   const place = (row, y, upY, downY) => {
     let x = -rowW(row) / 2 + 0.035;
     for (const m of row) {
       const cx = x + m.w / 2;
       m.group.position.set(cx, y, zf);
+      m.group.userData.panelDev = m.id;
+      m.group.userData.panelSize = [m.w, m.h];
       g.add(m.group);
       at.set(m.id, { m, cx, y, upY, downY });
       x += m.w + gap;
     }
-    const rail = box(hx2 - hx1, 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
+    if (LAY) return; // el riel va por fila de lo armado a mano
+    const rail = box(hx2 - hx1, 0.035, 0.008, railM);
     rail.position.set((hx1 + hx2) / 2, y, zf + 0.004);
     g.add(rail);
   };
   place(row1, yR1, yTop, yMid);
   if (!oneRail) place(row2, yR2, yMid, yLow);
+  // Barra de tierra al pie, a la derecha (la bornera de salida va a la izquierda).
+  for (const d of of("earth-bar")) {
+    const m = earthBarModel();
+    const cx = hx2 - m.w / 2 - 0.02;
+    m.group.position.set(cx, yTb, zf);
+    m.group.userData.panelDev = d.id;
+    m.group.userData.panelSize = [m.w, m.h];
+    g.add(m.group);
+    at.set(d.id, { m, cx, y: yTb, upY: yLow, downY: yLow });
+  }
+  // Placa de montaje (para armar el tablero a mano): esquina inferior izquierda y medidas.
+  const PLATE = { left: -W / 2 + 0.03, bottom: y0 + 0.03, w: W - 0.06, h: H - 0.06, z: zf };
+  g.userData.plate = PLATE;
+  if (LAY) {
+    // Cada equipo en su lugar (esquina inferior izquierda, en la placa).
+    for (const [id, a] of at) {
+      const xy = LAY[id];
+      if (!Array.isArray(xy)) continue;
+      a.cx = PLATE.left + Number(xy[0]) + a.m.w / 2;
+      a.y = PLATE.bottom + Number(xy[1]) + a.m.h / 2;
+      a.m.group.position.set(a.cx, a.y, zf);
+    }
+    // Filas: equipos con el centro a menos de 5 cm; un riel DIN por fila,
+    // canaletas arriba, entre filas (si hay lugar) y abajo.
+    const items = [...at.values()].sort((p, q) => q.y - p.y);
+    const rows = [];
+    for (const a of items) {
+      const r = rows.find((r) => Math.abs(r.y - a.y) < 0.05);
+      if (r) r.items.push(a);
+      else rows.push({ y: a.y, items: [a] });
+    }
+    const top = (a) => a.y + a.m.h / 2;
+    const bot = (a) => a.y - a.m.h / 2;
+    const ducts = [];
+    const plateTop = PLATE.bottom + PLATE.h;
+    const hiTop = Math.max(...items.map(top));
+    if (plateTop - hiTop >= 0.07) ducts.push(Math.min(plateTop - 0.04, hiTop + 0.05));
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const lo = Math.min(...rows[i].items.map(bot));
+      const hi = Math.max(...rows[i + 1].items.map(top));
+      if (lo - hi >= 0.07) ducts.push((lo + hi) / 2);
+    }
+    const loBot = Math.min(...items.map(bot));
+    // Abajo queda la bornera de salida (hasta yTb + 4 cm): la canaleta de abajo va sobre ella.
+    const tbTop = yTb + 0.04;
+    if (loBot - tbTop >= 0.07) ducts.push(Math.max(tbTop + 0.035, loBot - 0.05));
+    for (const y of ducts) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
+    for (const r of rows) {
+      const x1 = Math.min(...r.items.map((a) => a.cx - a.m.w / 2)) - 0.03;
+      const x2 = Math.max(...r.items.map((a) => a.cx + a.m.w / 2)) + 0.03;
+      const rail = box(x2 - x1, 0.035, 0.008, railM);
+      rail.position.set((x1 + x2) / 2, r.y, zf + 0.004);
+      g.add(rail);
+    }
+    g.userData.board = { rails: rows.length, ducts: ducts.length };
+    // La bornera de salida sube a la canaleta más cercana sobre ella.
+    yTbDuct = ducts.filter((y) => y > yTb + 0.05).sort((p, q) => p - q)[0] ?? yLow;
+    // Cada borne sale a la canaleta más cercana hacia su lado.
+    for (const a of at.values()) {
+      const up = ducts.filter((y) => y > a.y).sort((p, q) => p - q)[0];
+      const dn = ducts.filter((y) => y < a.y).sort((p, q) => q - p)[0];
+      a.upY = up ?? dn ?? a.y + 0.1;
+      a.downY = dn ?? up ?? a.y - 0.1;
+    }
+  }
   // Puerta con bisagras, burlete, manija y bolsillo de planos; mandos en su cara exterior.
   const hinge = new THREE.Group();
   hinge.position.set(-W / 2, y0, D / 2);
@@ -3601,7 +3699,7 @@ function buildPanel(spec, { bench = false } = {}) {
       const hex = tb.hexes[0];
       // La borna de salida lleva el borne del equipo de campo que alimenta.
       mark(tb.end, g, x, yTb + 0.02, zf + 0.064);
-      g.add(run([[x, yTb + 0.035, zf + 0.05], [x, yLow - 0.03, zIn]], R, wm(hex)));
+      g.add(run([[x, yTb + 0.035, zf + 0.05], [x, yTbDuct - 0.03, zIn]], R, wm(hex)));
       g.add(run([[x, yTb - 0.035, zf + 0.05], [x, y0 + 0.012, zf + 0.05]], R * 1.3, wm(hex)));
     });
     const endStop = box(0.006, 0.08, 0.065, mat(0x2b2f35));
@@ -5119,6 +5217,39 @@ window.Jwsim3D = {
   armar(on) {
     if (on !== undefined) V.armarUi?.setOn(!!on);
     return V.armarUi ? { ...V.armarUi.state(), ids: [...(V.armIndex?.keys() ?? [])] } : null;
+  },
+  /** Para pruebas: lugar de un equipo en la placa del tablero (m, esquina inferior izquierda) y su punto de pantalla. */
+  boardDev(id) {
+    const P = V.panel;
+    const pl = P?.group.userData.plate;
+    let q = null;
+    P?.group.traverse((o) => {
+      if (!q && o.userData?.panelDev === id) q = o;
+    });
+    if (!q || !pl) return null;
+    const [w, h] = q.userData.panelSize;
+    P.group.updateMatrixWorld(true);
+    const v = P.group.localToWorld(new THREE.Vector3(q.position.x, q.position.y, pl.z)).project(V.camera);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return { x: +(q.position.x - w / 2 - pl.left).toFixed(4), y: +(q.position.y - h / 2 - pl.bottom).toFixed(4), w, h, screen: [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height] };
+  },
+  /** Para pruebas: punto de pantalla de un punto (x, y) de la placa del tablero. */
+  plateScreen(x, y) {
+    const P = V.panel;
+    const pl = P?.group.userData.plate;
+    if (!pl) return null;
+    P.group.updateMatrixWorld(true);
+    const v = P.group.localToWorld(new THREE.Vector3(pl.left + x, pl.bottom + y, pl.z)).project(V.camera);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+  },
+  /** Para pruebas: rieles y canaletas del tablero armado a mano. */
+  boardRails: () => V.panel?.group.userData.board ?? null,
+  /** Para pruebas: equipos montados en la placa del tablero. */
+  boardIds() {
+    const out = [];
+    V.panel?.group.traverse((o) => o.userData?.panelDev && out.push(o.userData.panelDev));
+    return out;
   },
   /** Para pruebas: punto de pantalla (px del cliente) de un punto del piso. */
   groundScreen(x, z) {
