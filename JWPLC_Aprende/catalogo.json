@@ -5496,7 +5496,7 @@
       "titulo": "Bombeo de edificio a presión constante",
       "ruta": "extras/arquitecturas/01-bombeo-edificio",
       "imagen": "extras/imagenes/arq-01-bombeo-edificio.jpg",
-      "resumen": "Dos bombas con variador de frecuencia (Modbus RTU, dir. 1 y 2) y un transmisor de presión RS-485 (dir. 3) mantienen la red del edificio a 4,0 bar. El JWPLC Basic hace el PI, alterna las bombas y protege la cisterna. El consumo sigue un día de edificio comprimido (puntas de la mañana y de la noche) para ver a ×10 cómo se reparten el trabajo."
+      "resumen": "Dos bombas con variador de frecuencia (Modbus RTU, dir. 1 y 2) y un transmisor de presión RS-485 (dir. 3) mantienen la red del edificio a 4,0 bar. El JWPLC Basic hace el PI, alterna las bombas y protege la cisterna."
     },
     {
       "id": "02-montacargas",
@@ -5511,6 +5511,13 @@
       "ruta": "extras/arquitecturas/03-tratamiento-agua",
       "imagen": "extras/imagenes/arq-03-tratamiento-agua.jpg",
       "resumen": "Bomba de captación (KM1) → filtro de arena F1 → reservorio T2 por la válvula de servicio Y1; retrolavado por Y2 al desagüe cuando el presostato diferencial PDS marca el filtro colmatado. La dosificadora CL1 inyecta cloro en línea y el analizador AT1 (RS-485, dir. 4) da el residual: el JWPLC Basic lo regula a 1,0 mg/L."
+    },
+    {
+      "id": "04-tablero-autotec",
+      "titulo": "Tablero de dos variadores y un motor con inversión",
+      "ruta": "extras/arquitecturas/04-tablero-autotec",
+      "imagen": "extras/imagenes/arq-04-tablero-autotec.jpg",
+      "resumen": "Recreación de un tablero didáctico real (Autotech): termomagnéticos Q1 3P fuerza, Q2 2P mando y fuente, Q3 2P variadores; fuente de 24 V, JWPLC Basic y cuatro relés de interfaz K1-K4. M1 arranca con inversión (KM1/KM2 enclavados, térmico F1) y M2/M3 con variadores VF1/VF2 por bornes. Borneras de paso de 4 (X1-X5) y barra de tierra XE1. Puerta con 4 pilotos, 2 selectores, adelante/atrás/paro y parada de emergencia."
     }
   ]
 }

@@ -1600,7 +1600,9 @@ function rebuild(spec) {
     const panel = buildPanel(spec, { bench });
     panel.bench = bench;
     panel.group.position.set(panel.W / 2, 0, 0);
-    if (spec.plant3d?.panel) placeAt(panel.group, spec.plant3d.panel);
+    // Sin x/z (sólo se armó la placa o la puerta) el tablero queda en su sitio automático.
+    const pp = spec.plant3d?.panel;
+    if (pp && Number.isFinite(pp.x) && Number.isFinite(pp.z)) placeAt(panel.group, pp);
     align(panel.group, spec.plant3d?.panel);
     armTag(panel.group, "panel", "panel");
     const tag = label(bench ? "Banco de trabajo" : "Tablero");
