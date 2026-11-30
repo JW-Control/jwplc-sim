@@ -44,7 +44,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 360
       },
       {
@@ -59,7 +59,7 @@
       {
         "id": "B1",
         "type": "jwsim/limit-switch",
-        "x": 400,
+        "x": 320,
         "y": 0
       },
       {
@@ -69,13 +69,13 @@
           "label": "Reconocer",
           "color": "amarillo"
         },
-        "x": 560,
+        "x": 480,
         "y": 0
       },
       {
         "id": "HA1",
         "type": "jwsim/buzzer",
-        "x": 280,
+        "x": 200,
         "y": 1060
       },
       {
@@ -85,7 +85,7 @@
           "color": "rojo",
           "label": "Alarma"
         },
-        "x": 480,
+        "x": 400,
         "y": 1060
       }
     ],

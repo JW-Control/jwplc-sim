@@ -1786,6 +1786,7 @@
     settleMounts();
     for (const w of S.spec.wiring) delete w.points;
     for (const i of r.refs) S.spec.wiring[i].ref = true;
+    for (const i of r.unrefs ?? []) delete S.spec.wiring[i].ref;
     S.fitted = false;
     changed();
     fit();

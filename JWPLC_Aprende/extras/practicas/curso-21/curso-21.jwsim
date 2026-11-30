@@ -47,13 +47,13 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 0
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 280,
+        "x": 200,
         "y": 700
       },
       {
@@ -63,7 +63,7 @@
           "color": "amarillo",
           "label": "Aviso"
         },
-        "x": 560,
+        "x": 480,
         "y": 700
       }
     ],

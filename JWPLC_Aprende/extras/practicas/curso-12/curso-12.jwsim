@@ -52,7 +52,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 360
       },
       {
@@ -62,7 +62,7 @@
           "color": "verde",
           "label": "Marcha B1"
         },
-        "x": 280,
+        "x": 200,
         "y": 0
       },
       {
@@ -72,7 +72,7 @@
           "color": "rojo",
           "label": "Parada B1"
         },
-        "x": 480,
+        "x": 400,
         "y": 0
       },
       {
@@ -82,7 +82,7 @@
           "color": "verde",
           "label": "Marcha B2"
         },
-        "x": 680,
+        "x": 600,
         "y": 0
       },
       {
@@ -92,19 +92,19 @@
           "color": "rojo",
           "label": "Parada B2"
         },
-        "x": 880,
+        "x": 800,
         "y": 0
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 280,
+        "x": 200,
         "y": 1060
       },
       {
         "id": "KM2",
         "type": "jwsim/contactor",
-        "x": 560,
+        "x": 480,
         "y": 1060
       },
       {
@@ -114,7 +114,7 @@
           "color": "verde",
           "label": "Bombeando"
         },
-        "x": 840,
+        "x": 760,
         "y": 1060
       }
     ],

@@ -45,7 +45,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 360
       },
       {
@@ -64,7 +64,7 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 420,
+        "x": 340,
         "y": 0
       },
       {
@@ -74,13 +74,13 @@
           "color": "rojo",
           "label": "Parada"
         },
-        "x": 620,
+        "x": 540,
         "y": 0
       },
       {
         "id": "B1",
         "type": "jwsim/sensor-photoelectric",
-        "x": 280,
+        "x": 200,
         "y": 140
       },
       {
@@ -90,13 +90,13 @@
           "color": "azul",
           "label": "Térmico 95-96"
         },
-        "x": 820,
+        "x": 740,
         "y": 0
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 280,
+        "x": 200,
         "y": 1060
       },
       {
@@ -106,7 +106,7 @@
           "color": "rojo",
           "label": "Falla"
         },
-        "x": 560,
+        "x": 480,
         "y": 1060
       }
     ],

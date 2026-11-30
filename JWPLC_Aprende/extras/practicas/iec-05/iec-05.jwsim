@@ -50,7 +50,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 360
       },
       {
@@ -60,7 +60,7 @@
           "color": "verde",
           "label": "Arranque"
         },
-        "x": 380,
+        "x": 300,
         "y": 0
       },
       {
@@ -69,7 +69,7 @@
         "params": {
           "label": "Presencia"
         },
-        "x": 580,
+        "x": 500,
         "y": 0
       },
       {
@@ -79,7 +79,7 @@
           "color": "verde",
           "label": "Q0.0"
         },
-        "x": 280,
+        "x": 200,
         "y": 1060
       },
       {
@@ -89,13 +89,13 @@
           "color": "blanco",
           "label": "Pasillo"
         },
-        "x": 480,
+        "x": 400,
         "y": 1060
       },
       {
         "id": "HA1",
         "type": "jwsim/buzzer",
-        "x": 680,
+        "x": 600,
         "y": 1060
       }
     ],

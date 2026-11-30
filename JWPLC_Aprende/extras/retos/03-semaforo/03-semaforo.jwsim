@@ -45,7 +45,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 360
       },
       {
@@ -64,7 +64,7 @@
           "label": "Marcha",
           "color": "verde"
         },
-        "x": 380,
+        "x": 300,
         "y": 0
       },
       {
@@ -74,7 +74,7 @@
           "label": "Parada",
           "color": "rojo"
         },
-        "x": 580,
+        "x": 500,
         "y": 0
       },
       {
@@ -84,7 +84,7 @@
           "color": "rojo",
           "label": "Rojo"
         },
-        "x": 280,
+        "x": 200,
         "y": 1060
       },
       {
@@ -94,7 +94,7 @@
           "color": "amarillo",
           "label": "Ámbar"
         },
-        "x": 480,
+        "x": 400,
         "y": 1060
       },
       {
@@ -104,7 +104,7 @@
           "color": "verde",
           "label": "Verde"
         },
-        "x": 680,
+        "x": 600,
         "y": 1060
       }
     ],

@@ -44,8 +44,8 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
-        "y": 1280
+        "x": 640,
+        "y": 480
       },
       {
         "id": "PS1",
@@ -53,26 +53,26 @@
         "params": {
           "model": "MDR-60"
         },
-        "x": 0,
-        "y": 800
+        "x": 440,
+        "y": 0
       },
       {
         "id": "B1",
         "type": "jwsim/limit-switch",
-        "x": 420,
-        "y": 920
+        "x": 780,
+        "y": 120
       },
       {
         "id": "B2",
         "type": "jwsim/limit-switch",
-        "x": 580,
-        "y": 920
+        "x": 940,
+        "y": 120
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 280,
-        "y": 1980
+        "x": 640,
+        "y": 1180
       },
       {
         "id": "H1",
@@ -81,8 +81,8 @@
           "color": "rojo",
           "label": "Tanque bajo"
         },
-        "x": 560,
-        "y": 1980
+        "x": 920,
+        "y": 1180
       },
       {
         "id": "L1",
@@ -98,14 +98,14 @@
           "In": "6",
           "curve": "C"
         },
-        "x": 0,
-        "y": 400
+        "x": 220,
+        "y": 0
       },
       {
         "id": "M1",
         "type": "jwsim/motor",
-        "x": 300,
-        "y": 2460
+        "x": 660,
+        "y": 1660
       }
     ],
     "wiring": [

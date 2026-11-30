@@ -45,7 +45,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 0
       },
       {
@@ -60,7 +60,7 @@
       {
         "id": "IO1",
         "type": "jwsim/remote-io-tcp",
-        "x": 2180,
+        "x": 2100,
         "y": 0
       },
       {
@@ -70,7 +70,7 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 820,
+        "x": 740,
         "y": 0
       },
       {
@@ -80,7 +80,7 @@
           "color": "rojo",
           "label": "Parada"
         },
-        "x": 1020,
+        "x": 940,
         "y": 0
       },
       {
@@ -90,13 +90,13 @@
           "color": "azul",
           "label": "Térmico 95-96"
         },
-        "x": 1220,
+        "x": 1140,
         "y": 0
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 1420,
+        "x": 1340,
         "y": 0
       },
       {
@@ -106,7 +106,7 @@
           "color": "verde",
           "label": "Marcha"
         },
-        "x": 1700,
+        "x": 1620,
         "y": 0
       },
       {
@@ -116,7 +116,7 @@
           "color": "rojo",
           "label": "Falla"
         },
-        "x": 1900,
+        "x": 1820,
         "y": 0
       }
     ],

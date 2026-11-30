@@ -46,7 +46,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 360
       },
       {
@@ -56,7 +56,7 @@
           "color": "negro",
           "label": "Pieza"
         },
-        "x": 460,
+        "x": 380,
         "y": 0
       }
     ],

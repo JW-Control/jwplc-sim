@@ -70,13 +70,23 @@ test("ordenar: entradas arriba del PLC en el orden de I0.x, salidas abajo en el 
   assert.ok(!refs.some((w) => w.includes("plc.")), "nada del PLC");
 });
 
-test("ordenar: red → diferencial → termomagnético → fuente, en columna y sobre el PLC", () => {
+test("ordenar: red → diferencial → termomagnético → fuente en una fila (riel) sobre el PLC", () => {
   const devs = geometry(spec220);
   const r = arrange(iecModel(new Scene(spec220)), devs, spec220.wiring, { mountDy: { "jwsim/overload-relay": 340 } });
   const P = r.pos;
   const h = (id) => devs.find((d) => d.id === id).h;
-  const chain = ["R", "Q2", "Q3", "PS1"];
-  for (let i = 1; i < chain.length; i++) assert.ok(P[chain[i]].y >= P[chain[i - 1]].y + h(chain[i - 1]), `${chain[i]} debajo de ${chain[i - 1]}`);
-  assert.ok(P.PS1.y + h("PS1") <= P.plc.y, "la fuente termina sobre el PLC");
-  assert.ok(P.PS1.x < P.plc.x, "a la izquierda del PLC");
+  const w = (id) => devs.find((d) => d.id === id).w;
+  assert.deepEqual(r.bands.rail.slice(0, 3), ["R", "Q2", "Q3"], "riel en el orden de la energía");
+  assert.equal(r.bands.rail.at(-1), "PS1", "la fuente cierra el riel");
+  const rail = r.bands.rail;
+  for (let i = 1; i < rail.length; i++) {
+    assert.equal(P[rail[i]].y, P[rail[0]].y, `${rail[i]} alineado con el riel`);
+    assert.ok(P[rail[i]].x >= P[rail[i - 1]].x + w(rail[i - 1]), `${rail[i]} a la derecha de ${rail[i - 1]}`);
+  }
+  assert.ok(P.PS1.y + h("PS1") <= P.plc.y, "el riel termina sobre el PLC");
+  // Los cables del reparto entre protecciones no se cortan en referencias.
+  for (const i of r.refs) {
+    const ends = [spec220.wiring[i].from, spec220.wiring[i].to].map((e) => e.split(".")[0]);
+    assert.ok(!ends.every((id) => rail.includes(id)), `cable del riel cortado: ${ends.join(" – ")}`);
+  }
 });

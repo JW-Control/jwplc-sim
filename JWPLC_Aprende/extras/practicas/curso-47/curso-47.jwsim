@@ -42,7 +42,7 @@
       {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
-        "x": 280,
+        "x": 200,
         "y": 220
       },
       {
@@ -57,19 +57,19 @@
       {
         "id": "B1",
         "type": "jwsim/sensor-photoelectric",
-        "x": 500,
+        "x": 420,
         "y": 0
       },
       {
         "id": "KM1",
         "type": "jwsim/contactor",
-        "x": 280,
+        "x": 200,
         "y": 920
       },
       {
         "id": "PC1",
         "type": "jwsim/pc-modbus-tcp",
-        "x": 860,
+        "x": 780,
         "y": 0
       }
     ],
