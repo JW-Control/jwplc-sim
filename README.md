@@ -6,7 +6,7 @@ el PC contra un HAL nativo del Arduino core ESP32, con un motor de tiempo
 virtual determinista y modelos de periféricos a nivel de registros.
 
 ```text
-Versión: 0.7.0 · package JWPLC 2.1.0-alpha.18 (package.lock; pasa a alpha.19 al publicarse) · OpenPLC Editor 4.3.3-jwplc.3 (editor.lock)
+Versión: 0.7.0 · package JWPLC 2.1.0-alpha.19 (package.lock) · OpenPLC Editor 4.3.3-jwplc.3 (editor.lock)
 Estado:  G0–G5 cerrados; G6 (OpenPLC): cadena real, Ladder en vivo, editor Ladder y depurador del editor PASS
 Matriz:  ejemplos del package compilan, corren y pasan su prueba (SIM_REGRESSION en cada publicación)
 ```
@@ -33,6 +33,13 @@ Novedades de 0.7.0 (alpha.19):
 - **Curso C++ completo, unidades 1 a 9**: la Unidad 8, Ethernet y Modbus TCP, con la red del tablero, el JWPLC
   servidor y cliente Modbus TCP y el panel web (lecciones 46 a 51). El calificador usa el panel web como un
   celular: reclama el equipo, cambia consignas y reconoce alarmas.
+- **Unidad 10 · Conectividad e IoT** (lecciones 58 a 63): la bomba de pozo por cable o WiFi, hora de internet
+  (NTP), nombre en la red (`pozo1.local`), MQTT, avisos por HTTP y JW Cloud. Protocolos reales desde el Sim:
+  NTP, MQTT, HTTP y mDNS salen por la red de la PC.
+- **Tablero armable a mano en la Planta 3D**: placa en malla de 5 cm (o 2,5 cm), puerta con pulsadores, pilotos,
+  selectores y emergencia donde los quieras, equipos DIN que se juntan solos, bornes de paso con puentes, barra de
+  tierra con diferencial que dispara de verdad, sombras del sol y modo **Presentación**. Nueva arquitectura 04,
+  tablero de dos variadores y un motor con inversión.
 - **Curso IEC 61131-3, Unidad 5 · Comunicaciones**: servidor Modbus TCP del proyecto del OpenPLC Editor y
   pulsadores remotos con acuse (lecciones 17 y 18), en ST, Ladder y FBD.
 - OpenPLC Editor **4.3.3-jwplc.3**: el servidor Modbus TCP de los proyectos OpenPLC abre el puerto 502 aunque la
@@ -98,9 +105,9 @@ Va junto a:
 
 | Programa | Descarga |
 |---|---|
-| Package Arduino JWPLC 2.1.0-alpha.18 | [Release](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.18) |
-| OpenPLC Editor – JWPLC Edition 4.3.3-jwplc.2 y VPP | [Release](https://github.com/JW-Control/openplc-editor/releases/tag/jwplc-editor-v4.3.3-jwplc.2) |
-| JWPLC HMI Designer 2.1.0-alpha.18 | adjunto a la [Release del package](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.18) |
+| Package Arduino JWPLC 2.1.0-alpha.19 | [Release](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.19) |
+| OpenPLC Editor – JWPLC Edition 4.3.3-jwplc.3 y VPP | [Release](https://github.com/JW-Control/openplc-editor/releases/tag/jwplc-editor-v4.3.3-jwplc.3) |
+| JWPLC HMI Designer 2.1.0-alpha.19 | adjunto a la [Release del package](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.19) |
 
 ## Qué hace
 
