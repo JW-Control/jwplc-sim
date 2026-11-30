@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **72** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **74** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -28,6 +28,7 @@ Total de tipos integrados: **72** · Grilla obligatoria: **20 px**.
 | `jwsim/power-24vdc` | `PS` | 160×360 | `+V1`, `+V2`, `-V1`, `-V2`, `DCOK1`, `DCOK2`, `L`, `N`, `PE` | var: por defecto, model=HDR-60, model=NDR-120<br>salidas: on | Fuente de riel DIN de 24 VDC (modelos MDR-60, HDR-60 o NDR-120) con protección contra cortocircuito (dispara y se rearma desde la escena)... |
 | `jwsim/power-230vac` | `L` | 160×360 | `L`, `N` | salidas: on | Alimentación monofásica de 230 VAC (fase L y neutro N) con interruptor automático. |
 | `jwsim/power-3ph` | `Q` | 240×360 | `L1`, `L2`, `L3` | salidas: on | Red trifásica de 220 V entre fases, 60 Hz (L1, L2, L3), con interruptor automático tripolar. Dos fases unidas son un cortocircuito y la p... |
+| `jwsim/transformer` | `TR` | 200×260 | `H1`, `H2`, `PE`, `X1`, `X2` | salidas: on, primario, tripped, vsec, secTxt, corriente… | Transformador monofásico de mando: primario H1-H2 de 220 VAC (entre L y N, o entre dos fases de la red trifásica) y secundario X1-X2 aisl... |
 
 ## Mando
 
@@ -86,6 +87,7 @@ Total de tipos integrados: **72** · Grilla obligatoria: **20 px**.
 |---|---|---|---|---|---|
 | `jwsim/solenoid-valve` | `Y` | 520×220 | `A1`, `A2` | enlaces: air<br>salidas: energized, position, extended, retracted | Electroválvula 5/2 monoestable (retorno por resorte) con cilindro de doble efecto. position va de 0 (adentro) a 1 (afuera) en el tiempo d... |
 | `jwsim/solenoid-valve-2` | `Y` | 520×220 | `A+1`, `A+2`, `A-1`, `A-2` | enlaces: air<br>salidas: coilPlus, coilMinus, spoolA, position, extended, retracted | Electroválvula 5/2 de doble solenoide (con memoria) y cilindro de doble efecto. Un pulso en A+ (A+1/A+2) pasa la corredera a P→A y el cil... |
+| `jwsim/igniter` | `EI` | 220×300 | `L`, `N`, `PE` | salidas: energized, corriente, spark, sinTierra, kv, ratingTxt | Chispero de quemador (secadora, lavandería, horno): entrada L-N de 24 VAC o 110 VAC según el modelo, borne PE y salida de alta tensión (A... |
 | `jwsim/chlorinator` | `CL` | 200×300 | `A1`, `A2` | enlaces: agua<br>salidas: cloro, dosificando, marcha, tanque, sinCaudal | Bomba dosificadora de diafragma con tanque de hipoclorito de sodio, bobina de 24 VDC en A1-A2 (marcha mientras está energizada). Inyecta ... |
 | `jwsim/motor` | `M` | 220×200 | `U1`, `U2`, `PE` | salidas: energized, speed, running, direction | Motor monofásico de 230 VAC o de 24 VDC (U1-U2) con borne de tierra PE en la carcasa. speed va de -1 a 1 con rampa de arranque y de parad... |
 | `jwsim/motor-1ph` | `M` | 320×260 | `U1`, `U2`, `PE` | var: por defecto, bornera=4 cables<br>salidas: energized, bloqueado, corriente, speed, running, direction… | Motor monofásico de 220 V con capacitor de arranque (1 HP, 1720 rpm): bobinado principal U1-U2 y auxiliar Z1-Z2 con el capacitor. El auxi... |

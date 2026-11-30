@@ -329,6 +329,14 @@ export interface DeviceDefinition {
    * energizada. Sin cablearla, la fuente es ideal.
    */
   acInput?: string;
+  /** Con `acInput`: sin cablear la entrada tampoco hay salida (transformador). */
+  acInputRequired?: boolean;
+  /**
+   * El equipo necesita saber si su borne PE llega a la barra de tierra
+   * (chispero: la chispa vuelve por la masa del quemador). La escena lo
+   * entrega en update() como `inp.earthed`.
+   */
+  earthInput?: boolean;
   /** Señales de la placa: in = salidas del firmware que lee; out = entradas que maneja. */
   signals?: { in?: string[]; out?: string[] };
   links?(params: Record<string, any>): LinkSpec[];

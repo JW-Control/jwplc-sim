@@ -560,7 +560,9 @@ export class Scene {
         const inId = dev.def.acInput;
         if (!inId) continue;
         const load = (dev.el.loads ?? []).find((l) => l.id === inId);
-        const ok = !load || ![load.a, load.b].some((x) => dev.wired.has(x)) || !!sol.loads.get(`${dev.id}.${inId}`)?.on;
+        // acInputRequired (transformador): sin cablear la entrada tampoco hay salida.
+        const loose = !dev.def.acInputRequired && ![load?.a, load?.b].some((x) => dev.wired.has(x));
+        const ok = !load || loose || !!sol.loads.get(`${dev.id}.${inId}`)?.on;
         if (ok !== (dev.acInputOk ?? true)) {
           dev.acInputOk = ok;
           changed = true;
@@ -626,7 +628,9 @@ export class Scene {
         for (const s of dev.def.signals?.in ?? []) signals[s] = this.signals[s] ? 1 : 0;
         const tripped = this.#sourcesOf(dev).some((id) => this.tripped.has(id) || this.switchedOff.has(id));
         const leak = earth.leaks.get(dev.id) ?? 0;
-        const step = dev.inst.update(t, { loads, phases, links, values, actions, signals, wired: dev.wired, tripped, currents, leak }) ?? {};
+        // earthInput (chispero): ¿su borne PE llega a la barra de tierra?
+        const earthed = dev.def.earthInput ? this.#earthed(dev) : undefined;
+        const step = dev.inst.update(t, { loads, phases, links, values, actions, signals, wired: dev.wired, tripped, currents, leak, earthed }) ?? {};
         // Soldado (relé, contactor): los contactos se pegan en la primera
         // vez que cierra y ya no abren aunque la bobina caiga.
         const welded = this.injected.get(`welded:${dev.id}`);

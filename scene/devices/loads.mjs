@@ -8,7 +8,8 @@
 import { Delay, Ramp, earliest, ms } from "../device-kit.mjs";
 import { MIN_BAR, NOMINAL_BAR } from "./pneumatics.mjs";
 
-const RATINGS = ["24VDC", "230VAC"];
+// 24/110 VAC: bobinas de mando desde un transformador (lavandería, secadora).
+const RATINGS = ["24VDC", "24VAC", "110VAC", "230VAC"];
 
 /** Aire del cilindro (parámetro «air»): unidad de mantenimiento o compresor. */
 const AIR_PARAM = { id: "air", label: "Aire (FR o compresor)", type: "string", default: "", hint: "p. ej. FR1; vacío = aire ideal a 6 bar" };

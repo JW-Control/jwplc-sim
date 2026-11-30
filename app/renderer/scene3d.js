@@ -1595,7 +1595,7 @@ function rebuild(spec) {
   if (!plant.some((d) => d.type === "jwsim/building-water") && spec.devices.some((d) => d.type === "jwsim/jwplc-basic")) {
     // Sin planta y solo con equipos de riel y de frente (las prácticas del
     // curso): banco de trabajo en vez de tablero. plant3d.banco lo fuerza.
-    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
+    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|transformer|igniter|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
     const bench = spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
     const panel = buildPanel(spec, { bench });
     panel.bench = bench;
@@ -2187,7 +2187,7 @@ function dinBreaker(poles, label, { test = false } = {}) {
   update({ on: true });
   return { group: g, w, h: 0.18, top: xs, bottom: xs, levers, keys, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
 }
-function dinContactor(overload) {
+function dinContactor(overload, coilTxt = "24VDC") {
   const g = new THREE.Group();
   const w = 0.09;
   const body = box(w, 0.16, 0.08, PM.grey);
@@ -2204,7 +2204,7 @@ function dinContactor(overload) {
   sign.plane.position.set(0, 0.014, 0.1032);
   const slider = box(0.03, 0.014, 0.012, mat(0x3a4048, { roughness: 0.5 }));
   slider.position.set(0, 0.052, 0.086);
-  const coil = plate(0.04, 0.012, "24VDC", { bg: "#ffffff", fg: "#1e2226", font: "bold 60px sans-serif" });
+  const coil = plate(0.04, 0.012, coilTxt, { bg: "#ffffff", fg: "#1e2226", font: "bold 60px sans-serif" });
   coil.position.set(0, -0.018, 0.1005);
   g.add(body, face, win, sign.plane, slider, coil);
   const ind = { win, sign, slider, z0: 0.086, on: null };
@@ -2518,6 +2518,102 @@ function earthBarModel() {
   const terms = {};
   xs.forEach((x, i) => (terms[`PE${i + 1}`] = [x, 0.006, 0.04, true]));
   return { group: g, w, h: 0.03, terms };
+}
+
+/**
+ * Transformador de mando (220 VAC → 24/110 VAC): placa base gris, núcleo de
+ * chapas E-I, dos bobinas de cobre y la bornera arriba; LED verde con el
+ * secundario en tensión.
+ */
+function transformerModel(p = {}) {
+  const g = new THREE.Group();
+  const w = 0.1;
+  const h = 0.12;
+  const base = box(w, h, 0.004, mat(0xc4c9cf, { metalness: 0.4, roughness: 0.4 }));
+  base.position.z = 0.002;
+  g.add(base);
+  const core = box(0.082, 0.07, 0.06, mat(0x4a5058, { metalness: 0.5, roughness: 0.45 }));
+  core.position.set(0, -0.008, 0.034);
+  g.add(core);
+  for (let i = 0; i < 9; i++) {
+    const l = box(0.0825, 0.0012, 0.0605, mat(0x3a4048, { metalness: 0.5, roughness: 0.5 }));
+    l.position.set(0, -0.04 + i * 0.008, 0.034);
+    g.add(l);
+  }
+  const copper = mat(0xc77a3a, { metalness: 0.6, roughness: 0.35 });
+  for (const x of [-0.019, 0.019]) {
+    const c = box(0.032, 0.05, 0.068, copper);
+    c.position.set(x, -0.008, 0.034);
+    g.add(c);
+  }
+  const lb = plate(0.07, 0.016, `220/${String(p.secondary ?? "24VAC").replace("VAC", "")} V`, { bg: "#ffffff", fg: "#1e2226", font: "bold 64px sans-serif" });
+  lb.position.set(0, -0.008, 0.0685);
+  g.add(lb);
+  // Bornera de entrada (H1 H2 PE) arriba y de salida (X1 X2) abajo.
+  const tb = box(0.09, 0.016, 0.02, PM.dark);
+  tb.position.set(0, h / 2 - 0.012, 0.012);
+  const tb2 = box(0.07, 0.016, 0.02, PM.dark);
+  tb2.position.set(0, -h / 2 + 0.012, 0.012);
+  g.add(tb, tb2);
+  screwRow(g, [-0.03, 0, 0.03], h / 2 - 0.012, 0.023, 0.0045);
+  screwRow(g, [-0.02, 0.02], -h / 2 + 0.012, 0.023, 0.0045);
+  const ledOn = mat(0x22d33a, { emissive: 0x1f8a46 });
+  const ledOff = mat(0x2a3a2e, { roughness: 0.6 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), ledOff);
+  led.position.set(0.038, -0.045, 0.012);
+  g.add(led);
+  const update = (o) => {
+    led.material = o?.on ? ledOn : ledOff;
+  };
+  return { group: g, w, h, live: [led], update };
+}
+
+/**
+ * Chispero (encendedor de llama): caja negra con placa de datos, aislador de
+ * salida AT, cable rojo de alta tensión y el electrodo sobre un tramo de
+ * quemador; energizado y con PE, la chispa parpadea entre electrodo y masa.
+ */
+function igniterModel(p = {}) {
+  const g = new THREE.Group();
+  const w = 0.075;
+  const h = 0.15;
+  const bodyM = mat(0x23272c, { metalness: 0.35, roughness: 0.45 });
+  const body = box(w, 0.075, 0.045, bodyM);
+  body.position.set(0, 0.03, 0.0225);
+  g.add(body);
+  const tag = plate(0.06, 0.03, `CHISPERO ${String(p.rating ?? "24VAC").replace("VAC", " V")}`, { bg: "#f1f3f5", fg: "#1e2226", font: "bold 44px sans-serif" });
+  tag.position.set(0, 0.035, 0.0455);
+  g.add(tag);
+  screwRow(g, [-0.022, 0, 0.022], 0.06, 0.046, 0.004);
+  const ins = cyl(0.007, 0.014, mat(0xefe9dc, { roughness: 0.5 }), 12);
+  ins.position.set(0.02, -0.014, 0.022);
+  g.add(ins);
+  const hv = run([[0.02, -0.02, 0.022], [0.02, -0.04, 0.03], [0, -0.05, 0.04], [-0.005, -0.058, 0.04]], 0.0028, mat(0xb3261e, { roughness: 0.5 }));
+  g.add(hv);
+  const burner = cyl(0.009, 0.07, mat(0x8f969e, { metalness: 0.6, roughness: 0.4 }), 16);
+  burner.rotation.z = Math.PI / 2;
+  burner.position.set(0, -0.068, 0.03);
+  g.add(burner);
+  const tip = box(0.002, 0.006, 0.002, mat(0x5b6168, { metalness: 0.7 }));
+  tip.position.set(-0.005, -0.06, 0.04);
+  g.add(tip);
+  const sparkM = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.9 });
+  const spark = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), sparkM);
+  spark.position.set(-0.005, -0.0635, 0.04);
+  spark.visible = false;
+  g.add(spark);
+  const ledOn = mat(0xffb020, { emissive: 0xcc7a00 });
+  const ledOff = mat(0x3a2a10, { roughness: 0.6 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.003, 8, 6), ledOff);
+  led.position.set(0.027, 0.008, 0.046);
+  g.add(led);
+  const update = (o) => {
+    led.material = o?.energized ? ledOn : ledOff;
+    spark.visible = !!o?.spark && Math.random() > 0.25;
+    const k = 0.7 + Math.random() * 0.9;
+    spark.scale.set(k, k * 1.4, k);
+  };
+  return { group: g, w, h, live: [led, spark], update };
 }
 
 /**
@@ -3382,6 +3478,11 @@ function buildPanel(spec, { bench = false } = {}) {
       return m;
     }
     if (t === "feedthrough") return feedthroughModel(d.params ?? {});
+    if (t === "transformer" || t === "igniter") {
+      const m = t === "transformer" ? transformerModel(d.params ?? {}) : igniterModel(d.params ?? {});
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      return m;
+    }
     if (t === "overload-relay") {
       const m = dinOverload();
       keysOf(m, d.id);
@@ -3393,15 +3494,15 @@ function buildPanel(spec, { bench = false } = {}) {
       return m;
     }
     if (t === "contactor") {
-      const m = dinContactor(mounted.has(d.id));
+      const m = dinContactor(mounted.has(d.id), String(d.params?.coil ?? "24VDC"));
       contactors.push({ id: d.id, ...m.ind });
       return m;
     }
     return dinRelay();
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
-  const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
-  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay"), ...of("feedthrough")].map(withId);
+  const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc", "transformer"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
+  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay"), ...of("feedthrough"), ...of("igniter")].map(withId);
   const gap = 0.025;
   const rowW = (r) => r.reduce((a, m) => a + m.w + gap, -gap);
   // Tablero armado a mano (modo Armar › Tablero): medidas propias y el lugar

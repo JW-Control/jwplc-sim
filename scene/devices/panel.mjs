@@ -8,7 +8,8 @@
 import { Delay, earliest, ms } from "../device-kit.mjs";
 import { NR2_25_RANGES } from "./drives.mjs";
 
-const RATINGS = ["24VDC", "230VAC"];
+// 24/110 VAC: bobinas de mando desde un transformador (lavandería, secadora).
+const RATINGS = ["24VDC", "24VAC", "110VAC", "230VAC"];
 const fmtA = (v) => `${Number(v.toFixed(2))}`.replace(".", ",");
 
 /**

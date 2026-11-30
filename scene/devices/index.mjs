@@ -11,7 +11,8 @@ import { chlorinator, chlorineRs485, sandFilter } from "./treatment.mjs";
 import { buzzer, contactor, lamp, motor, motor1ph, motor3ph, relay, solenoidValve, solenoidValve2 } from "./loads.mjs";
 import { emergencyStop, limitSwitch, pushbuttonLit, pushbuttonNC, pushbuttonNO, pushbuttonNONC, pushbuttonNONO, selector2, selector3, selectorKey } from "./controls.mjs";
 import { jwplcBasic } from "./jwplc-basic.mjs";
-import { power230, power24, power3ph } from "./supplies.mjs";
+import { power230, power24, power3ph, transformer } from "./supplies.mjs";
+import { igniter } from "./burner.mjs";
 import { sensorCapacitive, sensorCylinder, sensorInductive, sensorPhotoelectric } from "./sensors.mjs";
 import { fermenter, phRs485, pt100Rs485, waterValve } from "./process.mjs";
 import { motor2v, overloadRelay } from "./drives.mjs";
@@ -33,6 +34,7 @@ export const builtinDevices = [
   power24,
   power230,
   power3ph,
+  transformer,
   pushbuttonNO,
   pushbuttonNC,
   pushbuttonNONO,
@@ -61,6 +63,7 @@ export const builtinDevices = [
   levelRelay,
   solenoidValve,
   solenoidValve2,
+  igniter,
   compressor,
   serviceUnit,
   buildingWater,

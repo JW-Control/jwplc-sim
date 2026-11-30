@@ -14,6 +14,7 @@ van a escala reducida (el motor ya no es más grande que el tablero).
     python3 docs/simbolos/herramientas/v3/fam_tablero.py   # 19 de riel DIN
     python3 docs/simbolos/herramientas/v3/fam_campo.py     # 21 de campo
     python3 docs/simbolos/herramientas/v3/fam_proceso.py   # 6 bloques de proceso
+    python3 docs/simbolos/herramientas/v3/fam_quemador.py  # transformador de mando y chispero
 
 Escriben directo en `app/renderer/assets/devices/`. Se conservan los nombres de
 borne, los `data-*` de estado y las acciones de cada equipo. Los de tablero
