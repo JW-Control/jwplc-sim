@@ -37,9 +37,21 @@ Cuando el usuario pida algo breve (ej. *"hazme un arranque estrella-triángulo"*
    ```
    *(No existe `"cylinder"`: usa `solenoid-valve` [5/2 monoestable] o `solenoid-valve-2` [5/2 biestable].)*
 2. **Omite `x, y`:** deja que `scene build` / `scene normalize` aplique el auto-layout en grilla de **20 px** (riel DIN arriba en `y = 0`, mando abajo a la izquierda, cilindros en una fila horizontal con sus finales de carrera encima del émbolo y compresor debajo).
-3. **Usa sintaxis corta de cables y colores IEC 60445:**
-   - `"PS1.+V1 -> plc.Q0_0.1 [rojo]"`, `"plc.Q0_0.2 -> KM1.A1 [negro]"`, `"KM1.A2 -> PS1.-V1 [azul]"`.
-   - Colores válidos: `rojo` (+24 V), `azul` (0 V), `marrón` (L 230 VAC), `celeste` (N), `negro` (señal/mando), `gris`, `blanco`, `naranja`, `violeta`, `verde-amarillo` (PE).
+3. **Usa sintaxis corta de cables, colores industriales estándar y cableado sin cruces:**
+   - **Misma línea = mismo color (IEC 60445 / tablero industrial):**
+     - `rojo`: alimentación `+24 VDC` (positivo DC y común `+V` de contactos/sensores).
+     - `azul`: retorno / común `0 VDC` (`M0`, `M1`, `-V`, retorno de bobinas/pilotos DC).
+     - `marrón`: fase `L` (`230 VAC` / fuerza AC `L1, L2, L3`).
+     - `celeste`: neutro `N` (`230 VAC`).
+     - `verde-amarillo`: tierra de protección `PE`.
+     - `naranja`: **entradas digitales al PLC** (`I0_0..I0_7`: pulsadores, selectores, finales de carrera y sensores — todas del mismo color para distinguirlas al instante).
+     - `negro`: **salidas digitales del PLC / mando de actuadores y bobinas** (`Q0_0..Q0_7` → `KM`, `Y1`, `Y2`).
+     - `violeta`: **señalización y avisos** (`H1`, `H2`, `stack-light`, `buzzer`).
+     - `gris` / `blanco`: enclavamientos o puentes intermedios de mando.
+   - **Evita cruces y telarañas sobre la bornera del PLC:**
+     - **Buses de alimentación lejanos (`+24 V`, `0 V`):** no tires 4 o 6 cables largos paralelos desde `PS1` cruzando todo el tablero. Usa un enlace con **`[ref]`** hasta el primer equipo de campo y **puentes cortos en guirnalda entre vecinos** (p. ej. `PS1.+V1 -> A0.13 [rojo, ref]`, `A0.13 -> A1.13 [rojo]`, `A1.13 -> B0.13 [rojo]`; e igual en retornos `Y2.A-2 -> PS1.-V2 [azul, ref]`, `Y1.A+2 -> Y1.A-2 [azul]`).
+     - **Orden en `wiring` para entradas/salidas hacia la derecha (`I0_2..I0_7`, `Q0_0..Q0_7`):** declara primero las conexiones cortas locales (`PS1 -> plc`, `S1 -> I0_0`, `S2 -> I0_1`) y luego ordena las líneas hacia los equipos de la derecha **de derecha a izquierda** (`B1.14 -> plc.I0_5` antes que `B0.14 -> plc.I0_4`, `A1.14 -> plc.I0_3`, `A0.14 -> plc.I0_2`; igual en `Q0_x`), o agrupa esos haces en `cables` multipolares (`cable:W_IN`). Así el ruteador A* asigna la pista más baja al borne más cercano a la derecha y **evita la escalera de cruces sobre la bornera verde del PLC**.
+     - **Correspondencia física izquierda → derecha:** asigna los pulsadores de la izquierda a los primeros bornes (`I0_0`, `I0_1`) y los cilindros/cargas de izquierda a derecha en bornes consecutivos (`Q0_0..`).
 4. **Cierra todos los retornos:** toda bobina, piloto, entrada PLC o primario de transformador debe tener ida y retorno completo; si queda abierto, `--strict` lo marcará como fallo.
 5. **Planta 3D (opcional):** si el usuario pide distribución física 3D específica, usa `device.p3` (`{ "x", "z", "r" }`) y `scene.plant3d` (`grid`, `panel`, `pieces`); si no, omítelos para que la Planta 3D acomode todo automáticamente.
 

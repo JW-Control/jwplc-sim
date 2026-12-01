@@ -43,39 +43,39 @@ En la app, los finales de carrera se agregan desde el propio cilindro y quedan *
       "PS1.-V1 -> plc.M0 [azul]",
       "PS1.-V1 -> plc.M1 [azul]",
       "PS1.+V1 -> S1.13 [rojo]",
-      "S1.14 -> plc.I0_0 [negro]",
+      "S1.14 -> plc.I0_0 [naranja]",
       "PS1.+V1 -> S2.11 [rojo]",
-      "S2.12 -> plc.I0_1 [negro]",
-      "PS1.+V1 -> A0.13 [rojo]",
-      "A0.14 -> plc.I0_2 [negro]",
-      "PS1.+V1 -> A1.13 [rojo]",
-      "A1.14 -> plc.I0_3 [negro]",
-      "PS1.+V1 -> B0.13 [rojo]",
-      "B0.14 -> plc.I0_4 [negro]",
-      "PS1.+V1 -> B1.13 [rojo]",
-      "B1.14 -> plc.I0_5 [negro]",
-      "PS1.+V1 -> C0.13 [rojo]",
-      "C0.14 -> plc.I0_6 [negro]",
-      "PS1.+V1 -> C1.13 [rojo]",
-      "C1.14 -> plc.I0_7 [negro]",
+      "S2.12 -> plc.I0_1 [naranja]",
+      "PS1.+V1 -> A0.13 [rojo, ref]",
+      "A0.13 -> A1.13 [rojo]",
+      "A1.13 -> B0.13 [rojo]",
+      "B0.13 -> B1.13 [rojo]",
+      "B1.13 -> C0.13 [rojo]",
+      "C0.13 -> C1.13 [rojo]",
+      "C1.14 -> plc.I0_7 [naranja]",
+      "C0.14 -> plc.I0_6 [naranja]",
+      "B1.14 -> plc.I0_5 [naranja]",
+      "B0.14 -> plc.I0_4 [naranja]",
+      "A1.14 -> plc.I0_3 [naranja]",
+      "A0.14 -> plc.I0_2 [naranja]",
       "PS1.+V2 -> plc.Q0_0.1 [rojo]",
-      "plc.Q0_0.2 -> Y1.A+1 [negro]",
-      "Y1.A+2 -> PS1.-V2 [azul]",
       "PS1.+V2 -> plc.Q0_1.1 [rojo]",
-      "plc.Q0_1.2 -> Y1.A-1 [negro]",
-      "Y1.A-2 -> PS1.-V2 [azul]",
       "PS1.+V2 -> plc.Q0_2.1 [rojo]",
-      "plc.Q0_2.2 -> Y2.A+1 [negro]",
-      "Y2.A+2 -> PS1.-V2 [azul]",
       "PS1.+V2 -> plc.Q0_3.1 [rojo]",
-      "plc.Q0_3.2 -> Y2.A-1 [negro]",
-      "Y2.A-2 -> PS1.-V2 [azul]",
       "PS1.+V2 -> plc.Q0_4.1 [rojo]",
-      "plc.Q0_4.2 -> Y3.A+1 [negro]",
-      "Y3.A+2 -> PS1.-V2 [azul]",
       "PS1.+V2 -> plc.Q0_5.1 [rojo]",
       "plc.Q0_5.2 -> Y3.A-1 [negro]",
-      "Y3.A-2 -> PS1.-V2 [azul]"
+      "plc.Q0_4.2 -> Y3.A+1 [negro]",
+      "plc.Q0_3.2 -> Y2.A-1 [negro]",
+      "plc.Q0_2.2 -> Y2.A+1 [negro]",
+      "plc.Q0_1.2 -> Y1.A-1 [negro]",
+      "plc.Q0_0.2 -> Y1.A+1 [negro]",
+      "Y3.A-2 -> PS1.-V2 [azul, ref]",
+      "Y3.A+2 -> Y3.A-2 [azul]",
+      "Y2.A-2 -> Y3.A+2 [azul]",
+      "Y2.A+2 -> Y2.A-2 [azul]",
+      "Y1.A-2 -> Y2.A+2 [azul]",
+      "Y1.A+2 -> Y1.A-2 [azul]"
     ]
   }
 }
@@ -104,7 +104,19 @@ Qué hace automáticamente `scene normalize` / `scene build` con ese borrador:
   - Cada salida tiene 2 bornes propios (`Q0_x.1` y `Q0_x.2`).
   - Alimenta `PS1.+V1 -> plc.Q0_x.1 [rojo]`, sal de `plc.Q0_x.2 -> Carga.A1 [negro]` y cierra retorno `Carga.A2 -> PS1.-V1 [azul]`.
 - **Bornes de paso (`feedthrough` `X`):** bloques de 4 bornes (`1A..4A` arriba, `1B..4B` abajo) con `puente` opcional (`"sin puente"`, `"1-2"`, `"3-4"`, `"1-2 y 3-4"`, `"1-2-3"`, `"2-3-4"`, `"1-2-3-4"`) y `color` (`"gris"`, `"azul"`, `"verde-amarillo"`).
-- **Colores válidos:** `rojo` (+24 V), `azul` (0 V), `marrón` (fase L 230 VAC), `celeste` (neutro N), `negro` (señal/mando), `gris`, `blanco`, `naranja`, `violeta`, `verde-amarillo` (PE).
+- **Colores estándar por línea (misma línea = mismo color, IEC 60445 / tablero industrial):**
+  - `rojo`: `+24 VDC` (positivo DC y común `+V`).
+  - `azul`: `0 VDC` (`M0`, `M1`, `-V`, retorno común DC).
+  - `marrón`: fase `L` (`230 VAC` / fuerza AC).
+  - `celeste`: neutro `N` (`230 VAC`).
+  - `verde-amarillo`: tierra de protección `PE`.
+  - `naranja`: señales de entradas digitales al PLC (`I0_0..I0_7`).
+  - `negro`: salidas de mando / actuadores (`Q0_0..Q0_7` → bobinas de contactores, válvulas).
+  - `violeta`: señalización / pilotos / sirenas (`H1`, `H2`, `HA`).
+  - `gris` / `blanco`: enclavamientos o puentes intermedios.
+- **Buenas prácticas para evitar cruces de cables:**
+  - En buses de `+24 V` / `0 V` hacia campo, usa `[ref]` en el tramo largo y puentes cortos entre vecinos (`A0.13 -> A1.13 -> B0.13...`).
+  - En haces de entrada/salida que van hacia la derecha del PLC, declara primero los bornes más a la derecha (`I0_5 -> B1` antes que `I0_2 -> A0`) o agrúpalos en `cables` para que el ruteador A* no los cruce sobre la bornera del PLC.
 
 ---
 
