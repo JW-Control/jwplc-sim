@@ -122,7 +122,9 @@ private:
         cliente_.write(trama, n);
 
         // Respuesta: cabecera de 4 bytes y luego «largo» bytes.
-        uint8_t rx[160];
+        // $AXIS_ACT y $POS_ACT del robot real pasan de 170 bytes
+        // (A1 5.22445662E-05, …): con 160 se perdían.
+        uint8_t rx[512];
         size_t got = 0, total = 4;
         unsigned long t0 = millis();
         while (got < total)
