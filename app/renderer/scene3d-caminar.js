@@ -314,7 +314,7 @@ export function setupCaminar({ V, host, canvas }) {
   window.addEventListener(
     "pointerdown",
     (e) => {
-      if (!st.active || e.__walk || e.target !== canvas) return;
+      if (!st.active || e.__walk || V.folioOpen || e.target !== canvas) return;
       if (!locked()) {
         if (e.button === 0) {
           // Primer clic: captura el mouse (si el sistema lo permite) y, sin captura, arrastra para mirar.
@@ -343,7 +343,7 @@ export function setupCaminar({ V, host, canvas }) {
   canvas.addEventListener(
     "wheel",
     (e) => {
-      if (!st.active) return;
+      if (!st.active || V.folioOpen) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       const next = Math.max(0, Math.min(DIST_MAX, st.dist + e.deltaY * 0.008));

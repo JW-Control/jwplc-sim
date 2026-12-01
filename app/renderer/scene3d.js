@@ -1620,25 +1620,43 @@ function setupPicking(canvas) {
     }
     canvas.style.cursor = folioHit(e) || t || ph?.door || ph?.folio || (running && ph) ? "pointer" : "";
   });
-  canvas.addEventListener(
+  // Con Planos abiertos: clic fuera (en la vista 3D o fuera del panel) los cierra sin mover la cámara.
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!V.folioOpen) return;
+      const t = e.target;
+      if (t?.closest?.("#view3d-folio, #view3d-diag, #view3d-diag-btn")) return;
+      tip.hidden = true;
+      if (t?.closest?.("#view3d")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      openFolio(false);
+    },
+    { capture: true },
+  );
+  window.addEventListener(
     "wheel",
     (e) => {
       if (!V.folioOpen) return;
+      const t = e.target;
+      if (t?.closest?.("#view3d-folio") || !t?.closest?.("#view3d")) return;
       e.preventDefault();
       e.stopImmediatePropagation();
     },
     { capture: true, passive: false },
   );
+  window.addEventListener("keydown", (e) => {
+    if (!V.folioOpen || e.key !== "Escape") return;
+    if (document.querySelector("#unsaved-modal, #start:not([hidden]), #mi-jwplc:not([hidden]), .iec-edit:not([hidden])")) return;
+    e.preventDefault();
+    openFolio(false);
+  });
   canvas.addEventListener(
     "pointerdown",
     (e) => {
       tip.hidden = true;
-      if (V.folioOpen) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        openFolio(false);
-        return;
-      }
       const Sc = window.JwsimScene;
       if (e.button !== 0) return;
       const t = termHit(e);
