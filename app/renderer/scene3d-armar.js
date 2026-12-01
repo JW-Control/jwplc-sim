@@ -180,7 +180,7 @@ export function setupArmar(ctx) {
   const Sc = () => window.JwsimScene;
   const canvas = V.renderer.domElement;
   const host = canvas.parentElement;
-  const A = { on: false, sel: null, drag: null, armed: null, helper: null, board: false };
+  const A = { on: false, sel: null, drag: null, armed: null, helper: null, board: false, doorTab: false };
   V.armar = A;
   const ray = new THREE.Raycaster();
   const ptr = new THREE.Vector2();
@@ -212,81 +212,209 @@ export function setupArmar(ctx) {
     return null;
   };
 
-  // ---- interfaz: botón, panel de piezas y propiedades
-  const btn = document.createElement("button");
-  btn.id = "view3d-armar";
-  btn.type = "button";
-  btn.className = "view3d-armar";
-  btn.textContent = "Armar";
-  btn.title = "Armar la planta: agregar piezas, mover (arrastrar), girar (R) y quitar (Supr)";
-  btn.setAttribute("aria-pressed", "false");
-  host.appendChild(btn);
-  const panel = document.createElement("aside");
-  panel.id = "view3d-build";
-  panel.className = "view3d-build";
+  // ---- interfaz: pestaña derecha (#view3d-armar) y panel acoplado (#view3d-build)
+  const btn = document.getElementById("view3d-armar") ?? Object.assign(document.createElement("button"), {
+    id: "view3d-armar",
+    type: "button",
+    className: "view3d-armar",
+    textContent: "Armar",
+    title: "Armar la planta: agregar piezas, mover (arrastrar), girar (R) y quitar (Supr)",
+  });
+  if (!btn.isConnected) {
+    btn.setAttribute("aria-pressed", "false");
+    host.appendChild(btn);
+  }
+  const panel = document.getElementById("view3d-build") ?? Object.assign(document.createElement("aside"), {
+    id: "view3d-build",
+    className: "view3d-build",
+  });
   panel.hidden = true;
   panel.innerHTML = `
-    <div class="vb-head">Piezas</div>
-    <input class="vb-search" id="vb-search" type="search" placeholder="Buscar una pieza…" aria-label="Buscar una pieza">
-    <select class="vb-cat" id="vb-cat" aria-label="Categoría"><option value="">Todas</option>${CATALOG.map((c) => `<option>${c.cat}</option>`).join("")}</select>
+    <div class="side-title vb-head">Armar · Posición 3D</div>
+    <div class="vb-mode-tabs" role="tablist" aria-label="Zona de armado">
+      <button type="button" class="seg active" id="vb-tab-plant" data-vb-mode="plant" role="tab" aria-selected="true" title="Editar posición y giro en la planta">Planta</button>
+      <button type="button" class="seg" id="vb-board" data-vb-mode="board" role="tab" aria-selected="false" title="Interior del tablero: placa de montaje y riel DIN">Interior</button>
+      <button type="button" class="seg" id="vb-door" data-vb-mode="door" role="tab" aria-selected="false" title="Tapa del tablero: mandos y pilotos de la puerta">Tapa</button>
+    </div>
+    <div class="vb-top-tools" id="vb-top-tools">
+      <label class="vb-grid-ctl">Rejilla <select id="vb-grid"><option value="0.5">0,5 m</option><option value="0.25">0,25 m</option></select></label>
+      <button type="button" id="vb-auto" title="Todos los equipos y el tablero vuelven a su lugar automático">Acomodo automático</button>
+    </div>
+    <input class="vb-search" id="vb-search" type="search" placeholder="Filtrar componentes…" aria-label="Filtrar componentes">
     <div class="vb-count" id="vb-count"></div>
     <div class="vb-list" id="vb-list"></div>
-    <div class="vb-props" id="vb-props"></div>
-    <div class="vb-foot">
-      <label>Rejilla <select id="vb-grid"><option value="0.5">0,5 m</option><option value="0.25">0,25 m</option></select></label>
-      <button type="button" id="vb-auto" title="Todos los equipos y el tablero vuelven a su lugar automático (las piezas de ambiente se quedan)">Acomodo automático</button>
-      <button type="button" id="vb-board" title="Armar el tablero a mano: mover los equipos sobre la placa de montaje con una malla de 5 cm">Armar el tablero</button>
-    </div>`;
-  host.appendChild(panel);
+    <div class="vb-props" id="vb-props"></div>`;
+  if (!panel.isConnected) host.appendChild(panel);
   const $ = (id) => panel.querySelector(`#${id}`);
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const lockedEntry = (kind, id) => {
+    const spec = Sc()?.specForView?.();
+    if (!spec) return false;
+    if (kind === "dev") return !!spec.devices?.find((d) => d.id === id)?.locked;
+    if (kind === "piece") return !!(spec.plant3d?.pieces ?? []).find((q) => q.id === id)?.locked;
+    return false;
+  };
+  const icons = () => window.JwsimComponentIcons;
+  const catHdr = (cat, count) =>
+    `<div class="vb-cat-name"><i class="ctree-dot" style="background:${icons()?.catColor?.(cat) ?? "#94a3b8"}"></i><span>${esc(cat)}</span><em>${count}</em></div>`;
+
+  function boardMeshes(wantDoor) {
+    const list = [];
+    if (!V.panel?.group) return list;
+    const seen = new Set();
+    V.panel.group.traverse((o) => {
+      const id = wantDoor ? o.userData?.doorDev : !o.userData?.doorDev && o.userData?.panelDev;
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      list.push({ id, mesh: o });
+    });
+    return list;
+  }
+
+  function syncModeTabs() {
+    const mode = !A.board ? "plant" : A.doorTab ? "door" : "board";
+    $("vb-tab-plant")?.classList.toggle("active", mode === "plant");
+    $("vb-tab-plant")?.setAttribute("aria-selected", String(mode === "plant"));
+    $("vb-board")?.classList.toggle("active", mode === "board");
+    $("vb-board")?.classList.toggle("on", A.board);
+    $("vb-board")?.setAttribute("aria-selected", String(mode === "board"));
+    $("vb-door")?.classList.toggle("active", mode === "door");
+    $("vb-door")?.setAttribute("aria-selected", String(mode === "door"));
+    if ($("vb-door")) $("vb-door").disabled = !V.panel || V.panel.bench || !doorOf();
+    if ($("vb-board")) $("vb-board").disabled = !V.panel || V.panel.bench;
+    if ($("vb-top-tools")) $("vb-top-tools").hidden = A.board;
+  }
 
   function paintList() {
+    syncModeTabs();
     const q = $("vb-search").value.trim().toLowerCase();
-    const cat = $("vb-cat").value;
-    let n = 0;
-    let html = "";
-    for (const c of CATALOG) {
-      if (cat && c.cat !== cat) continue;
-      const items = c.items.filter((it) => !q || it.name.toLowerCase().includes(q));
-      if (!items.length) continue;
-      html += `<div class="vb-cat-name">${esc(c.cat)}</div>`;
-      for (const it of items) {
+    const spec = Sc()?.specForView?.() ?? { devices: [] };
+    const plate = plateOf();
+
+    if (A.board) {
+      const entries = boardMeshes(A.doorTab);
+      const groups = new Map();
+      let n = 0;
+      for (const { id, mesh } of entries) {
+        const d = spec.devices.find((x) => x.id === id);
+        const info = Sc()?.deviceInfo?.(d?.type) ?? { name: d?.type?.split("/")[1] ?? id, category: A.doorTab ? "Puerta" : "Tablero" };
+        const cat = A.doorTab ? "Tapa / Puerta" : info.category || "Tablero";
+        const label = d?.params?.label ? `${info.name} · ${d.params.label}` : info.name;
+        if (q && !id.toLowerCase().includes(q) && !label.toLowerCase().includes(q) && !cat.toLowerCase().includes(q)) continue;
         n++;
-        const key = it.type ? `type:${it.type}` : it.piece ? `piece:${it.piece}` : it.sensor ? `sensor:${it.sensor}` : it.tool ? `tool:${it.tool}` : it.mount ? `mount:${it.mount}` : "";
-        html += it.soon
-          ? `<div class="vb-item soon" title="Llega con los anclajes de sensores">${esc(it.name)}<span>Pronto</span></div>`
-          : `<div class="vb-item${A.armed === key ? " armed" : ""}" draggable="true" data-key="${esc(key)}" title="${it.sensor ? `Suéltelo sobre ${SENSOR_HOSTS[it.sensor]}` : it.mount ? "Suéltelo sobre una cinta, en el punto donde va" : it.tool ? "Clic aquí, luego clic en el tanque de origen y en el de destino" : "Arrastre a la planta, o clic y luego clic en el piso"}">${esc(it.name)}${it.type || it.sensor || it.tool || it.mount ? `<span class="vb-io">E/S</span>` : ""}</div>`;
+        if (!groups.has(cat)) groups.set(cat, []);
+        const sz = mesh.userData?.panelSize ?? [0, 0];
+        const cx = A.doorTab ? mesh.position.x : plate ? mesh.position.x - sz[0] / 2 - plate.left : 0;
+        const cy = A.doorTab ? mesh.position.y : plate ? mesh.position.y - sz[1] / 2 - plate.bottom : 0;
+        groups.get(cat).push({ id, type: d?.type ?? "", label, coords: `${fmt(cx)} · ${fmt(cy)} m`, locked: !!d?.locked });
+      }
+      let html = "";
+      for (const [cat, list] of groups) {
+        html += catHdr(cat, list.length);
+        for (const it of list) {
+          const active = A.boardSel === it.id && A.boardDoor === A.doorTab;
+          html += `<button type="button" class="vb-item vb-comp${active ? " armed" : ""}" data-board-pick="${esc(it.id)}" data-door="${A.doorTab ? 1 : 0}" title="${esc(it.id)} · ${esc(it.label)}">` +
+            `${icons()?.svg?.(it.type) ?? ""}<span class="vb-item-txt"><b>${esc(it.id)}</b><small>${esc(it.label)}</small></span>` +
+            `${it.locked ? '<em class="vb-lock-tag" title="Bloqueado">🔒</em>' : ""}<em class="vb-coord">${esc(it.coords)}</em></button>`;
+        }
+      }
+      $("vb-list").innerHTML = html || `<div class="vb-empty">${A.doorTab ? "Sin mandos en la tapa." : "Sin equipos en la placa."}</div>`;
+      $("vb-count").textContent = `${n} en ${A.doorTab ? "la tapa" : "el interior"}`;
+      return;
+    }
+
+    // Modo Planta: solo los componentes ya existentes en la escena 3D.
+    const groups = new Map();
+    const push = (cat, item) => {
+      if (q && !item.id.toLowerCase().includes(q) && !item.label.toLowerCase().includes(q) && !cat.toLowerCase().includes(q)) return;
+      if (!groups.has(cat)) groups.set(cat, []);
+      groups.get(cat).push(item);
+    };
+    for (const [k, g] of (V.armIndex ?? new Map()).entries()) {
+      const [kind, ...rest] = k.split(":");
+      const id = rest.join(":");
+      const p = placeOf(g);
+      const coords = `${fmt(p.x)} · ${fmt(p.z)}${p.r ? ` · ${p.r}°` : ""}`;
+      if (kind === "panel") {
+        push("Tablero", { kind, id, type: "panel", label: "Tablero eléctrico", coords, locked: false });
+      } else if (kind === "piece") {
+        const pc = (spec.plant3d?.pieces ?? []).find((x) => x.id === id);
+        push("Piezas 3D", { kind, id, type: pc?.kind ?? "piece", label: PIECES[pc?.kind]?.name ?? id, coords, locked: !!pc?.locked });
+      } else {
+        const d = spec.devices.find((x) => x.id === id);
+        const info = Sc()?.deviceInfo?.(d?.type) ?? { name: d?.type?.split("/")[1] ?? id, category: "Otros" };
+        const label = d?.params?.label ? `${info.name} · ${d.params.label}` : info.name;
+        push(info.category || "Planta", { kind, id, type: d?.type ?? "", label, coords, locked: !!d?.locked });
       }
     }
-    $("vb-list").innerHTML = html || `<div class="vb-empty">Nada con ese nombre.</div>`;
-    $("vb-count").textContent = `${n} piezas`;
+    let n = 0;
+    let html = "";
+    for (const [cat, list] of groups) {
+      n += list.length;
+      html += catHdr(cat, list.length);
+      for (const it of list) {
+        const active = A.sel?.kind === it.kind && A.sel?.id === it.id;
+        html += `<button type="button" class="vb-item vb-comp${active ? " armed" : ""}" data-arm-pick="${esc(`${it.kind}:${it.id}`)}" title="Clic para seleccionar y enfocar ${esc(it.id)}">` +
+          `${icons()?.svg?.(it.type) ?? ""}<span class="vb-item-txt"><b>${esc(it.id)}</b><small>${esc(it.label)}</small></span>` +
+          `${it.locked ? '<em class="vb-lock-tag" title="Bloqueado">🔒</em>' : ""}<em class="vb-coord">${esc(it.coords)}</em></button>`;
+      }
+    }
+    $("vb-list").innerHTML = html || `<div class="vb-empty">Sin elementos posicionables en 3D.</div>`;
+    $("vb-count").textContent = `${n} elementos en planta`;
   }
 
   function paintProps() {
     const box = $("vb-props");
+    syncModeTabs();
     if (A.board) return paintBoard(box);
     const s = A.sel;
     if (!s) {
-      box.innerHTML = A.msg ? `<div class="vb-hint vb-warn">${esc(A.msg)}</div>` : `<div class="vb-hint">Arrastre una pieza para moverla. R gira 90°, Supr la quita, Esc suelta. Los sensores se sueltan sobre el equipo que detectan.</div>`;
+      box.innerHTML = A.msg
+        ? `<div class="vb-hint vb-warn">${esc(A.msg)}</div>`
+        : `<div class="vb-hint">Arrastre un componente o elíjalo arriba para editar su <b>posición (X, Z)</b> y <b>giro</b>.<br><small>En Planta 3D no se agregan equipos; hágalo en Esquema eléctrico.</small></div>`;
       return;
     }
     const spec = Sc().specForView();
+    const isLocked = lockedEntry(s.kind, s.id);
+    const g = V.armIndex?.get(`${s.kind}:${s.id}`);
+    const pos = g ? placeOf(g) : { x: 0, z: 0, r: 0 };
     let html = "";
+    if (isLocked) html += `<div class="vb-lock-note"><span>🔒 Bloqueado</span><button type="button" class="small link" data-act="unlock">Desbloquear</button></div>`;
+    let headType = "panel";
+    let headTitle = s.id;
+    let headSub = "";
     if (s.kind === "piece") {
       const pc = (spec.plant3d?.pieces ?? []).find((q) => q.id === s.id);
       if (!pc) return void (box.innerHTML = "");
-      const p = { ...(PIECES[pc.kind]?.params ?? {}), ...(pc.params ?? {}) };
-      html += `<div class="vb-sel">${esc(PIECES[pc.kind]?.name ?? pc.kind)} <small>${esc(pc.id)}</small></div>`;
-      for (const k of Object.keys(PIECES[pc.kind]?.params ?? {}))
-        html += `<label class="vb-dim">${DIMS[k]} <input type="number" step="${grid()}" min="0.1" data-dim="${k}" value="${p[k]}"></label>`;
+      headType = pc.kind;
+      headTitle = PIECES[pc.kind]?.name ?? pc.kind;
+      headSub = pc.id;
     } else if (s.kind === "panel") {
-      html += `<div class="vb-sel">Tablero</div><div class="vb-hint">Sus equipos se editan en el esquema. Con «Armar el tablero» se acomodan a mano sobre la placa.</div>`;
+      headType = "panel";
+      headTitle = "Tablero eléctrico";
+      headSub = doorOf() ? "Interior y tapa configurables" : "Placa interior";
     } else {
       const d = spec.devices.find((q) => q.id === s.id);
-      html += `<div class="vb-sel">${esc(s.id)} <small>${esc(d?.type?.split("/")[1] ?? "")}</small></div><div class="vb-hint">${A.msg ? esc(A.msg) : "Equipo con E/S: se cablea y se configura en Esquema eléctrico."}</div>`;
+      const info = Sc()?.deviceInfo?.(d?.type);
+      headType = d?.type ?? "";
+      headTitle = s.id;
+      headSub = info?.name ?? d?.type?.split("/")[1] ?? "";
     }
-    html += `<div class="vb-actions"><button type="button" data-act="rot">Girar 90° (R)</button>${s.kind === "panel" ? "" : `<button type="button" data-act="del">Quitar (Supr)</button>`}</div>`;
+    html += `<div class="vb-sel-card">${icons()?.svg?.(headType) ?? ""}<div><div class="vb-sel">${esc(headTitle)}</div><small>${esc(headSub)}</small></div></div>`;
+    if (A.msg) html += `<div class="vb-hint vb-warn">${esc(A.msg)}</div>`;
+    html +=
+      `<div class="vb-pos-grid">` +
+      `<label class="vb-dim">Pos X (m) <input type="number" step="${grid()}" data-pos="x" value="${+pos.x.toFixed(3)}" ${isLocked ? "disabled" : ""}></label>` +
+      `<label class="vb-dim">Pos Z (m) <input type="number" step="${grid()}" data-pos="z" value="${+pos.z.toFixed(3)}" ${isLocked ? "disabled" : ""}></label>` +
+      `<label class="vb-dim">Giro (°) <select data-pos="r" ${isLocked ? "disabled" : ""}>${[0, 90, 180, 270].map((a) => `<option value="${a}"${pos.r === a ? " selected" : ""}>${a}°</option>`).join("")}</select></label>` +
+      `</div>`;
+    if (s.kind === "piece") {
+      const pc = (spec.plant3d?.pieces ?? []).find((q) => q.id === s.id);
+      const p = { ...(PIECES[pc?.kind]?.params ?? {}), ...(pc?.params ?? {}) };
+      for (const k of Object.keys(PIECES[pc?.kind]?.params ?? {}))
+        html += `<label class="vb-dim">${DIMS[k]} <input type="number" step="${grid()}" min="0.1" data-dim="${k}" value="${p[k]}" ${isLocked ? "disabled" : ""}></label>`;
+    }
+    html += `<div class="vb-actions"><button type="button" data-act="rot-ccw" ${isLocked ? "disabled" : ""}>↺ −90°</button><button type="button" data-act="rot" ${isLocked ? "disabled" : ""}>↻ +90° (R)</button>${s.kind === "panel" && !V.panel?.bench ? `<button type="button" data-act="open-board">Editar tablero…</button>` : ""}</div>`;
     box.innerHTML = html;
   }
 
@@ -301,20 +429,50 @@ export function setupArmar(ctx) {
   const typeOf = (id) => Sc()?.specForView?.()?.devices?.find((d) => d.id === id)?.type ?? "";
   const fmt = (v) => String(+v.toFixed(3)).replace(".", ",");
 
+  function boardSelectedPos() {
+    if (!A.boardSel || !V.panel?.group) return null;
+    const plate = plateOf();
+    const q = boardMeshes(A.boardDoor).find((x) => x.id === A.boardSel)?.mesh;
+    if (!q) return null;
+    const sz = q.userData.panelSize ?? [0, 0];
+    return {
+      mesh: q,
+      w: sz[0],
+      h: sz[1],
+      x: A.boardDoor ? q.position.x : plate ? q.position.x - sz[0] / 2 - plate.left : 0,
+      y: A.boardDoor ? q.position.y : plate ? q.position.y - sz[1] / 2 - plate.bottom : 0,
+    };
+  }
+
   function paintBoard(box) {
     const P = V.panel;
     const pb = boardOf();
     const g = boardGrid();
-    const plate = plateOf();
-    let html = `<div class="vb-sel">Armar el tablero</div>`;
-    html += `<div class="vb-hint">${A.msg ? esc(A.msg) : "Arrastre cada equipo sobre la placa de montaje: cae en la malla. Los equipos de riel DIN se pegan al vecino (como en el riel). Los rieles y las canaletas se ponen solos por fila. En la puerta, los mandos y pilotos van en una malla de 2,5 cm."}</div>`;
-    html += `<div class="vb-actions"><button type="button" data-act="board-plate">Ver la placa</button><button type="button" data-act="board-door" ${doorOf() ? "" : "disabled"}>Ver la puerta</button></div>`;
-    if (P) {
-      html += `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="0.4" max="2.4" data-board="w" value="${+P.W.toFixed(3)}"></label>`;
-      html += `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.4" max="2.2" data-board="h" value="${+P.H.toFixed(3)}"></label>`;
+    const selInfo = boardSelectedPos();
+    let html = `<div class="vb-sel">${A.doorTab ? "Tapa / Puerta del tablero" : "Interior del tablero"}</div>`;
+    html += `<div class="vb-hint">${A.msg ? esc(A.msg) : A.doorTab ? "Arrastre mandos y pilotos sobre la puerta o ajústelos por coordenada (malla de 2,5 cm)." : "Arrastre equipos sobre la placa (los DIN se imantan al vecino) o ajuste el tamaño del gabinete."}</div>`;
+    if (selInfo) {
+      const d = Sc()?.specForView?.()?.devices?.find((x) => x.id === A.boardSel);
+      const locked = !!d?.locked;
+      html += `<div class="vb-sel-card">${icons()?.svg?.(d?.type ?? "") ?? ""}<div><div class="vb-sel">${esc(A.boardSel)}</div><small>${esc(Sc()?.deviceInfo?.(d?.type)?.name ?? (A.boardDoor ? "Mando en tapa" : "Equipo interior"))}</small></div></div>`;
+      html +=
+        `<div class="vb-pos-grid two">` +
+        `<label class="vb-dim">X (m) <input type="number" step="${A.boardDoor ? DOOR_GRID : g}" min="0" data-board-pos="x" value="${+selInfo.x.toFixed(3)}" ${locked ? "disabled" : ""}></label>` +
+        `<label class="vb-dim">Y (m) <input type="number" step="${A.boardDoor ? DOOR_GRID : g}" min="0" data-board-pos="y" value="${+selInfo.y.toFixed(3)}" ${locked ? "disabled" : ""}></label>` +
+        `</div>`;
     }
-    html += `<label class="vb-dim">Malla <select data-board="grid"><option value="0.05" ${g === 0.05 ? "selected" : ""}>5 cm</option><option value="0.025" ${g === 0.025 ? "selected" : ""}>2,5 cm</option></select></label>`;
-    if (A.boardSel && plate) html += `<div class="vb-hint">${esc(A.boardSel)} ${A.boardDoor ? "en la puerta, centro en" : "en"} x ${fmt(A.boardAt?.[0] ?? 0)} m, y ${fmt(A.boardAt?.[1] ?? 0)} m</div>`;
+    if (!A.doorTab) {
+      if (P) {
+        html += `<div class="vb-pos-grid two">` +
+          `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="0.4" max="2.4" data-board="w" value="${+P.W.toFixed(3)}"></label>` +
+          `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.4" max="2.2" data-board="h" value="${+P.H.toFixed(3)}"></label>` +
+          `</div>`;
+      }
+      html += `<label class="vb-dim">Malla interior <select data-board="grid"><option value="0.05" ${g === 0.05 ? "selected" : ""}>5 cm</option><option value="0.025" ${g === 0.025 ? "selected" : ""}>2,5 cm</option></select></label>`;
+    } else {
+      html += `<div class="vb-hint">Malla fija en puerta: <b>2,5 cm</b> (centro del mando).</div>`;
+    }
+    html += `<div class="vb-actions"><button type="button" data-act="board-plate">Ver la placa</button><button type="button" data-act="board-door" ${doorOf() ? "" : "disabled"}>Ver la puerta</button></div>`;
     html += `<div class="vb-actions"><button type="button" data-act="board-auto" ${pb.layout || pb.size || pb.door ? "" : "disabled"}>Acomodo automático del tablero</button><button type="button" data-act="board-done">Listo</button></div>`;
     box.innerHTML = html;
   }
@@ -374,11 +532,12 @@ export function setupArmar(ctx) {
     }
   }
 
-  /** Cámara de frente a la placa del tablero. */
+  /** Cámara de frente a la placa del tablero (abre la puerta si estaba cerrada). */
   function lookAtBoard() {
     const P = V.panel;
     const plate = plateOf();
     if (!P || !plate) return;
+    if (!V.doorOpen) window.Jwsim3D?.door?.(true);
     P.group.updateMatrixWorld(true);
     const c = P.group.localToWorld(new THREE.Vector3(0, plate.bottom + plate.h / 2, plate.z));
     const front = P.group.localToWorld(new THREE.Vector3(0, plate.bottom + plate.h / 2, plate.z + Math.max(plate.w, plate.h) * 1.25 + 0.4));
@@ -389,10 +548,11 @@ export function setupArmar(ctx) {
     V.userMoved = true;
   }
 
-  /** Cámara de frente a la cara exterior de la puerta abierta. */
+  /** Cámara de frente a la cara exterior de la puerta (cierra la puerta antes). */
   function lookAtDoor() {
     const d = doorOf();
     if (!d) return;
+    if (V.doorOpen || Math.abs(V.doorAngle ?? 0) > 1e-4) window.Jwsim3D?.door?.(false, true);
     d.hinge.updateMatrixWorld(true);
     const c = d.hinge.localToWorld(new THREE.Vector3(d.w / 2, d.h / 2, d.z));
     const front = d.hinge.localToWorld(new THREE.Vector3(d.w / 2, d.h / 2, d.z + Math.max(d.w, d.h) * 1.25 + 0.4));
@@ -402,21 +562,25 @@ export function setupArmar(ctx) {
     V.userMoved = true;
   }
 
-  function setBoard(on) {
+  function setBoard(on, opts = {}) {
     if (on && (!V.panel || V.panel.bench)) {
       A.msg = V.panel ? "El banco de trabajo de las prácticas no se arma a mano." : "Esta planta no tiene tablero.";
       paintProps();
       return;
     }
-    A.board = on;
-    A.boardSel = "";
+    const wantDoor = !!opts.door;
+    A.board = !!on;
+    A.doorTab = !!on && wantDoor;
+    A.boardSel = opts.sel ?? "";
+    A.boardDoor = A.doorTab;
     A.msg = "";
-    $("vb-board").classList.toggle("on", on);
     if (on) {
       select(null);
-      lookAtBoard();
+      if (A.doorTab) lookAtDoor();
+      else lookAtBoard();
     }
     paintBoardGrid();
+    paintList();
     paintProps();
   }
 
@@ -504,13 +668,18 @@ export function setupArmar(ctx) {
 
   function setOn(on) {
     if (on && running()) return;
-    A.on = on;
-    btn.classList.toggle("on", on);
-    btn.setAttribute("aria-pressed", String(on));
-    panel.hidden = !on;
-    host.classList.toggle("armando", on);
-    V.keepCamera = on;
-    if (!on) {
+    const next = !!on;
+    const changedState = A.on !== next;
+    A.on = next;
+    btn.classList.toggle("on", next);
+    btn.classList.toggle("active", next);
+    btn.setAttribute("aria-pressed", String(next));
+    panel.hidden = !next;
+    host.classList.toggle("armando", next);
+    V.keepCamera = next;
+    if (next) window.JwsimPlantPane?.setRightPane?.("armar");
+    else if (changedState && window.JwsimPlantPane?.rightPane?.() === "armar") window.JwsimPlantPane?.setRightPane?.(null);
+    if (!next) {
       select(null);
       A.armed = null;
       if (A.board) setBoard(false);
@@ -566,6 +735,7 @@ export function setupArmar(ctx) {
       A.helper.renderOrder = 10;
       V.scene.add(A.helper);
     } else if (s) A.sel = null;
+    paintList();
     paintProps();
   }
 
@@ -645,22 +815,24 @@ export function setupArmar(ctx) {
     return sc.editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).map((q) => (q.id === id ? { ...q, ...clean(p), ...(p.r ? {} : { r: undefined }) } : q)) }));
   }
 
-  function rotate() {
+  function rotate(step = 1) {
     const s = A.sel;
     const g = s && V.armIndex?.get(`${s.kind}:${s.id}`);
     if (!g || running()) return;
+    if (lockedEntry(s.kind, s.id)) {
+      A.msg = "Componente bloqueado: desbloquéelo para girar.";
+      return paintProps();
+    }
     // Gira sobre su lugar y vuelve a apoyar la huella en la rejilla.
-    g.rotation.y += Math.PI / 2;
+    g.rotation.y += (Math.PI / 2) * step;
     gridAlign(g, grid());
     commit(s.kind, s.id, placeOf(g));
+    paintList();
+    paintProps();
   }
 
   function remove() {
-    const s = A.sel;
-    if (!s || running() || s.kind === "panel") return;
-    select(null);
-    if (s.kind === "dev") Sc().removeDevice(s.id);
-    else Sc().editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).filter((q) => q.id !== s.id) }));
+    // En Planta 3D solo se edita posición/orientación; no se eliminan equipos ni piezas.
   }
 
   /**
@@ -856,7 +1028,6 @@ export function setupArmar(ctx) {
   // ---- eventos
   btn.addEventListener("click", () => setOn(!A.on));
   $("vb-search").addEventListener("input", paintList);
-  $("vb-cat").addEventListener("change", paintList);
   $("vb-grid").addEventListener("change", (e) => {
     const g = Number(e.target.value);
     Sc().editPlant3d((pl) => ({ ...pl, grid: g === 0.5 ? undefined : g }));
@@ -864,41 +1035,62 @@ export function setupArmar(ctx) {
   $("vb-auto").addEventListener("click", () => {
     if (!running()) Sc().resetPlant3d();
   });
-  $("vb-board").addEventListener("click", () => setBoard(!A.board));
+  $("vb-tab-plant")?.addEventListener("click", () => setBoard(false));
+  $("vb-board").addEventListener("click", () => setBoard(true, { door: false }));
+  $("vb-door")?.addEventListener("click", () => setBoard(true, { door: true }));
   $("vb-list").addEventListener("click", (e) => {
-    const it = e.target.closest(".vb-item[data-key]");
-    if (!it) return;
-    A.armed = A.armed === it.dataset.key ? null : it.dataset.key;
-    host.classList.toggle("poniendo", !!A.armed);
-    paintList();
-  });
-  $("vb-list").addEventListener("dragstart", (e) => {
-    const it = e.target.closest(".vb-item[data-key]");
-    if (!it) return;
-    e.dataTransfer.setData("text/x-jwsim-pieza", it.dataset.key);
-    e.dataTransfer.effectAllowed = "copy";
-  });
-  canvas.addEventListener("dragover", (e) => {
-    if (A.on && e.dataTransfer.types.includes("text/x-jwsim-pieza")) {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
+    const bPick = e.target.closest("[data-board-pick]");
+    if (bPick) {
+      const id = bPick.dataset.boardPick;
+      const door = bPick.dataset.door === "1";
+      A.boardSel = id;
+      A.boardDoor = door;
+      A.doorTab = door;
+      A.msg = "";
+      const info = boardSelectedPos();
+      if (info) {
+        A.boardAt = [info.x, info.y];
+        V.focusFlash?.(info.mesh);
+      }
+      paintList();
+      paintProps();
+      return;
     }
-  });
-  canvas.addEventListener("drop", (e) => {
-    const key = e.dataTransfer.getData("text/x-jwsim-pieza");
-    if (!A.on || !key) return;
-    e.preventDefault();
-    const p = groundAt(e);
-    if (p) create(key, p.x, p.z, e);
+    const aPick = e.target.closest("[data-arm-pick]");
+    if (!aPick) return;
+    const [kind, ...rest] = aPick.dataset.armPick.split(":");
+    const id = rest.join(":");
+    select({ kind, id });
+    window.Jwsim3D?.focusComponent?.(kind, id, { edit: false });
   });
   $("vb-props").addEventListener("click", (e) => {
     const a = e.target.closest("[data-act]")?.dataset.act;
+    if (a === "unlock" && A.sel) {
+      Sc()?.setLocked?.(A.sel.kind === "piece" ? "piece" : "device", A.sel.id, false);
+      A.msg = "";
+      return paintProps();
+    }
+    if (a === "open-board") return setBoard(true, { door: false });
     if (a === "board-done") return setBoard(false);
-    if (a === "board-plate") return lookAtBoard();
-    if (a === "board-door") return lookAtDoor();
+    if (a === "board-plate") {
+      A.doorTab = false;
+      A.boardDoor = false;
+      lookAtBoard();
+      paintList();
+      paintProps();
+      return;
+    }
+    if (a === "board-door") {
+      A.doorTab = true;
+      A.boardDoor = true;
+      lookAtDoor();
+      paintList();
+      paintProps();
+      return;
+    }
     if (a === "board-auto") return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), layout: undefined, size: undefined, door: undefined } }));
-    if (a === "rot") rotate();
-    if (a === "del") remove();
+    if (a === "rot") rotate(1);
+    if (a === "rot-ccw") rotate(-1);
   });
   $("vb-props").addEventListener("change", (e) => {
     const b = e.target.dataset?.board;
@@ -912,10 +1104,82 @@ export function setupArmar(ctx) {
       const layout = { ...boardLayout(), ...(boardOf().layout ?? {}) };
       return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), size, layout } }));
     }
+    const bp = e.target.dataset?.boardPos;
+    if (bp && A.board && A.boardSel && V.panel) {
+      const info = boardSelectedPos();
+      const v = Number(e.target.value);
+      if (!info || !Number.isFinite(v)) return;
+      const d = Sc()?.specForView?.()?.devices?.find((x) => x.id === A.boardSel);
+      if (d?.locked) return;
+      const mesh = info.mesh;
+      const x0 = mesh.position.x;
+      const y0 = mesh.position.y;
+      if (A.boardDoor) {
+        const dr = doorOf();
+        const q = (val) => Math.round(+(val / DOOR_GRID).toFixed(6)) * DOOR_GRID;
+        const nx = bp === "x" ? Math.max(0.05, Math.min(q(v), dr.w - 0.05)) : x0;
+        const ny = bp === "y" ? Math.max(0.075, Math.min(q(v), dr.h - 0.05)) : y0;
+        mesh.position.x = nx;
+        mesh.position.y = ny;
+        const hit = overlapOf(mesh);
+        if (hit) {
+          mesh.position.x = x0;
+          mesh.position.y = y0;
+          A.msg = `Se cruza con ${hit}: ${A.boardSel} vuelve a su lugar.`;
+          return paintProps();
+        }
+        A.msg = "";
+        A.boardAt = [nx, ny];
+        Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), door: doorLayout() } }));
+      } else {
+        const plate = plateOf();
+        const st = boardGrid();
+        const q = (val) => Math.round(+(val / st).toFixed(6)) * st;
+        let lx = bp === "x" ? q(v) : info.x;
+        let ly = bp === "y" ? q(v) : info.y;
+        lx = Math.max(0.05, Math.min(lx, plate.w - info.w));
+        ly = Math.max(0, Math.min(ly, plate.h - info.h));
+        mesh.position.x = plate.left + lx + info.w / 2;
+        mesh.position.y = plate.bottom + ly + info.h / 2;
+        const hit = overlapOf(mesh);
+        if (hit) {
+          mesh.position.x = x0;
+          mesh.position.y = y0;
+          A.msg = `Se cruza con ${hit}: ${A.boardSel} vuelve a su lugar.`;
+          return paintProps();
+        }
+        A.msg = "";
+        A.boardAt = [lx, ly];
+        Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), layout: { ...boardLayout() }, size: pl.panel?.size ?? [+V.panel.W.toFixed(3), +V.panel.H.toFixed(3)] } }));
+      }
+      return;
+    }
+    const posAxis = e.target.dataset?.pos;
+    if (posAxis && A.sel && !A.board && !running()) {
+      const s = A.sel;
+      if (lockedEntry(s.kind, s.id)) return;
+      const g = V.armIndex?.get(`${s.kind}:${s.id}`);
+      const v = Number(e.target.value);
+      if (!g || !Number.isFinite(v)) return;
+      const cur = placeOf(g);
+      if (posAxis === "r") {
+        g.rotation.y = deg(v);
+        gridAlign(g, grid());
+      } else if (posAxis === "x") {
+        g.position.x = +(snap(v)).toFixed(6);
+      } else if (posAxis === "z") {
+        g.position.z = +(snap(v)).toFixed(6);
+      }
+      A.helper?.update();
+      commit(s.kind, s.id, { ...placeOf(g), ...(posAxis === "r" ? { r: ((v % 360) + 360) % 360 } : { r: cur.r }) });
+      paintList();
+      paintProps();
+      return;
+    }
     const k = e.target.dataset?.dim;
     const s = A.sel;
     const v = Number(e.target.value);
-    if (!k || !s || s.kind !== "piece" || !(v > 0)) return;
+    if (!k || !s || s.kind !== "piece" || !(v > 0) || lockedEntry("piece", s.id)) return;
     Sc().editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).map((q) => (q.id === s.id ? { ...q, params: { ...(q.params ?? {}), [k]: v } } : q)) }));
   });
 
@@ -932,9 +1196,11 @@ export function setupArmar(ctx) {
         const sz = q.userData.panelSize;
         A.boardSel = q.userData.panelDev ?? q.userData.doorDev;
         A.boardDoor = door;
+        A.doorTab = door;
         A.drag = { board: true, door, din: !door && DIN.test(typeOf(A.boardSel)), g: q, p0, x0: q.position.x, y0: q.position.y, w: sz[0], h: sz[1], moved: false };
         V.controls.enabled = false;
         canvas.setPointerCapture(e.pointerId);
+        paintList();
         paintProps();
         return;
       }
@@ -956,6 +1222,11 @@ export function setupArmar(ctx) {
       e.stopImmediatePropagation();
       const { kind, id } = g.userData.arm;
       select({ kind, id });
+      if (lockedEntry(kind, id)) {
+        A.msg = "Componente bloqueado: desbloquéelo para moverlo.";
+        paintProps();
+        return;
+      }
       const p0 = groundAt(e);
       if (!p0) return;
       // Se arrastra la huella: su esquina queda sobre las líneas de la rejilla.
@@ -996,8 +1267,10 @@ export function setupArmar(ctx) {
       const st = boardGrid();
       const q = (v) => Math.round(+(v / st).toFixed(6)) * st;
       // La esquina inferior izquierda del equipo cae en la malla, dentro de la placa.
-      let lx = q(d.x0 - d.w / 2 - plate.left + p.x - d.p0.x);
-      let ly = q(d.y0 - d.h / 2 - plate.bottom + p.y - d.p0.y);
+      const rawLx = Math.max(0.05, Math.min(d.x0 - d.w / 2 - plate.left + p.x - d.p0.x, plate.w - d.w));
+      const rawLy = Math.max(0, Math.min(d.y0 - d.h / 2 - plate.bottom + p.y - d.p0.y, plate.h - d.h));
+      let lx = q(rawLx);
+      let ly = q(rawLy);
       // A la izquierda baja la canaleta vertical (5 cm): los equipos quedan a su derecha.
       lx = Math.max(0.05, Math.min(lx, plate.w - d.w));
       ly = Math.max(0, Math.min(ly, plate.h - d.h));
@@ -1005,7 +1278,7 @@ export function setupArmar(ctx) {
       let y = plate.bottom + ly + d.h / 2;
       // Riel DIN: si queda a menos de 1,5 cm de un vecino de la misma fila, se pega a él.
       if (d.din) {
-        const near = dinNeighbor(d.g, x, y, d.w);
+        const near = dinNeighbor(d.g, plate.left + rawLx + d.w / 2, plate.bottom + rawLy + d.h / 2, d.w);
         if (near) {
           [x, y] = near;
           lx = x - d.w / 2 - plate.left;
@@ -1099,7 +1372,10 @@ export function setupArmar(ctx) {
       A.helper = null;
       if (A.sel) select(A.sel);
       syncRun();
-      if (A.on) paintProps();
+      if (A.on) {
+        paintList();
+        paintProps();
+      }
     },
     syncRun,
     select,

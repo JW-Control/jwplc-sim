@@ -1882,6 +1882,9 @@ button.io.on {
   background-color: var(--accent-soft);
 }
 .palette-cat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 10px 0 4px;
   padding-bottom: 2px;
   border-bottom: 1px solid var(--border);
@@ -2256,6 +2259,21 @@ button.io.on {
 }
 .dev.selected .sel-frame {
   display: inline;
+  stroke-width: 2.5;
+  fill: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.scene-ping {
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+  stroke: var(--accent);
+  stroke-width: 3;
+  pointer-events: none;
+  animation: scene-ping 0.65s ease-in-out 4;
+}
+@keyframes scene-ping {
+  50% {
+    opacity: 0.25;
+    stroke-width: 5;
+  }
 }
 .dev .dev-box.tripped,
 .dev .dev-box.damaged {
@@ -2882,69 +2900,40 @@ body[data-tab="plant"] .board-card .panel-head {
 body[data-tab="plant"] .view3d-empty {
   right: 268px;
 }
-/* Botón «Etiquetas» de la planta 3D (arriba a la izquierda). */
-.view3d-labels {
-  position: absolute;
-  left: 12px;
-  top: 12px;
-  padding: 4px 10px;
-  font-size: 12px;
-  border-radius: 6px;
-  background: var(--surface-input);
-  color: var(--muted);
-  border: 1px solid var(--border);
-  opacity: 0.92;
-}
+/* Botón «Etiquetas» en la barra izquierda de la planta 3D y estilos de Armar (scene3d-armar.js). */
 .view3d-labels.on {
-  color: var(--text);
+  color: var(--text-strong);
   border-color: var(--accent);
+  background: var(--accent-soft);
 }
 .view3d-add[hidden] {
   display: none;
 }
-/* Planta 3D armable: botón «Armar» y panel de piezas (scene3d-armar.js). */
-.view3d-armar {
-  position: absolute;
-  left: 96px;
-  top: 12px;
-  padding: 4px 12px;
-  font-size: 12px;
-  border-radius: 6px;
-  background: var(--surface-input);
-  color: var(--text);
-  border: 1px solid var(--border);
-  opacity: 0.95;
-}
+/* Panel «Armar» acoplado a la derecha de la Planta 3D (scene3d-armar.js). */
 .view3d-armar.on {
-  background: var(--accent);
+  color: var(--text-strong);
   border-color: var(--accent);
-  color: #fff;
+  background: var(--accent-soft);
 }
 .view3d-armar:disabled {
   opacity: 0.5;
+  cursor: not-allowed;
 }
 .view3d-build {
-  position: absolute;
-  left: 12px;
-  top: 46px;
-  bottom: 12px;
-  width: 248px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  border-radius: 8px;
-  background: var(--float-bg);
-  border: 1px solid var(--border);
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  padding: 0 2px;
   font-size: 12px;
   color: var(--text);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+}
+.view3d-build .side-title {
+  margin: -8px -12px 4px;
 }
 .view3d-build[hidden] {
   display: none;
-}
-.view3d.armando .view3d-empty {
-  left: 272px;
 }
 .view3d.poniendo canvas {
   cursor: crosshair;
@@ -2953,10 +2942,53 @@ body[data-tab="plant"] .view3d-empty {
   font-weight: 600;
   font-size: 13px;
 }
+.vb-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+}
+.vb-mode-tabs .seg {
+  font-size: 11.5px;
+  padding: 5px 6px;
+  text-align: center;
+  white-space: nowrap;
+  position: relative;
+}
+.vb-mode-tabs .seg:first-of-type {
+  margin-left: 0;
+}
+.vb-mode-tabs .seg.active {
+  z-index: 1;
+}
+.vb-top-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+.vb-top-tools[hidden] {
+  display: none;
+}
+.vb-grid-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.vb-grid-ctl select,
+.vb-top-tools button {
+  font-size: 11px;
+  padding: 2px 7px;
+}
 .vb-search,
 .vb-cat {
   width: 100%;
-  padding: 4px 6px;
+  padding: 5px 8px;
   font-size: 12px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -2969,77 +3001,157 @@ body[data-tab="plant"] .view3d-empty {
 }
 .vb-list {
   flex: 1;
-  min-height: 80px;
+  min-height: 90px;
   overflow-y: auto;
   border-top: 1px solid var(--border);
   padding-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .vb-cat-name {
-  margin: 8px 0 2px;
-  font-weight: 600;
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 3px;
+  padding: 2px 4px;
+  font-weight: 700;
+  color: var(--text-soft);
   font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
+}
+.vb-cat-name em {
+  margin-left: auto;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 10.5px;
 }
 .vb-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 4px 6px;
-  border-radius: 5px;
-  cursor: grab;
+  gap: 7px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
 }
 .vb-item:hover {
-  background: var(--surface-input);
+  background: var(--panel-2);
+  border-color: var(--border);
 }
 .vb-item.armed {
-  outline: 1px solid var(--accent);
-  background: var(--surface-input);
-}
-.vb-item span {
-  font-size: 10px;
-  padding: 0 5px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  color: var(--muted);
-}
-.vb-item span.vb-io {
   border-color: var(--accent);
-  color: var(--accent);
+  background: var(--accent-soft);
 }
-.vb-item.soon {
+.vb-item-txt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.vb-item-txt b {
+  font-size: 12px;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+.vb-item-txt small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
   color: var(--muted);
-  cursor: default;
+}
+.vb-coord {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.vb-lock-tag {
+  font-style: normal;
+  font-size: 11px;
 }
 .vb-empty,
 .vb-hint {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 1.4;
 }
 .vb-props {
   border-top: 1px solid var(--border);
-  padding-top: 6px;
+  padding-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+}
+.vb-sel-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+.vb-sel-card .comp-ico {
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+}
+.vb-sel-card small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
 }
 .vb-sel {
   font-weight: 600;
+  color: var(--text-strong);
 }
 .vb-sel small {
   font-weight: 400;
   color: var(--muted);
 }
+.vb-pos-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.vb-pos-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.vb-pos-grid .vb-dim {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.vb-pos-grid .vb-dim input,
+.vb-pos-grid .vb-dim select {
+  width: 100%;
+  padding: 3px 5px;
+  font-size: 12px;
+}
 .vb-dim {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
 }
-.vb-dim input {
-  width: 70px;
-  padding: 2px 4px;
+.vb-dim input,
+.vb-dim select {
+  width: 82px;
+  padding: 3px 5px;
   border-radius: 4px;
   border: 1px solid var(--border);
   background: var(--surface-input);
@@ -6836,7 +6948,7 @@ body[data-schem="iec"] .scene-float {
 /* Vista «Caminar» (primera persona, scene3d-caminar.js): botón, mira y ayuda. */
 .view3d-walk {
   position: absolute;
-  left: 272px;
+  left: 12px;
   top: 12px;
   padding: 4px 12px;
   font-size: 12px;
@@ -6942,36 +7054,17 @@ body[data-schem="iec"] .scene-float {
 .view3d-walk-hud.locked .vw-help {
   opacity: 0.7;
 }
-/* Modo Diagnóstico en la Planta 3D: botón, tarjeta flotante y folio de planos. */
-.view3d-diag-btn {
-  position: absolute;
-  left: 168px;
-  top: 12px;
-  padding: 4px 12px;
-  font-size: 12px;
-  border-radius: 6px;
-  background: var(--surface-input);
-  color: var(--text);
-  border: 1px solid var(--border);
-  opacity: 0.92;
-}
+/* Modo Diagnóstico en la Planta 3D: pestaña derecha y panel acoplado. */
 .view3d-diag-btn.on {
+  color: var(--text-strong);
   border-color: var(--accent);
-  color: var(--accent);
+  background: var(--accent-soft);
 }
 .view3d-diag {
-  position: absolute;
-  left: 12px;
-  top: 48px;
-  bottom: 12px;
-  width: 340px;
-  overflow: auto;
-  padding: 10px;
-  background: var(--surface-scene);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
-  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 .view3d-diag[hidden],
 .view3d-folio[hidden] {
@@ -6982,11 +7075,34 @@ body[data-schem="iec"] .scene-float {
   inset: 24px 24px 24px 24px;
   display: flex;
   flex-direction: column;
-  background: #f4f1e6;
+  background: light-dark(#f4f1e6, var(--panel));
   border: 1px solid var(--border);
   border-radius: 6px;
-  box-shadow: 0 10px 40px rgb(0 0 0 / 0.45);
+  box-shadow: 0 10px 40px var(--shadow);
   z-index: 4;
+  overflow: hidden;
+  transform-origin: center center;
+}
+.view3d-folio.is-opening {
+  animation: folioOpen 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes folioOpen {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--folio-ox, -140px), var(--folio-oy, 90px), 0) scale(0.18) rotate(-3deg);
+  }
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .view3d-folio.is-opening {
+    animation: none;
+  }
 }
 .view3d-folio header {
   display: flex;
@@ -6995,8 +7111,9 @@ body[data-schem="iec"] .scene-float {
   padding: 6px 10px;
   font-size: 12px;
   font-weight: 600;
-  color: #1a1d21;
-  border-bottom: 1px solid #d6d0bd;
+  background: light-dark(#f4f1e6, var(--panel-2));
+  color: var(--text);
+  border-bottom: 1px solid light-dark(#d6d0bd, var(--border));
 }
 .view3d-folio .iec-view {
   flex: 1;
@@ -7888,6 +8005,9 @@ html.booting body {
   flex-direction: column;
   background: var(--panel);
 }
+.ld-side[hidden] {
+  display: none;
+}
 .ld-side-pane:not([hidden]) {
   display: flex;
   flex-direction: column;
@@ -7928,13 +8048,15 @@ html.booting body {
 .ld-side .plc-diagram-body.is-ladder {
   padding: 10px 12px 14px;
 }
-/* Planta 3D: barra izquierda + panel + el 3D. Fuera de la planta, la fila no
-   existe (el 3D queda como siempre en su contenedor). */
+/* Planta 3D: barra y panel izquierdo (Árbol, Etiquetas, Ladder) + vista 3D + panel y barra derecha (Diagnóstico, Armar). */
 .plant-row {
   display: contents;
 }
 .plant-rail,
-.plant-left {
+.plant-left,
+.plant-side,
+.plant-side-grip,
+.plant-side-bar {
   display: none;
 }
 body[data-tab="plant"] .plant-row {
@@ -7942,7 +8064,7 @@ body[data-tab="plant"] .plant-row {
   flex: 1;
   min-height: 0;
 }
-body[data-tab="plant"] .plant-rail:has(> :not([hidden])) {
+body[data-tab="plant"] .plant-rail {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -7951,16 +8073,68 @@ body[data-tab="plant"] .plant-rail:has(> :not([hidden])) {
   width: 36px;
   flex: none;
   border-right: 1px solid var(--border);
-  background: var(--panel);
+  background: var(--panel-2);
+}
+body[data-tab="plant"] .plant-side-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
+  width: 36px;
+  flex: none;
+  border-left: 1px solid var(--border);
+  background: var(--panel-2);
+  grid-column: auto;
 }
 body[data-tab="plant"] .plant-row.left-open .plant-left {
   display: flex;
+  flex-direction: column;
   position: relative;
   flex: none;
-  width: var(--plant-left-w, 460px);
+  width: var(--plant-left-w, 270px);
   max-width: 60%;
-  min-width: 240px;
+  min-width: 220px;
   border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+body[data-tab="plant"] .plant-row.right-open .plant-side {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: var(--plant-right-w, 340px);
+  max-width: 55%;
+  min-width: 240px;
+  background: var(--panel);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 8px 10px;
+  grid-column: auto;
+}
+body[data-tab="plant"] .plant-row.right-open .plant-side-grip {
+  display: block;
+  width: 5px;
+  flex: none;
+  cursor: col-resize;
+  background: var(--border);
+  transition: background 0.12s;
+  touch-action: none;
+}
+body[data-tab="plant"] .plant-side-grip:hover,
+body[data-tab="plant"] .plant-side-grip.dragging,
+body[data-tab="plant"] .plant-side-grip:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+.plant-left-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.plant-left-pane[hidden] {
+  display: none;
 }
 .plant-left-grip {
   position: absolute;
@@ -7973,6 +8147,251 @@ body[data-tab="plant"] .plant-row.left-open .plant-left {
 }
 .plant-row > .view3d {
   min-width: 0;
+}
+
+/* Árbol de componentes (panel izquierdo de Esquema eléctrico y Planta 3D). */
+.tree-pane {
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+}
+.ctree {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.ctree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ctree-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ctree-count {
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.ctree-head button.icon-sm {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+}
+.ctree-filter {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ctree-filter input {
+  width: 100%;
+  padding: 4px 7px;
+  font-size: 12px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+  color: var(--text);
+}
+.ctree-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 6px 10px;
+}
+.ctree-group {
+  margin: 2px 0 4px;
+}
+.ctree-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  user-select: none;
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--text-soft);
+  list-style: none;
+}
+.ctree-group > summary::-webkit-details-marker {
+  display: none;
+}
+.ctree-group > summary::before {
+  content: "▸";
+  font-size: 10px;
+  color: var(--muted);
+  width: 10px;
+  text-align: center;
+  transition: transform 0.12s;
+}
+.ctree-group[open] > summary::before {
+  transform: rotate(90deg);
+}
+.ctree-group > summary:hover {
+  background: var(--hover);
+}
+.ctree-group > summary em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.ctree-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 8px;
+  margin-top: 2px;
+}
+.ctree-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  min-width: 0;
+}
+.ctree-item.is-child {
+  padding-left: 16px;
+  position: relative;
+}
+.ctree-item.is-child::before {
+  content: "└";
+  position: absolute;
+  left: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.ctree-item:hover {
+  background: var(--panel-2);
+}
+.ctree-item.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.ctree-item.locked .ctree-id {
+  color: var(--muted);
+}
+.ctree-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ctree-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.comp-ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--text-soft);
+}
+.ctree-pick:hover {
+  background: transparent;
+  border-color: transparent;
+}
+.ctree-id {
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+.ctree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ctree-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.ctree-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ctree-btn:hover:not(:disabled) {
+  background: var(--surface-input);
+  border-color: var(--border);
+  color: var(--text);
+}
+.ctree-btn.on {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+}
+.ctree-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ctree-empty {
+  padding: 14px 10px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.insp-lock-banner,
+.vb-lock-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  font-size: 11.5px;
 }
 /* El menú de forzado se abre también desde el Ladder lateral (Esquema, Planta 3D). */
 #plc-force-menu {

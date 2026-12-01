@@ -2980,15 +2980,19 @@ const SIDE_KEY = "jwsim.scenePane";
 const SIDE_W_KEY = "jwsim.sceneSideW";
 const LEFT_KEY = "jwsim.sceneLeftPane";
 const LEFT_W_KEY = "jwsim.sceneLeftW";
+const PLANT_LEFT_KEY = "jwsim.plantLeftPane";
+const PLANT_LEFT_W_TREE_KEY = "jwsim.plantTreeW";
+const PLANT_RIGHT_W_KEY = "jwsim.plantRightW";
 const SCENE_MIN_STAGE = 260;
 const SCENE_LEFT_DEF = 440;
-const SCENE_LEFT_MIN = 260;
+const SCENE_TREE_DEF = 270;
+const SCENE_LEFT_MIN = 220;
 const SCENE_LEFT_MAX = 680;
 const SCENE_SIDE_MIN = 240;
 const SCENE_SIDE_MAX = 560;
-// Paneles izquierdos disponibles: el diagrama de estados (escena con
-// cilindros) y la teoría de la lección abierta.
-const leftAvail = { states: false, teoria: false, ladder: false };
+// Paneles izquierdos disponibles: árbol de componentes (siempre), diagrama de
+// estados (escena con cilindros), Ladder en vivo y teoría de la lección abierta.
+const leftAvail = { tree: true, states: false, teoria: false, ladder: false };
 const liveSideW = { left: null, right: null };
 
 function scenePaneWidth(side, fallback) {
@@ -3005,8 +3009,9 @@ function clampSideWidths() {
   const rails = 72 + (leftOpen ? 5 : 0) + (sideOpen ? 5 : 0);
   const avail = total > 0 ? Math.max(0, total - rails - SCENE_MIN_STAGE) : 1200;
 
+  const leftDef = main.dataset.leftPane === "tree" ? SCENE_TREE_DEF : SCENE_LEFT_DEF;
   const sideDef = main.dataset.pane === "reto" ? 380 : 340;
-  let lw = leftOpen ? Math.max(SCENE_LEFT_MIN, Math.min(SCENE_LEFT_MAX, scenePaneWidth("left", SCENE_LEFT_DEF))) : 0;
+  let lw = leftOpen ? Math.max(SCENE_LEFT_MIN, Math.min(SCENE_LEFT_MAX, scenePaneWidth("left", leftDef))) : 0;
   let rw = sideOpen ? Math.max(SCENE_SIDE_MIN, Math.min(SCENE_SIDE_MAX, scenePaneWidth("right", sideDef))) : 0;
 
   if (total > 0 && lw + rw > avail) {
@@ -3104,18 +3109,19 @@ function setLeftPane(pane, save = true) {
   const main = document.querySelector(".scene-main");
   const open = pane && leftAvail[pane] ? pane : null;
   main.classList.toggle("left-collapsed", !open);
-  for (const t of document.querySelectorAll(".side-tab-left")) {
+  for (const t of document.querySelectorAll("#scene-left-bar .side-tab-left")) {
     const on = t.dataset.leftPane === open;
     t.classList.toggle("active", on);
     t.setAttribute("aria-pressed", String(on));
   }
-  for (const p of document.querySelectorAll(".left-pane")) p.hidden = p.dataset.leftPane !== open;
+  for (const p of document.querySelectorAll("#scene-left .left-pane")) p.hidden = p.dataset.leftPane !== open;
   main.dataset.leftPane = open ?? "";
   // Media pantalla: los paneles flotan sobre el lienzo, solo uno a la vez.
   if (open && NARROW.matches && !main.classList.contains("side-collapsed")) setScenePane(null, false);
   if (save) storeSet(LEFT_KEY, pane || "none");
   clampSideWidths();
   window.JwsimStateDiag?.setVisible?.(open === "states");
+  if (open === "tree") window.JwsimComponentTree?.refresh?.();
 }
 function setLeftAvailability(hasPneu) {
   leftAvail.states = !!hasPneu;
@@ -3129,17 +3135,27 @@ function setLeftAvailability(hasPneu) {
   const saved = storeGet(LEFT_KEY);
   // Con una lección abierta manda la teoría.
   if (leftAvail.teoria) return;
-  setLeftPane(leftAvail.states && saved === "states" ? "states" : null, false);
+  const pick =
+    saved === "none"
+      ? null
+      : saved === "states" && leftAvail.states
+        ? "states"
+        : saved === "ladder" && leftAvail.ladder
+          ? "ladder"
+          : !NARROW.matches
+            ? "tree"
+            : null;
+  setLeftPane(pick, false);
 }
 function setScenePane(pane, save = true) {
   const main = document.querySelector(".scene-main");
   main.classList.toggle("side-collapsed", !pane);
-  for (const t of document.querySelectorAll(".side-tab")) {
+  for (const t of document.querySelectorAll("#scene-view .side-tab")) {
     const on = t.dataset.pane === pane;
     t.classList.toggle("active", on);
     t.setAttribute("aria-pressed", String(on));
   }
-  for (const p of document.querySelectorAll(".side-pane")) p.hidden = p.dataset.pane !== pane;
+  for (const p of document.querySelectorAll("#scene-side .side-pane")) p.hidden = p.dataset.pane !== pane;
   main.dataset.pane = pane ?? "";
   if (pane && NARROW.matches && !main.classList.contains("left-collapsed")) setLeftPane(null, false);
   if (save) storeSet(SIDE_KEY, pane || "none");
@@ -3166,9 +3182,9 @@ function wireSceneSide() {
     if (!["program", "schematic"].includes(mainTab())) window.JwsimTabs?.select("program");
     setProgReto(true);
   };
-  for (const t of document.querySelectorAll(".side-tab"))
+  for (const t of document.querySelectorAll("#scene-view .side-tab"))
     t.addEventListener("click", () => setScenePane(document.querySelector(".scene-main").dataset.pane === t.dataset.pane ? null : t.dataset.pane));
-  for (const t of document.querySelectorAll(".side-tab-left"))
+  for (const t of document.querySelectorAll("#scene-left-bar .side-tab-left"))
     t.addEventListener("click", () => {
       if (t.disabled) return;
       setLeftPane(document.querySelector(".scene-main").dataset.leftPane === t.dataset.leftPane ? null : t.dataset.leftPane, true);
@@ -3177,13 +3193,14 @@ function wireSceneSide() {
   // Con el reto abierto no se cambia: el alumno opera la escena mirando los objetivos.
   window.JwsimScenePane = {
     showProps: () => !["", "reto"].includes(document.querySelector(".scene-main").dataset.pane ?? "") && setScenePane("props", false),
+    openProps: () => setScenePane("props", true),
     setLeftAvailability,
     setLeftPane,
     setTheoryAvailable(on) {
       leftAvail.teoria = !!on;
       $("scene-tab-teoria").hidden = !on;
       if (on && !NARROW.matches) setLeftPane("teoria", false);
-      else if (document.querySelector(".scene-main").dataset.leftPane === "teoria") setLeftPane(null, false);
+      else if (document.querySelector(".scene-main").dataset.leftPane === "teoria") setLeftPane("tree", false);
     },
     // Ladder en vivo (ladder-edit.js): la pestaña aparece con un programa
     // Ladder; se reabre si quedó abierta y no manda la teoría.
@@ -3193,10 +3210,153 @@ function wireSceneSide() {
       leftAvail.ladder = on;
       $("scene-tab-ladder").hidden = !on;
       const cur = document.querySelector(".scene-main").dataset.leftPane;
-      if (on && !cur && storeGet(LEFT_KEY) === "ladder" && !NARROW.matches) setLeftPane("ladder", false);
-      else if (!on && cur === "ladder") setLeftPane(null, false);
+      if (on && (!cur || cur === "tree") && storeGet(LEFT_KEY) === "ladder" && !NARROW.matches) setLeftPane("ladder", false);
+      else if (!on && cur === "ladder") setLeftPane(NARROW.matches ? null : "tree", false);
     },
     isLeftOpen: () => !document.querySelector(".scene-main")?.classList.contains("left-collapsed"),
+  };
+  wirePlantSide();
+}
+
+function wirePlantSide() {
+  const row = $("plant-row");
+  if (!row) return;
+  let leftPane = null;
+  let rightPane = null;
+  let ladderAvail = false;
+
+  const applyLeftWidth = (pane) => {
+    if (!pane) {
+      row.style.removeProperty("--plant-left-w");
+      return;
+    }
+    if (pane === "ladder") {
+      const w = Number(storeGet("jwsim.ldSideW"));
+      row.style.setProperty("--plant-left-w", `${w > 0 ? w : 460}px`);
+    } else {
+      const w = Number(storeGet(PLANT_LEFT_W_TREE_KEY));
+      row.style.setProperty("--plant-left-w", `${w > 0 ? w : SCENE_TREE_DEF}px`);
+    }
+  };
+  const syncRightWidth = () => {
+    const w = Number(storeGet(PLANT_RIGHT_W_KEY));
+    if (w > 0) row.style.setProperty("--plant-right-w", `${w}px`);
+    else row.style.removeProperty("--plant-right-w");
+  };
+
+  const setPlantLeft = (pane, save = true) => {
+    const open = pane === "ladder" ? (ladderAvail ? "ladder" : null) : pane === "tree" ? "tree" : null;
+    leftPane = open;
+    const nextAttr = open ?? "";
+    row.classList.toggle("left-open", !!open);
+    if (row.dataset.leftPane !== nextAttr) row.dataset.leftPane = nextAttr;
+    const treeBtn = $("plant-tab-tree");
+    const ldBtn = $("plant-tab-ladder");
+    if (treeBtn) {
+      treeBtn.classList.toggle("active", open === "tree");
+      treeBtn.setAttribute("aria-pressed", String(open === "tree"));
+    }
+    if (ldBtn) {
+      ldBtn.classList.toggle("active", open === "ladder");
+      ldBtn.setAttribute("aria-pressed", String(open === "ladder"));
+    }
+    const treePane = $("plant-tree-pane");
+    if (treePane) treePane.hidden = open !== "tree";
+    const ldEl = $("ld-side");
+    if (ldEl && ldEl.parentElement === $("plant-left")) ldEl.hidden = open !== "ladder";
+    applyLeftWidth(open);
+    if (save) storeSet(PLANT_LEFT_KEY, open || "none");
+    if (open === "tree") window.JwsimComponentTree?.refresh?.();
+    window.JwsimPlcDiagram?.syncPlantLeft?.();
+  };
+
+  const setPlantRight = (pane) => {
+    const prev = rightPane;
+    const next = pane === "diag" || pane === "armar" ? pane : null;
+    if (prev === next) return;
+    rightPane = next;
+    row.classList.toggle("right-open", !!next);
+    row.dataset.rightPane = next ?? "";
+    if (prev === "diag" && next !== "diag") window.JwsimDiag?.show3d?.(false);
+    if (prev === "armar" && next !== "armar") window.Jwsim3D?.armar?.(false);
+    const diagBtn = $("view3d-diag-btn");
+    const armarBtn = $("view3d-armar");
+    const diagPane = $("view3d-diag");
+    const buildPane = $("view3d-build");
+    diagBtn?.classList.toggle("active", next === "diag");
+    diagBtn?.classList.toggle("on", next === "diag");
+    diagBtn?.setAttribute("aria-pressed", String(next === "diag"));
+    armarBtn?.classList.toggle("active", next === "armar");
+    armarBtn?.classList.toggle("on", next === "armar");
+    armarBtn?.setAttribute("aria-pressed", String(next === "armar"));
+    if (diagPane) diagPane.hidden = next !== "diag";
+    if (buildPane) buildPane.hidden = next !== "armar";
+    syncRightWidth();
+  };
+
+  $("plant-tab-tree")?.addEventListener("click", () => {
+    setPlantLeft(leftPane === "tree" ? null : "tree", true);
+  });
+
+  // Divisor derecho del panel de Planta 3D.
+  const rgrip = $("plant-side-grip");
+  if (rgrip) {
+    rgrip.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const x0 = ev.clientX;
+      const w0 = $("plant-side")?.getBoundingClientRect().width || 340;
+      rgrip.setPointerCapture(ev.pointerId);
+      rgrip.classList.add("dragging");
+      document.body.classList.add("resizing");
+      const move = (e) => row.style.setProperty("--plant-right-w", `${Math.max(240, Math.min(row.clientWidth - 260, w0 + x0 - e.clientX))}px`);
+      const up = () => {
+        rgrip.removeEventListener("pointermove", move);
+        rgrip.classList.remove("dragging");
+        document.body.classList.remove("resizing");
+        const w = Math.round($("plant-side")?.getBoundingClientRect().width || 340);
+        storeSet(PLANT_RIGHT_W_KEY, String(w));
+      };
+      rgrip.addEventListener("pointermove", move);
+      rgrip.addEventListener("pointerup", up, { once: true });
+      rgrip.addEventListener("pointercancel", up, { once: true });
+    });
+    rgrip.addEventListener("dblclick", () => {
+      try {
+        localStorage.removeItem(PLANT_RIGHT_W_KEY);
+      } catch {}
+      syncRightWidth();
+    });
+  }
+
+  const savedLeft = storeGet(PLANT_LEFT_KEY);
+  setPlantLeft(savedLeft === "none" || NARROW.matches ? null : "tree", false);
+
+  window.JwsimPlantPane = {
+    setLeftPane: setPlantLeft,
+    setRightPane: setPlantRight,
+    leftPane: () => leftPane,
+    rightPane: () => rightPane,
+    setLadderAvailable(on) {
+      on = !!on;
+      if (ladderAvail === on) return;
+      ladderAvail = on;
+      const btn = $("plant-tab-ladder");
+      if (btn) btn.hidden = !ladderAvail;
+      if (ladderAvail && storeGet(PLANT_LEFT_KEY) === "ladder" && !NARROW.matches) setPlantLeft("ladder", false);
+      else if (!ladderAvail && leftPane === "ladder") setPlantLeft(storeGet(PLANT_LEFT_KEY) === "none" || NARROW.matches ? null : "tree", false);
+    },
+    saveLeftWidth(w) {
+      if (leftPane === "tree") storeSet(PLANT_LEFT_W_TREE_KEY, String(w));
+    },
+    resetLeftWidth() {
+      if (leftPane === "tree") {
+        try {
+          localStorage.removeItem(PLANT_LEFT_W_TREE_KEY);
+        } catch {}
+      }
+      applyLeftWidth(leftPane);
+    },
   };
 }
 

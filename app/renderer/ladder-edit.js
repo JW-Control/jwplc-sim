@@ -253,15 +253,13 @@ function ldSideFit() {
 function ldSideSync() {
   const file = ldProgramFile();
   window.JwsimScenePane?.setLadderAvailable?.(!!file);
-  const btn = $("plant-tab-ladder");
-  const plantOn = !!file && ldSide.plantOpen;
-  btn.hidden = !file;
-  btn.classList.toggle("active", plantOn);
-  btn.setAttribute("aria-pressed", String(plantOn));
-  $("plant-row").classList.toggle("left-open", plantOn);
+  window.JwsimPlantPane?.setLadderAvailable?.(!!file);
   const el = ldSideEnsure();
-  const host = document.body.dataset.tab === "plant" ? $("plant-left") : $("ld-side-pane");
+  const inPlant = document.body.dataset.tab === "plant";
+  const host = inPlant ? $("plant-left") : $("ld-side-pane");
   if (el.parentElement !== host) host.appendChild(el);
+  if (inPlant) el.hidden = !file || window.JwsimPlantPane?.leftPane?.() !== "ladder";
+  else el.hidden = false;
   if (!file || !ldSideShown()) return;
   const text = state.models.get(file)?.getValue() ?? "";
   el.querySelector(".ld-side-file").textContent = file.split("/").pop();
@@ -287,9 +285,10 @@ function ldSidePaint() {
 function ldSideToggle() {
   if (!ldProgramFile()) return;
   if (document.body.dataset.tab === "plant") {
-    ldSide.plantOpen = !ldSide.plantOpen;
+    const open = window.JwsimPlantPane?.leftPane?.() === "ladder";
+    ldSide.plantOpen = !open;
     ldPref(LD_SIDE_KEY, ldSide.plantOpen ? 1 : 0);
-    ldSideSync();
+    window.JwsimPlantPane?.setLeftPane?.(open ? null : "ladder", true);
   } else if (document.body.dataset.tab === "schematic") {
     const open = document.querySelector(".scene-main")?.dataset.leftPane === "ladder";
     window.JwsimScenePane?.setLeftPane(open ? null : "ladder", true);
@@ -297,13 +296,12 @@ function ldSideToggle() {
 }
 function wireLdSide() {
   ldSide.plantOpen = ldPref(LD_SIDE_KEY) === "1";
-  const w = Number(ldPref(LD_SIDE_W));
-  if (w > 0) $("plant-row").style.setProperty("--plant-left-w", `${w}px`);
   $("plant-tab-ladder").addEventListener("click", ldSideToggle);
   // Cambio de pestaña (tabs.js marca body.dataset.tab) o del panel izquierdo
-  // del esquema (setLeftPane muestra u oculta #ld-side-pane).
+  // del esquema / de la planta.
   new MutationObserver(() => ldSideSync()).observe(document.body, { attributes: true, attributeFilter: ["data-tab"] });
   new MutationObserver(() => ldSideSync()).observe($("ld-side-pane"), { attributes: true, attributeFilter: ["hidden"] });
+  new MutationObserver(() => ldSideSync()).observe($("plant-row"), { attributes: true, attributeFilter: ["data-left-pane"] });
   // Ancho del panel en Planta 3D: se arrastra su borde derecho.
   const grip = $("plant-left-grip");
   grip.addEventListener("pointerdown", (ev) => {
@@ -311,17 +309,23 @@ function wireLdSide() {
     const x0 = ev.clientX;
     const w0 = $("plant-left").getBoundingClientRect().width;
     grip.setPointerCapture(ev.pointerId);
-    const move = (e) => row.style.setProperty("--plant-left-w", `${Math.max(240, Math.min(row.clientWidth - 260, w0 + e.clientX - x0))}px`);
+    const move = (e) => row.style.setProperty("--plant-left-w", `${Math.max(220, Math.min(row.clientWidth - 260, w0 + e.clientX - x0))}px`);
     const up = () => {
       grip.removeEventListener("pointermove", move);
-      ldPref(LD_SIDE_W, Math.round($("plant-left").getBoundingClientRect().width));
+      const w = Math.round($("plant-left").getBoundingClientRect().width);
+      if (window.JwsimPlantPane?.leftPane?.() === "ladder") ldPref(LD_SIDE_W, w);
+      else window.JwsimPlantPane?.saveLeftWidth?.(w);
     };
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", up, { once: true });
   });
   grip.addEventListener("dblclick", () => {
-    $("plant-row").style.removeProperty("--plant-left-w");
-    ldPref(LD_SIDE_W, 0);
+    if (window.JwsimPlantPane?.leftPane?.() === "ladder") {
+      $("plant-row").style.setProperty("--plant-left-w", "460px");
+      ldPref(LD_SIDE_W, 0);
+    } else {
+      window.JwsimPlantPane?.resetLeftWidth?.();
+    }
   });
   document.addEventListener("keydown", (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "l" && ["schematic", "plant"].includes(document.body.dataset.tab) && ldProgramFile()) {

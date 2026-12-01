@@ -1213,6 +1213,7 @@
     renderWires();
     commitView();
     renderSide();
+    window.JwsimComponentTree?.refresh?.();
     // La ficha de la paleta avisa si la simulación impide agregar equipos.
     if (S.pal.shownRunning !== S.running) {
       renderPartInfo();
@@ -1289,7 +1290,8 @@
       const def = dev && S.defs.get(dev.type);
       if (dev && def) {
         const st = out(dev.id);
-        const dis = S.running ? "disabled" : "";
+        const locked = !!dev.locked;
+        const dis = S.running || locked ? "disabled" : "";
         // Cabecera: rótulo y tipo; debajo, categoría y bornes.
         const lay = symbolFor(dev).lay;
         const terms = def.terminals.filter((t) => !lay?.terms || t.id in lay.terms);
@@ -1299,6 +1301,7 @@
         const nWired = terms.filter((t) => ends.has(`${dev.id}.${t.id}`) || linked.has(t.id)).length;
         html += `<div class="insp-head" title="${esc(def.type)}@${esc(def.version)}"><b>${esc(dev.id)}</b><span>${esc(def.name)}</span></div>`;
         html += `<div class="insp-meta">${esc(def.category ?? "Otros")} · ${terms.length} bornes</div>`;
+        if (locked) html += `<div class="insp-lock-banner"><span>🔒 Bloqueado para edición</span><button class="small link" type="button" data-unlock="${esc(dev.id)}" ${S.running ? "disabled" : ""}>Desbloquear</button></div>`;
         // Fallas (G9): con la simulación en marcha, se inyectan y se quitan.
         const opts = dev.type === "jwsim/jwplc-basic" || !S.running || window.JwsimDiag?.active?.() ? [] : faultOptions(dev, def, st);
         let fh = "";
@@ -1785,6 +1788,7 @@
     const r = window.JwsimArrange.arrange(model, devs, S.spec.wiring, { mountDy });
     pushHistory();
     for (const d of S.spec.devices) {
+      if (d.locked) continue;
       const p = r.pos[d.id];
       if (p) Object.assign(d, { x: p.x, y: p.y });
     }
@@ -1890,7 +1894,10 @@
   function removeSelected() {
     if (S.running || !S.sel) return;
     if (S.sel.kind === "devices") {
-      const ids = S.sel.ids.filter((id) => devById(id)?.type !== "jwsim/jwplc-basic");
+      const ids = S.sel.ids.filter((id) => {
+        const d = devById(id);
+        return d && d.type !== "jwsim/jwplc-basic" && !d.locked;
+      });
       if (!ids.length) return;
       pushHistory();
       const drop = new Set(ids);
@@ -1901,6 +1908,7 @@
       changed();
       return;
     }
+    if (S.sel.kind === "device" && (devById(S.sel.id)?.type === "jwsim/jwplc-basic" || devById(S.sel.id)?.locked)) return;
     pushHistory();
     if (S.sel.kind === "wire") S.spec.wiring.splice(S.sel.id, 1);
     else if (S.sel.kind === "cable") {
@@ -2087,6 +2095,7 @@
     S.analyzeTimer = setTimeout(analyze, 120);
     window.JwsimStateDiag?.onSpec?.();
     window.Jwsim3D?.onSpec?.();
+    window.JwsimComponentTree?.refresh?.();
     window.updateIoDescriptions?.();
     render();
   }
@@ -2106,7 +2115,17 @@
 
   function cleanSpec() {
     return {
-      devices: S.spec.devices.map(({ id, type, version, params, x, y, mount, p3 }) => ({ id, type, ...(version ? { version } : {}), ...(params && Object.keys(params).length ? { params } : {}), x: x ?? 0, y: y ?? 0, ...(mount ? { mount } : {}), ...(p3 ? { p3 } : {}) })),
+      devices: S.spec.devices.map(({ id, type, version, params, x, y, mount, p3, locked }) => ({
+        id,
+        type,
+        ...(version ? { version } : {}),
+        ...(params && Object.keys(params).length ? { params } : {}),
+        x: x ?? 0,
+        y: y ?? 0,
+        ...(mount ? { mount } : {}),
+        ...(p3 ? { p3 } : {}),
+        ...(locked ? { locked: true } : {}),
+      })),
       wiring: S.spec.wiring.map(({ from, to, color, points, cable, ref }) => ({
         from,
         to,
@@ -2301,8 +2320,12 @@
         const selIds = selectedDeviceIds();
         const CS = window.JwsimCylinderSensors;
         if (selIds.length > 1) {
-          const selSet = new Set(selIds);
-          const items = selIds.map((id) => devById(id)).filter(Boolean).map((d) => ({ dev: d, x0: d.x ?? 0, y0: d.y ?? 0 }));
+          const items = selIds.map((id) => devById(id)).filter((d) => d && !d.locked).map((d) => ({ dev: d, x0: d.x ?? 0, y0: d.y ?? 0 }));
+          if (!items.length || dev.locked) {
+            render();
+            return;
+          }
+          const selSet = new Set(items.map((it) => it.dev.id));
           const guestItems = [];
           const cylGuestItems = [];
           for (const { dev: d } of items) {
@@ -2331,7 +2354,7 @@
             moved: false,
             snapshot: currentSnapshot(),
           };
-        } else {
+        } else if (!dev.locked) {
           const cylGuests = CS?.isValve(dev)
             ? CS.groupedSensorsForValve(S.spec.devices, dev.id).map((s) => ({ dev: s, x0: s.x ?? 0, y0: s.y ?? 0 }))
             : [];
@@ -2354,7 +2377,7 @@
             snapshot: currentSnapshot(),
           };
         }
-        svg.setPointerCapture(e.pointerId);
+        if (S.drag) svg.setPointerCapture(e.pointerId);
         render();
         return;
       }
@@ -2731,7 +2754,7 @@
       const el = e.target;
       if (el.dataset.devRename !== undefined && S.sel?.kind === "device") {
         const dev = devById(S.sel.id);
-        if (!dev || S.running) return;
+        if (!dev || S.running || dev.locked) return;
         const res = renameDevice(dev, el.value);
         if (!res.ok) {
           const err = $("cyl-id-err");
@@ -2746,6 +2769,7 @@
       const id = el.dataset.param;
       if (!id || S.sel?.kind !== "device") return;
       const dev = devById(S.sel.id);
+      if (dev?.locked) return;
       if (id === "label") {
         const v = String(el.value ?? "").trim();
         pushHistory();
@@ -2762,9 +2786,15 @@
       setParam(dev, id, p.type === "boolean" ? el.checked : p.type === "number" ? Number(el.value) : el.value);
     });
     $("scene-inspector").addEventListener("click", (e) => {
+      const un = e.target.closest("[data-unlock]");
+      if (un && !un.disabled) {
+        Scene.setLocked("device", un.dataset.unlock, false);
+        return;
+      }
       const b = e.target.closest("[data-preset]");
       if (!b || b.disabled || S.sel?.kind !== "device") return;
       const dev = devById(S.sel.id);
+      if (dev?.locked) return;
       const def = S.defs.get(dev.type);
       const pr = def.presets?.find((x) => x.id === b.dataset.preset);
       if (pr) applyPreset(dev, def, pr);
@@ -3176,7 +3206,7 @@
     box.innerHTML = [...groups]
       .map(
         ([cat, list]) =>
-          `<div class="palette-cat" data-cat="${esc(cat)}">${esc(cat)}</div><div class="palette-grid" data-cat="${esc(cat)}">` +
+          `<div class="palette-cat" data-cat="${esc(cat)}"><i class="ctree-dot" style="background:${window.JwsimComponentIcons?.catColor?.(cat) ?? "#94a3b8"}"></i>${esc(cat)}</div><div class="palette-grid" data-cat="${esc(cat)}">` +
           list
             .map(
               (d) =>
@@ -3495,9 +3525,63 @@
     },
     // Quita un equipo (y sus cables), como Supr en el esquema.
     removeDevice(id) {
-      if (S.running || !devById(id) || devById(id).type === "jwsim/jwplc-basic") return false;
+      const dev = devById(id);
+      if (S.running || !dev || dev.type === "jwsim/jwplc-basic" || dev.locked) return false;
       S.sel = { kind: "device", id };
       removeSelected();
+      return true;
+    },
+    deviceInfo: (type) => {
+      const d = S.defs.get(type);
+      return d ? { name: d.name ?? type, category: d.category ?? "Otros" } : null;
+    },
+    selection: () => S.sel,
+    selectAndFocus(id, { edit = false } = {}) {
+      const dev = devById(id);
+      if (!dev) return false;
+      S.sel = { kind: "device", id };
+      const sym = symbolFor(dev);
+      if (S.view === "scene") {
+        focusOn((dev.x ?? 0) + (sym?.w ?? 0) / 2, (dev.y ?? 0) + (sym?.h ?? 0) / 2);
+        const hLayer = $("scene-handles");
+        if (hLayer && sym) {
+          hLayer.querySelector(".scene-ping")?.remove();
+          const r = document.createElementNS(NS, "rect");
+          r.setAttribute("class", "scene-ping");
+          r.setAttribute("x", String((dev.x ?? 0) - 6));
+          r.setAttribute("y", String((dev.y ?? 0) - 6));
+          r.setAttribute("width", String(sym.w + 12));
+          r.setAttribute("height", String(sym.h + 12));
+          r.setAttribute("rx", "6");
+          hLayer.appendChild(r);
+          clearTimeout(S.pingTimer);
+          S.pingTimer = setTimeout(() => r.remove(), 2600);
+        }
+      }
+      if (edit) window.JwsimScenePane?.openProps?.();
+      render();
+      return true;
+    },
+    setLocked(kind, id, on) {
+      if (S.running) return false;
+      const val = !!on;
+      if (kind === "piece") {
+        const pcs = S.spec.plant3d?.pieces;
+        if (!pcs?.some((p) => p.id === id)) return false;
+        pushHistory();
+        S.spec.plant3d = {
+          ...(S.spec.plant3d ?? {}),
+          pieces: pcs.map((p) => (p.id === id ? (val ? { ...p, locked: true } : (({ locked: _l, ...rest }) => rest)(p)) : p)),
+        };
+        changed();
+        return true;
+      }
+      const dev = devById(id);
+      if (!dev) return false;
+      pushHistory();
+      if (val) dev.locked = true;
+      else delete dev.locked;
+      changed();
       return true;
     },
     isRunning: () => S.running,
