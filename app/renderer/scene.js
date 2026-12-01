@@ -58,6 +58,18 @@
     keepPane: false,
     groupExclude: new Set(), // hilos desmarcados al agrupar en un cable multipolar
   };
+  // «Sin guardar» de la escena: al cambiar, avisa a la interfaz (título, botón
+  // Guardar y diálogo al cerrar o abrir otro proyecto).
+  let dirtyFlag = false;
+  Object.defineProperty(S, "dirty", {
+    get: () => dirtyFlag,
+    set(v) {
+      v = !!v;
+      if (v === dirtyFlag) return;
+      dirtyFlag = v;
+      window.dispatchEvent(new CustomEvent("jwsim:scenedirty", { detail: v }));
+    },
+  });
 
   // ------------------------------------------------------------ símbolos
   // Cada símbolo: tamaño, posición de los bornes y cuerpo según el estado.
@@ -2144,7 +2156,12 @@
   function plant3dOf() {
     const p = S.spec.plant3d;
     if (!p) return null;
-    const out = { ...(p.grid && p.grid !== 0.5 ? { grid: p.grid } : {}), ...(p.panel ? { panel: p.panel } : {}), ...(p.pieces?.length ? { pieces: p.pieces } : {}) };
+    const out = {
+      ...(p.grid && p.grid !== 0.5 ? { grid: p.grid } : {}),
+      ...(p.panel ? { panel: p.panel } : {}),
+      ...(p.pneuBoards?.length ? { pneuBoards: p.pneuBoards } : {}),
+      ...(p.pieces?.length ? { pieces: p.pieces } : {}),
+    };
     return Object.keys(out).length ? out : null;
   }
 
@@ -3496,11 +3513,14 @@
     // null lo devuelve al acomodo automático. Ctrl+Z deshace.
     place3d(id, p3) {
       if (S.running) return false;
-      const dev = devById(id);
-      if (!dev) return false;
+      const ids = Array.isArray(id) ? id : [id];
+      const devs = ids.map(devById).filter(Boolean);
+      if (!devs.length) return false;
       pushHistory();
-      if (p3) dev.p3 = { x: p3.x, z: p3.z, ...(p3.r ? { r: p3.r } : {}) };
-      else delete dev.p3;
+      for (const dev of devs) {
+        if (p3) dev.p3 = { x: p3.x, z: p3.z, ...(p3.r ? { r: p3.r } : {}) };
+        else delete dev.p3;
+      }
       changed();
       return true;
     },
@@ -3519,7 +3539,10 @@
       if (S.running) return false;
       pushHistory();
       for (const d of S.spec.devices) delete d.p3;
-      if (S.spec.plant3d) delete S.spec.plant3d.panel;
+      if (S.spec.plant3d) {
+        delete S.spec.plant3d.panel;
+        delete S.spec.plant3d.pneuBoards;
+      }
       changed();
       return true;
     },

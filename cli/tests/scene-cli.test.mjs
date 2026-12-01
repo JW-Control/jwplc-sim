@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+import { collectTestWarnings } from "../lib/test.mjs";
 
 const CLI = resolve("cli/jwsim-cli.mjs");
 const runCli = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
@@ -106,4 +108,59 @@ test("scene normalize y scene build aceptan archivos JSON con BOM UTF-8 de Power
   const r = runCli("scene", "normalize", bomFile, "-o", out, "--json");
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).ok, true);
+});
+
+test("scene build --ino copia un firmware existente (sin BOM) a sketch_file y rechaza ruta faltante", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jwsim-scene-ino-"));
+  const raw = join(dir, "borrador.json");
+  const srcIno = join(dir, "mi_logica.ino");
+  writeFileSync(
+    raw,
+    JSON.stringify({
+      name: "ConInoExterno",
+      scene: {
+        devices: [{ type: "power-24vdc" }, { type: "lamp" }],
+        wiring: ["PS1.+V1 -> H1.X1", "H1.X2 -> PS1.-V1"],
+      },
+    }),
+  );
+  writeFileSync(srcIno, "\uFEFFvoid setup() {}\nvoid loop() { digitalWrite(Q0_0, HIGH); }\n", "utf8");
+
+  const outDir = join(dir, "out");
+  const okRes = runCli("scene", "build", raw, "--out", outDir, "--ino", srcIno, "--strict", "--json");
+  assert.equal(okRes.status, 0, okRes.stderr + okRes.stdout);
+  const built = JSON.parse(okRes.stdout);
+  assert.equal(built.ok, true);
+  assert.equal(built.copied_ino, true);
+  assert.equal(built.created_ino, false);
+  const copied = readFileSync(built.sketch_file, "utf8");
+  assert.ok(!copied.startsWith("\uFEFF"));
+  assert.match(copied, /digitalWrite\(Q0_0, HIGH\)/);
+
+  const badRes = runCli("scene", "build", raw, "--out", outDir, "--ino", join(dir, "no_existe.ino"), "--json");
+  assert.equal(badRes.status, 2);
+});
+
+test("collectTestWarnings detecta loop() vacío y press temprano (< 500 ms) sin falsos positivos", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jwsim-test-warn-"));
+  const emptySketch = join(dir, "vacio");
+  mkdirSync(emptySketch, { recursive: true });
+  writeFileSync(join(emptySketch, "vacio.ino"), "// plantilla\nvoid setup() {\n}\nvoid loop() {\n  // todo\n}\n", "utf8");
+
+  const earlyWarnings = collectTestWarnings(
+    { scene: { devices: [], wiring: [] }, runs: [{ actions: [{ at_ms: 250, device: "S1", action: "press", value: true }] }] },
+    emptySketch,
+  );
+  assert.equal(earlyWarnings.length, 2);
+  assert.match(earlyWarnings[0], /loop\(\) vacío/);
+  assert.match(earlyWarnings[1], /S1@250 ms/);
+
+  const realSketch = join(dir, "real");
+  mkdirSync(realSketch, { recursive: true });
+  writeFileSync(join(realSketch, "real.ino"), "void setup() {}\nvoid loop() { digitalWrite(Q0_0, digitalRead(I0_0)); }\n", "utf8");
+  const cleanWarnings = collectTestWarnings(
+    { scene: { devices: [], wiring: [] }, runs: [{ actions: [{ at_ms: 1000, device: "S1", action: "press", value: true }] }] },
+    realSketch,
+  );
+  assert.deepEqual(cleanWarnings, []);
 });

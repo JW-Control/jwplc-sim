@@ -66,6 +66,10 @@ contextBridge.exposeInMainWorld("jwsim", {
   save: (sketch) => ipcRenderer.invoke("sketch:save", sketch),
   // Inicio y nuevo proyecto (Arduino u OpenPLC con el OpenPLC Editor).
   startScreen: () => ipcRenderer.invoke("app:startScreen"),
+  // Cambios sin guardar: aviso al cerrar la ventana.
+  unsavedPrompt: () => ipcRenderer.invoke("app:unsavedPrompt"),
+  closeConfirm: () => ipcRenderer.invoke("app:closeConfirm"),
+  onCloseRequest: on("app:closeRequest"),
   openplcStatus: () => ipcRenderer.invoke("openplc:status"),
   openplcChoose: () => ipcRenderer.invoke("openplc:choose"),
   openplcOpenInEditor: (dir) => ipcRenderer.invoke("openplc:openInEditor", dir),

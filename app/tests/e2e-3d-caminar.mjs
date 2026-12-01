@@ -50,13 +50,13 @@ const until = async (fn, ms) => {
 const shot = (name) => win.locator("#view3d").screenshot({ path: join(OUT, `${name}.png`) });
 
 try {
-  // Sin edificio no hay botón.
+  // El botón «Caminar» también aparece en plantas sin edificio (como montacargas o neumática).
   await t(() => window.jwsimTest.pickArch("02-montacargas"));
   await sleep(2000);
   await t(() => window.jwsimTest.scene.view("3d"));
   await until(() => t(() => !!window.Jwsim3D?.panelAt?.()), 8000);
-  await sleep(500);
-  const sinBoton = await t(() => document.getElementById("view3d-walk")?.hidden !== false);
+  await until(() => t(() => document.getElementById("view3d-walk")?.hidden === false), 4000);
+  const sinEdificio = await t(() => document.getElementById("view3d-walk")?.hidden === false);
 
   await t(() => window.jwsimTest.pickArch("01-bombeo-edificio"));
   await sleep(2000);
@@ -75,7 +75,7 @@ try {
     return out;
   });
   criteria.SIN_TRASLAPE = { pass: solapes.length === 0, detail: solapes.length ? solapes.join(", ") : "botones sin traslape" };
-  criteria.BOTON = { pass: sinBoton && conBoton, detail: `montacargas ${sinBoton ? "sin" : "con"} botón · bombeo ${conBoton ? "con" : "sin"} botón` };
+  criteria.BOTON = { pass: sinEdificio && conBoton, detail: `montacargas ${sinEdificio ? "con" : "sin"} botón · bombeo ${conBoton ? "con" : "sin"} botón` };
   await shot("00-orbita");
   const orbita = await t(() => window.Jwsim3D.cameraPos?.() ?? null);
 
@@ -131,7 +131,7 @@ try {
     return { d0, dOut, dIn };
   });
   criteria.RUEDA = {
-    pass: rueda.d0 === 0 && rueda.dOut > 3 && rueda.dIn === 0,
+    pass: rueda.d0 === 0 && rueda.dOut > 1.5 && rueda.dOut <= 2.4 && rueda.dIn === 0,
     detail: `dist ${rueda.d0} → ${rueda.dOut.toFixed(2)} m → ${rueda.dIn}`,
   };
 

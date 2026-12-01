@@ -605,6 +605,7 @@
   function close() {
     if (st.busy) return;
     el().hidden = true;
+    if (!current()) window.ensureBlankSketch?.();
   }
 
   async function next() {
@@ -616,6 +617,7 @@
       if (st.step === 2) setTimeout(() => $("start-name")?.focus(), 0);
       return;
     }
+    if (!(await window.guardUnsaved?.("crear un proyecto nuevo"))) return;
     st.busy = true;
     st.error = "";
     render();
@@ -623,12 +625,14 @@
       if (st.kind === "arduino") {
         const sketch = await api.createArduino(st.name, st.parent);
         window.loadSketch(sketch);
+        window.JwsimScene?.load?.({});
         st.busy = false;
         close();
         return;
       }
       const sketch = await api.createOpenPlc({ name: st.name, parent: st.parent, language: st.language, interval: st.interval });
       window.loadSketch(sketch);
+      window.JwsimScene?.load?.({});
       st.busy = false;
       close();
       window.consoleWrite?.(`[jwsim] proyecto OpenPLC «${sketch.name}» creado en ${sketch.dir}\n`, "sys");
@@ -653,7 +657,9 @@
     const r = recents()[i];
     if (!r) return;
     try {
-      window.loadSketch(r.kind === "openplc" ? await api.openPlcProject(r.dir) : await api.openDir(r.dir));
+      const sketch = r.kind === "openplc" ? await api.openPlcProject(r.dir) : await api.openDir(r.dir);
+      if (!(await window.guardUnsaved?.("abrir el proyecto reciente"))) return;
+      window.loadSketch(sketch);
       close();
     } catch (err) {
       store.set(RECENT_KEY, recents().filter((x) => x.dir !== r.dir));
@@ -714,6 +720,7 @@
       close();
       // Con práctica evaluada se abre su banco; se da por hecha al cumplir los objetivos.
       if (hit.item.lesson.graded) return window.openLessonById?.(hit.item.id, b.dataset.lang);
+      if (!(await window.guardUnsaved?.("abrir la lección"))) return;
       try {
         window.loadSketch(await api.openExample(hit.item.lesson.dir));
         window.showLessonGuide?.(hit.item.lesson);
@@ -754,6 +761,7 @@
       render();
     } else if (act === "example") {
       close();
+      if (!(await window.guardUnsaved?.("abrir el ejemplo"))) return;
       try {
         window.loadSketch(await api.openExample(b.dataset.dir));
       } catch (err) {
@@ -770,7 +778,7 @@
     else if (act === "open") {
       close();
       const s = await api.openDialog();
-      if (s) window.loadSketch(s);
+      if (s && (await window.guardUnsaved?.("abrir otro código"))) window.loadSketch(s);
     } else if (act === "openJwsim") {
       close();
       window.openProject?.();
@@ -830,12 +838,17 @@
     close,
     /** app.js al terminar de arrancar: la pantalla Proyectos, salvo si vino un proyecto del editor. */
     async onReady({ openedFromEditor }) {
+      let shown = false;
       try {
-        if (!openedFromEditor && store.get(SHOW_KEY, true) && (await api.startScreen())) open("home");
+        if (!openedFromEditor && store.get(SHOW_KEY, true) && (await api.startScreen())) {
+          open("home");
+          shown = true;
+        }
       } finally {
         // Ya se decidió qué se ve primero: se muestra la ventana (theme-init.js).
         document.documentElement.classList.remove("booting");
       }
+      return shown;
     },
     state: () => ({ ...st, hidden: el().hidden }),
   };

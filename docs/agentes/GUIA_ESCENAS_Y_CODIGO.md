@@ -177,7 +177,13 @@ void loop() {
   bool c0 = digitalRead(FC_C0), c1 = digitalRead(FC_C1);
 
   if (paro) {
-    cambiarPaso(REPOSO);
+    // En válvulas biestables (solenoid-valve-2), apagar bobinas deja el cilindro
+    // quieto; si debe volver a origen al pulsar Paro, pasa por PASO_RETORNO.
+    if (a0 && b0 && c0) {
+      if (paso != REPOSO) cambiarPaso(REPOSO);
+    } else if (paso != PASO_RETORNO) {
+      cambiarPaso(PASO_RETORNO);
+    }
   } else {
     switch (paso) {
       case REPOSO:
@@ -225,7 +231,7 @@ Para verificar que el `.ino` compila y que los cilindros realmente hacen la secu
 node cli/jwsim-cli.mjs test <ruta/prueba.jwtest.json> --json
 ```
 
-Ejemplo de `prueba.jwtest.json` que pulsa `S1` (`press`) entre `t = 200 ms` y `350 ms` y comprueba cada etapa de `A+ B+ A- C+`:
+Ejemplo de `prueba.jwtest.json` (usando la carpeta de `sketch_file` y el `.jwsim` de `project_file`) que pulsa `S1` (`press`) entre `t = 1000 ms` y `1150 ms` (fuera de la inicialización de periféricos previa al primer `loop()`) y comprueba cada etapa de `A+ B+ A- C+` con márgenes de `100–200 ms` dentro de cada meseta (por defecto `strokeMs = 500`, `returnMs = 400` y los finales de carrera se activan cerca del extremo del émbolo, ~`400 ms` al salir y ~`320 ms` al volver):
 
 ```json
 {
@@ -233,19 +239,18 @@ Ejemplo de `prueba.jwtest.json` que pulsa `S1` (`press`) entre `t = 200 ms` y `3
   "scene": "./sec_neumatica.jwsim",
   "until_ms": 5000,
   "actions": [
-    { "at_ms": 200, "device": "S1", "action": "press", "value": true },
-    { "at_ms": 350, "device": "S1", "action": "press", "value": false }
+    { "at_ms": 1000, "device": "S1", "action": "press", "value": true },
+    { "at_ms": 1150, "device": "S1", "action": "press", "value": false }
   ],
   "expect": {
     "scene": {
       "faults": [],
       "state": [
-        { "at_ms": 100,  "A0.actuated": true, "B0.actuated": true, "C0.actuated": true },
-        { "at_ms": 800,  "A1.actuated": true },
-        { "at_ms": 1400, "A1.actuated": true, "B1.actuated": true },
-        { "at_ms": 1950, "A0.actuated": true, "B1.actuated": true },
-        { "at_ms": 2550, "A0.actuated": true, "B1.actuated": true, "C1.actuated": true },
-        { "at_ms": 4000, "A0.actuated": true, "B0.actuated": true, "C0.actuated": true }
+        { "at_ms": 500,  "A0.actuated": true, "B0.actuated": true, "C0.actuated": true },
+        { "at_ms": 1650, "A1.actuated": true },
+        { "at_ms": 2350, "A0.actuated": true, "B1.actuated": true },
+        { "at_ms": 2680, "A0.actuated": true, "B1.actuated": true, "C1.actuated": true },
+        { "at_ms": 3500, "A0.actuated": true, "B0.actuated": true, "C0.actuated": true }
       ]
     }
   }
@@ -279,6 +284,7 @@ Sin coordenadas 3D explícitas, la Planta 3D acomoda automáticamente los equipo
 
 - **Posición 3D de un equipo (`device.p3`):** agrega `"p3": { "x": <metros>, "z": <metros>, "r": 0 | 90 | 180 | 270 }` sobre la rejilla del piso (`plant3d.grid`: `0.5` o `0.25` m).
 - **Tablero y puerta en 3D (`scene.plant3d.panel`):** admite `{ "x": <m>, "z": <m>, "r": 0|90|180|270, "grid": 0.05|0.025, "size": [ancho_m, alto_m], "layout": { "<id>": [x_m, y_m] }, "door": { "<id>": [cx_m, cy_m] } }` (`x/z` opcionales).
+- **Bancos neumáticos en 3D (`scene.plant3d.pneuBoards`):** arreglo opcional de paneles ranurados compartidos para cilindros (`solenoid-valve` / `solenoid-valve-2`), en múltiplos de `2,5 cm` (`0,025 m`): `{ "id": "BN1", "x": <m>, "z": <m>, "r": 0|90|180|270, "grid": 0.05|0.025, "size": [ancho_m, alto_m], "layout": { "Y1": [lx_m, ly_m], ... } }` (`ancho`: `1,0..4,5 m`, `alto`: `0,4..1,6 m`; cada cilindro ocupa ~`0,85 × 0,25 m`, con `lx >= 0,05` y `ly >= 0,20` desde la base del panel). Sin `pneuBoards`, los cilindros se agrupan automáticamente de a 2 o 3 en horizontal (4 → 2+2).
 - **Piezas de ambiente sin E/S (`scene.plant3d.pieces`):** arreglo de `{ "id": "<id>", "kind": "<tipo>", "x": <m>, "z": <m>, "r": 0|90|180|270, "params": { ... } }`. Tipos válidos: `plataforma`, `escalera`, `baranda`, `cerco`, `poste`, `franja`, `paso`, `piso`, `caja`, `pallet`.
 - **Transporte encadenado en 3D:** `feeder` (`AL`) → `conveyor` / `conveyor-physics` (`CV`, con `params.desde: "AL1"` y `params.motor: "M1.speed"`) → `bin` (`CJ`, con `params.desde: "CV1"`). Las cintas también aceptan `tope` / `desviador` acoplados a una electroválvula y `CV1.desviadas` para desviar piezas a otra cinta o caja.
 - **Robótica (`kuka-kr60` `R`):** robot de 6 ejes controlable por Ethernet (`KUKAVARPROXY`, TCP 7000) o por sus bornes digitales (`MOVE_ENABLE`, `DRIVES_ON`, `CONF_MESS`, `EXT_START`, `PGNO1..3`, etc.). Si ocurre colisión (falla 7), requiere flanco en `CONF_MESS` (*Acusar*) para rearmarse.

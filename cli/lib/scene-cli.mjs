@@ -3,7 +3,7 @@
 // @ts-check
 // Despacho del subcomando `jwsim-cli scene …` (PROPUESTA_AGENTES_JSON.md §4.6).
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { normalizeProject } from "./scene-normalize.mjs";
@@ -137,10 +137,20 @@ export async function runSceneCommand({ opts, CliError, EXIT, emit }) {
   }
 
   if (sub === "build") {
-    if (!arg || !opts.outDir) throw new CliError(EXIT.USAGE, "uso: scene build <entrada.json> --out <dir> [--create-ino] [--strict] [--json]");
+    if (!arg || !opts.outDir) throw new CliError(EXIT.USAGE, "uso: scene build <entrada.json> --out <dir> [--create-ino] [--ino <archivo.ino>] [--strict] [--json]");
+    let inoSource = null;
+    if (opts.ino) {
+      inoSource = resolve(opts.ino);
+      if (!existsSync(inoSource) || !statSync(inoSource).isFile()) {
+        throw new CliError(EXIT.USAGE, `no existe el archivo .ino "${opts.ino}"`);
+      }
+    }
     const raw = readJsonFile(arg, CliError, EXIT);
     const rawName = raw.name ?? basename(arg).replace(/\.(jwsim|json)$/i, "");
     const project = normalizeProject(raw, { baseName: rawName });
+    if (inoSource && !(project.program?.kind === "arduino" && project.program.sketch)) {
+      throw new CliError(EXIT.USAGE, "el proyecto no usa un sketch Arduino (.ino)");
+    }
     const validation = validateSceneProject(project, { strict: !!opts.strict });
     if (!validation.ok) {
       if (!opts.json) printValidationText(validation);
@@ -155,16 +165,24 @@ export async function runSceneCommand({ opts, CliError, EXIT, emit }) {
 
     let sketchFile = null;
     let createdIno = false;
+    let copiedIno = false;
     if (project.program?.kind === "arduino" && project.program.sketch) {
       sketchFile = resolve(outDir, project.program.sketch);
-      if (opts.createIno && !existsSync(sketchFile)) {
+      if (inoSource) {
+        if (inoSource !== sketchFile) {
+          mkdirSync(dirname(sketchFile), { recursive: true });
+          writeFileSync(sketchFile, readFileSync(inoSource, "utf8").replace(/^\uFEFF/, ""), "utf8");
+          copiedIno = true;
+        }
+      } else if (opts.createIno && !existsSync(sketchFile)) {
         mkdirSync(dirname(sketchFile), { recursive: true });
         writeFileSync(sketchFile, STARTER_INO, { encoding: "utf8", flag: "wx" });
         createdIno = true;
       }
     }
     if (!opts.json) {
-      console.log(`[jwsim-cli] proyecto generado: ${projectFile}${createdIno ? ` (creado ${sketchFile})` : ""}`);
+      const note = copiedIno ? ` (copiado ${sketchFile})` : createdIno ? ` (creado ${sketchFile})` : "";
+      console.log(`[jwsim-cli] proyecto generado: ${projectFile}${note}`);
     }
     emit({
       ok: true,
@@ -172,6 +190,7 @@ export async function runSceneCommand({ opts, CliError, EXIT, emit }) {
       project_file: projectFile,
       sketch_file: sketchFile,
       created_ino: createdIno,
+      copied_ino: copiedIno,
       validation,
     });
     return EXIT.OK;

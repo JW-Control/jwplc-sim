@@ -200,15 +200,15 @@ function beacon() {
   g.userData.lamp = lamp;
   return g;
 }
-/** Sensor magnético montado en la ranura del cilindro, con su LED. */
+/** Sensor magnético montado en la ranura del cilindro, con su LED (medidas en múltiplos de 2,5 cm). */
 function slotSensor() {
   const g = new THREE.Group();
-  const bodyS = box(0.12, 0.035, 0.04, mat(0x1f2328));
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), mat(COL.off, { emissive: 0x000000 }));
-  lamp.position.set(0.04, 0.025, 0);
-  const cable = cyl(0.008, 0.25, mat(0x2a2e33), 8);
+  const bodyS = box(0.05, 0.025, 0.025, mat(0x1f2328));
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), mat(COL.off, { emissive: 0x000000 }));
+  lamp.position.set(0.015, 0.014, 0);
+  const cable = cyl(0.005, 0.15, mat(0x2a2e33), 8);
   cable.rotation.z = Math.PI / 2;
-  cable.position.set(-0.17, 0, 0);
+  cable.position.set(-0.1, 0, 0);
   g.add(bodyS, lamp, cable);
   g.userData.lamp = lamp;
   return g;
@@ -886,110 +886,136 @@ function buildDoor(p) {
   return { group: g, panel, ray, person, A, size: [2 * A, 1] };
 }
 
-// Cilindro de doble efecto sobre un panel ranurado de aluminio, como en los
-// módulos didácticos de electroneumática: tapas oscuras, tubo de acero,
-// vástago cromado con cabeza redondeada y conectores azules.
-const CYL = { y: 1.0, z: 0.1, capR: 0.075, tubeR: 0.06, rear: 0.06, front: 0.74, S: 0.5, rodOut: 0.1, headR: 0.045, K: 1.8 };
-function buildCylinder(p) {
-  const { y, z, S } = CYL;
+// Cilindro de doble efecto ISO 15552 (Ø 50 mm, carrera 300 mm) sobre panel
+// ranurado de aluminio tipo Learnline (1,10 × 0,70 m para 1 cilindro, o
+// banco compartido personalizable en ancho/alto y posición de cada cilindro).
+// Todas las medidas principales son múltiplos de 2,5 cm (0,025 m).
+const CYL_SLOT = 1.0;
+const CYL_BOX = { w: 0.85, h: 0.25, yOff: 0.175 }; // envolvente del cilindro + sensores (desde [lx, ly])
+const CYL = { y: 1.15, z: 0.075, capSize: 0.075, capLen: 0.05, tubeR: 0.025, rear: 0.15, front: 0.6, S: 0.3, rodOut: 0.05, headR: 0.025 };
+function buildCylinder(_p, _spec, count = 1, boardCfg = null) {
+  const { y, z, S, capSize, capLen, tubeR, rear, front } = CYL;
   const g = new THREE.Group();
-  // El cilindro, sus sensores y finales van en un grupo propio a escala K
-  // (medidas de arriba en su sistema), con el eje a 1,1 m del piso.
-  const c = new THREE.Group();
-  c.scale.setScalar(CYL.K);
-  c.position.y = 1.1 - CYL.K * y;
   const alu = mat(0xc9ced5, { metalness: 0.3, roughness: 0.45 });
   const dark = mat(0x23272d, { roughness: 0.5 });
   const blue = mat(0x3a5f8f, { roughness: 0.45 });
   const steel = mat(0xd5dbe1, { metalness: 0.35, roughness: 0.3 });
   const chrome = mat(0xf2f4f6, { metalness: 0.45, roughness: 0.15 });
-  // Panel ranurado (cubre el hueco hasta el equipo vecino) y su pie.
-  const PW = 3.8; // ancho del panel: cubre el equipo (2,6 m) y el hueco al vecino
-  const panel = box(PW, 1.3, 0.03, alu);
-  panel.position.set(1.3, 0.95, -0.04);
+  const n = Math.max(1, Math.round(count));
+  const sz = Array.isArray(boardCfg?.size) ? boardCfg.size : null;
+  const PW = sz ? Math.max(1.0, Math.min(4.5, q25(Number(sz[0]) || n * CYL_SLOT + 0.1))) : n * CYL_SLOT + 0.1;
+  const PH = sz ? Math.max(0.4, Math.min(1.6, q25(Number(sz[1]) || 0.7))) : 0.7;
+  const yBottom = Math.max(0.25, q25(1.45 - PH));
+  const yTop = yBottom + PH;
+  const panel = box(PW, PH, 0.025, alu);
+  panel.position.set(PW / 2, yBottom + PH / 2, -0.025);
   g.add(panel);
-  for (let i = 0; i < 12; i++) {
-    const slot = box(PW, 0.012, 0.01, mat(0x8a929c));
-    slot.position.set(1.3, 0.36 + i * 0.1, -0.02);
+  for (let sy = yBottom + 0.05; sy <= yTop - 0.05 + 1e-6; sy += 0.1) {
+    const slot = box(PW - 0.1, 0.0125, 0.006, mat(0x8a929c));
+    slot.position.set(PW / 2, +sy.toFixed(4), -0.011);
     g.add(slot);
   }
-  const foot = box(PW, 0.08, 0.5, alu);
-  foot.position.set(1.3, 0.04, 0.1);
-  g.add(foot, c);
-  // Soportes con perilla azul de fijación rápida.
-  for (const x of [0.03, 0.71]) {
-    const brk = box(0.07, 0.1, 0.12, dark);
-    brk.position.set(x, y - 0.07, z - 0.04);
-    const knob = cyl(0.028, 0.03, blue, 16);
-    knob.rotation.x = Math.PI / 2;
-    knob.position.set(x, y - 0.12, z + 0.035);
-    c.add(brk, knob);
+  for (const px of [0.025, PW - 0.025]) {
+    const post = box(0.05, yTop, 0.05, alu);
+    post.position.set(px, yTop / 2, -0.025);
+    const foot = box(0.05, 0.05, 0.45, alu);
+    foot.position.set(px, 0.025, 0.05);
+    g.add(post, foot);
   }
-  // Tapas, tubo y conectores de aire.
-  const capA = cyl(CYL.capR, CYL.rear, dark, 32);
-  capA.rotation.z = Math.PI / 2;
-  capA.position.set(CYL.rear / 2, y, z);
-  const tube = cyl(CYL.tubeR, CYL.front - CYL.rear - 0.06, steel, 32);
-  tube.rotation.z = Math.PI / 2;
-  tube.position.set((CYL.rear + CYL.front - 0.06) / 2, y, z);
-  const capB = cyl(CYL.capR, 0.06, dark, 32);
-  capB.rotation.z = Math.PI / 2;
-  capB.position.set(CYL.front - 0.03, y, z);
-  const neck = cyl(0.035, 0.03, dark, 24);
-  neck.rotation.z = Math.PI / 2;
-  neck.position.set(CYL.front + 0.015, y, z);
-  c.add(capA, tube, capB, neck);
-  for (const x of [CYL.rear / 2, CYL.front - 0.03]) {
-    const fit = cyl(0.014, 0.05, blue, 12);
-    fit.position.set(x, y + CYL.capR + 0.02, z);
-    c.add(fit);
+  const midCount = Math.max(0, Math.floor((PW - 0.5) / 1.5));
+  for (let m = 1; m <= midCount; m++) {
+    const mx = q25((m * PW) / (midCount + 1));
+    const midPost = box(0.05, yTop, 0.025, alu);
+    midPost.position.set(mx, yTop / 2, -0.05);
+    g.add(midPost);
   }
-  // Vástago cromado (se escala con la carrera) y cabeza redondeada.
-  const rod = cyl(0.018, 1, chrome, 20);
-  rod.rotation.z = Math.PI / 2;
-  const tip = new THREE.Group();
-  const nut = cyl(0.03, 0.03, steel, 6);
-  nut.rotation.z = Math.PI / 2;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(CYL.headR, 24, 16), chrome);
-  head.position.x = 0.03;
-  tip.add(nut, head);
-  c.add(rod, tip);
-  return { group: g, cyl: c, rod, tip, S, size: [2.6, 0.4] };
+  const beam = box(PW - 0.1, 0.05, 0.05, alu);
+  beam.position.set(PW / 2, 0.025, -0.025);
+  g.add(beam);
+  const tubeLen = front - rear - 2 * capLen;
+  const slots = [];
+  for (let i = 0; i < n; i++) {
+    const c = new THREE.Group();
+    const pos = boardCfg?.coords?.[i];
+    const lx = pos ? Math.max(0.05, Math.min(PW - CYL_BOX.w - 0.05, q25(Number(pos[0]) || 0.15))) : 0.15 + i * CYL_SLOT;
+    const ly = pos ? Math.max(0.2, Math.min(PH - 0.075, q25(Number(pos[1]) || 0.4))) : Math.min(PH - 0.075, 0.4);
+    c.position.set(lx - rear, yBottom + ly - y, 0);
+    g.add(c);
+    // Soportes con perilla azul de fijación rápida al panel ranurado.
+    for (const x of [rear + capLen / 2, front - capLen / 2]) {
+      const brk = box(0.05, 0.075, 0.075, dark);
+      brk.position.set(x, y - 0.05, z - 0.05);
+      const knob = cyl(0.025, 0.025, blue, 16);
+      knob.rotation.x = Math.PI / 2;
+      knob.position.set(x, y - 0.075, z);
+      c.add(brk, knob);
+    }
+    // Tapas cuadradas ISO 15552, tubo de aluminio/acero y conectores azules.
+    const capA = box(capLen, capSize, capSize, dark);
+    capA.position.set(rear + capLen / 2, y, z);
+    const tube = cyl(tubeR, tubeLen, steel, 32);
+    tube.rotation.z = Math.PI / 2;
+    tube.position.set(rear + capLen + tubeLen / 2, y, z);
+    const capB = box(capLen, capSize, capSize, dark);
+    capB.position.set(front - capLen / 2, y, z);
+    const neck = cyl(0.025, 0.025, dark, 24);
+    neck.rotation.z = Math.PI / 2;
+    neck.position.set(front + 0.0125, y, z);
+    c.add(capA, tube, capB, neck);
+    for (const x of [rear + capLen / 2, front - capLen / 2]) {
+      const fit = cyl(0.0125, 0.025, blue, 12);
+      fit.position.set(x, y + capSize / 2 + 0.0125, z);
+      c.add(fit);
+    }
+    // Vástago cromado (Ø 2,5 cm, se escala con la carrera) y cabeza redondeada.
+    const rod = cyl(0.0125, 1, chrome, 20);
+    rod.rotation.z = Math.PI / 2;
+    const tip = new THREE.Group();
+    const nut = cyl(0.025, 0.025, steel, 6);
+    nut.rotation.z = Math.PI / 2;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(CYL.headR, 24, 16), chrome);
+    head.position.x = 0.025;
+    tip.add(nut, head);
+    c.add(rod, tip);
+    slots.push({ cyl: c, rod, tip, lx, ly, slotX: lx - rear });
+  }
+  return { group: g, slots, w: PW, h: PH, yBottom, yTop, cyl: slots[0].cyl, rod: slots[0].rod, tip: slots[0].tip, S, size: [PW, 0.45] };
 }
 
 /** Posición x de la cabeza del vástago para una posición 0..1. */
-const headX = (pos) => CYL.front + 0.03 + CYL.rodOut + pos * CYL.S;
+const headX = (pos) => CYL.front + CYL.rodOut + pos * CYL.S;
 
 /**
- * Final de carrera de rodillo (tipo XCK): cuerpo metálico con su tapa y
- * piloto al frente, cabezal giratorio negro arriba y prensaestopa abajo. La
- * palanca sale del eje del cabezal y apunta a +y con el rodillo en y = 0.05;
- * el cuerpo queda debajo. Origen: a la altura del eje, detrás de la palanca.
+ * Final de carrera de rodillo (tipo XCKJ, 5 × 7,5 × 5 cm): cuerpo metálico con
+ * su tapa y piloto al frente, cabezal giratorio negro arriba y prensaestopa
+ * abajo. La palanca sale del eje del cabezal y apunta a +y con el rodillo en
+ * y = 0.05; el cuerpo queda debajo. Origen: a la altura del eje, detrás de la
+ * palanca.
  */
 function rollerSwitch() {
   const g = new THREE.Group();
   const metal = mat(0x9aa3ad, { metalness: 0.6, roughness: 0.35 });
-  const body = box(0.06, 0.095, 0.05, metal);
-  body.position.y = -0.0825;
-  const cover = box(0.048, 0.072, 0.004, mat(0x5b6470, { metalness: 0.4, roughness: 0.4 }));
-  cover.position.set(0, -0.085, 0.026);
-  const head = box(0.046, 0.034, 0.046, mat(0x1b1e22, { roughness: 0.5 }));
+  const body = box(0.05, 0.075, 0.05, metal);
+  body.position.y = -0.0675;
+  const cover = box(0.04, 0.06, 0.004, mat(0x5b6470, { metalness: 0.4, roughness: 0.4 }));
+  cover.position.set(0, -0.0675, 0.026);
+  const head = box(0.05, 0.025, 0.05, mat(0x1b1e22, { roughness: 0.5 }));
   head.position.y = -0.0175;
   const shaft = cyl(0.008, 0.012, metal, 12);
   shaft.rotation.x = Math.PI / 2;
   shaft.position.set(0, -0.0175, 0.028);
-  const gland = cyl(0.011, 0.022, mat(0x1b1e22, { roughness: 0.6 }), 12);
-  gland.position.y = -0.141;
+  const gland = cyl(0.0125, 0.025, mat(0x1b1e22, { roughness: 0.6 }), 12);
+  gland.position.y = -0.1175;
   const lever = new THREE.Group();
   lever.position.set(0, -0.0175, 0.034);
-  const arm = box(0.012, 0.072, 0.006, metal);
-  arm.position.y = 0.032;
-  const roller = cyl(0.016, 0.014, mat(0x2a2e33), 16);
+  const arm = box(0.01, 0.0675, 0.006, metal);
+  arm.position.y = 0.03375;
+  const roller = cyl(0.0125, 0.0125, mat(0x2a2e33), 16);
   roller.rotation.x = Math.PI / 2;
   roller.position.set(0, 0.0675, 0.004);
   lever.add(arm, roller);
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), mat(COL.off, { emissive: 0x000000 }));
-  lamp.position.set(0.012, -0.06, 0.029);
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.006, 10, 8), mat(COL.off, { emissive: 0x000000 }));
+  lamp.position.set(0.01, -0.05, 0.029);
   g.add(body, cover, head, shaft, gland, lever, lamp);
   g.userData.lamp = lamp;
   g.userData.lever = lever;
@@ -1564,6 +1590,12 @@ function setupPicking(canvas) {
     if (!V.walking) setHighlight(null);
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (V.folioOpen) {
+      tip.hidden = true;
+      if (!V.walking) setHighlight(null);
+      canvas.style.cursor = "";
+      return;
+    }
     if (e.buttons) {
       tip.hidden = true;
       return;
@@ -1601,6 +1633,39 @@ function setupPicking(canvas) {
       tip.hidden = true;
     }
     canvas.style.cursor = folioHit(e) || t || ph?.door || ph?.folio || (running && ph) ? "pointer" : "";
+  });
+  // Con Planos abiertos: clic fuera (en la vista 3D o fuera del panel) los cierra sin mover la cámara.
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!V.folioOpen) return;
+      const t = e.target;
+      if (t?.closest?.("#view3d-folio, #view3d-diag, #view3d-diag-btn")) return;
+      tip.hidden = true;
+      if (t?.closest?.("#view3d")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      openFolio(false);
+    },
+    { capture: true },
+  );
+  window.addEventListener(
+    "wheel",
+    (e) => {
+      if (!V.folioOpen) return;
+      const t = e.target;
+      if (t?.closest?.("#view3d-folio") || !t?.closest?.("#view3d")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    { capture: true, passive: false },
+  );
+  window.addEventListener("keydown", (e) => {
+    if (!V.folioOpen || e.key !== "Escape") return;
+    if (document.querySelector("#unsaved-modal, #start:not([hidden]), #mi-jwplc:not([hidden]), .iec-edit:not([hidden])")) return;
+    e.preventDefault();
+    openFolio(false);
   });
   canvas.addEventListener(
     "pointerdown",
@@ -1990,6 +2055,7 @@ function rebuild(spec) {
   let x = 0;
   const huds = [];
   V.panel = null;
+  V.pneuBoards = [];
   V.field = [];
   V.hits = [];
   V.hiMeshes = [];
@@ -2021,7 +2087,81 @@ function rebuild(spec) {
     V.panel = panel;
     x = panel.group.position.x + panel.W / 2 + 1.0;
   }
+  // Agrupar cilindros neumáticos en bancos horizontales de 2 o 3 (p. ej. 4 → 2+2),
+  // o usar bancos personalizados definidos en scene.plant3d.pneuBoards.
+  const cylRacks = new Map(); // id líder -> { devs, cfg }
+  const cylSkip = new Set();
+  const plantCyls = plant.filter((d) => CYLINDERS.has(d.type));
+  const plantCylMap = new Map(plantCyls.map((d) => [d.id, d]));
+  const assignedCyl = new Set();
+  const usedBoardIds = new Set();
+  for (const b of spec.plant3d?.pneuBoards ?? []) {
+    if (!b || typeof b !== "object") continue;
+    const devs = Object.keys(b.layout ?? {})
+      .filter((id) => plantCylMap.has(id) && !assignedCyl.has(id))
+      .map((id) => plantCylMap.get(id));
+    if (!devs.length) continue;
+    for (const q of devs) assignedCyl.add(q.id);
+    const bid = String(b.id || "");
+    if (bid) usedBoardIds.add(bid);
+    const p3 = Number.isFinite(Number(b.x)) && Number.isFinite(Number(b.z)) ? { x: Number(b.x), z: Number(b.z), r: Number(b.r) || 0 } : null;
+    cylRacks.set(devs[0].id, {
+      devs,
+      cfg: { id: bid || null, custom: true, size: b.size, grid: Number(b.grid) || 0.05, p3, coords: devs.map((q) => b.layout[q.id]) },
+    });
+    for (let j = 1; j < devs.length; j++) cylSkip.add(devs[j].id);
+  }
+  const nextBoardId = () => {
+    for (let i = 1; ; i++) {
+      const id = `BN${i}`;
+      if (!usedBoardIds.has(id)) {
+        usedBoardIds.add(id);
+        return id;
+      }
+    }
+  };
+  const batchCounts = (n) => {
+    const k = Math.ceil(n / 3);
+    const out = [];
+    let rem = n;
+    for (let i = 0; i < k; i++) {
+      const c = Math.ceil(rem / (k - i));
+      out.push(c);
+      rem -= c;
+    }
+    return out;
+  };
+  const assignBatches = (list) => {
+    let idx = 0;
+    for (const c of batchCounts(list.length)) {
+      const grp = list.slice(idx, idx + c);
+      cylRacks.set(grp[0].id, {
+        devs: grp,
+        cfg: { id: nextBoardId(), custom: false, size: null, grid: 0.05, p3: grp[0].p3 ?? null, coords: null },
+      });
+      for (let j = 1; j < grp.length; j++) cylSkip.add(grp[j].id);
+      idx += c;
+    }
+  };
+  const autoCyls = [];
+  const p3Groups = new Map();
+  for (const d of plantCyls) {
+    if (assignedCyl.has(d.id)) continue;
+    if (!d.p3) {
+      autoCyls.push(d);
+    } else {
+      const key = `${Number(d.p3.x) || 0}|${Number(d.p3.z) || 0}|${Number(d.p3.r) || 0}`;
+      if (!p3Groups.has(key)) p3Groups.set(key, []);
+      p3Groups.get(key).push(d);
+    }
+  }
+  if (autoCyls.length) assignBatches(autoCyls);
+  for (const grp of p3Groups.values()) assignBatches(grp);
+
   for (const d of plant) {
+    if (cylSkip.has(d.id)) continue;
+    const rackInfo = cylRacks.get(d.id);
+    const rackDevs = rackInfo?.devs;
     const p = d.params ?? {};
     const BUILD = {
       "jwsim/conveyor": buildConveyor,
@@ -2038,7 +2178,7 @@ function rebuild(spec) {
       "jwsim/service-unit": buildServiceUnit,
       "jwsim/kuka-kr60": buildKukaKr60,
     };
-    const model = (BUILD[d.type] ?? buildCylinder)(p, spec);
+    const model = rackDevs ? buildCylinder(p, spec, rackDevs.length, rackInfo.cfg) : (BUILD[d.type] ?? buildCylinder)(p, spec);
     if (model.panel?.vfds) V.panel = model.panel;
     // Montacargas: los pulsadores de llamada van en la botonera de su piso.
     if (model.station) {
@@ -2054,9 +2194,10 @@ function rebuild(spec) {
     const [w] = model.size;
     // El tanque se dibuja centrado en su eje; el resto desde su borde izquierdo.
     model.group.position.set(d.type === "jwsim/tank" ? x + 0.6 : x, 0, 0);
-    if (d.p3) placeAt(model.group, d.p3);
-    const sh = align(model.group, d.p3);
-    if (!d.p3) x += sh.dx;
+    const placeP3 = rackDevs ? rackInfo.cfg.p3 : d.p3;
+    if (placeP3) placeAt(model.group, placeP3);
+    const sh = align(model.group, placeP3);
+    if (!placeP3) x += sh.dx;
     // Cinta que recibe de un alimentador: arranca pegada a su mesa.
     if (CONVEYORS.has(d.type) && !d.p3 && p.desde) {
       const f = V.objects.get(String(p.desde).split(".")[0]);
@@ -2088,107 +2229,148 @@ function rebuild(spec) {
       }
     }
     armTag(model.group, "dev", d.id);
-    const tag = label(d.id);
-    tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : d.type === "jwsim/bin" ? 0.9 : d.type === "jwsim/feeder" ? 2.0 : d.type === "jwsim/kuka-kr60" ? 3.2 : CYLINDERS.has(d.type) ? 1.85 : AIR.has(d.type) ? 1.55 : 2.2, 0);
-    model.group.add(tag);
+    if (!rackDevs) {
+      const tag = label(d.id);
+      tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : d.type === "jwsim/bin" ? 0.9 : d.type === "jwsim/feeder" ? 2.0 : d.type === "jwsim/kuka-kr60" ? 3.2 : d.type === "jwsim/compressor" ? 0.9 : d.type === "jwsim/service-unit" ? 1.35 : 2.2, 0);
+      model.group.add(tag);
+    }
     V.root.add(model.group);
-    // Sensores enlazados a este equipo.
-    const beacons = [];
-    for (const s of spec.devices.filter((q) => SENSORS.has(q.type) && (sourceOf(q).startsWith(`${d.id}.`) || (model.pusherId && sourceOf(q).startsWith(`${model.pusherId}.`))))) {
-      const key = sourceOf(s).slice(d.id.length + 1);
-      if (model.reed && s.type === "jwsim/sensor-cylinder") {
-        const b = model.reed(s.params.end);
-        const t = label(s.id);
-        t.position.y = 0.08;
-        b.add(t);
-        model.group.add(b);
-        beacons.push({ id: s.id, b });
-        continue;
-      }
-      if (s.type === "jwsim/sensor-cylinder") {
-        // Sobre el tubo (radio 0.09, eje a 0.9 m): atrás si marca retraído, adelante si extendido.
-        const b = slotSensor();
-        b.position.set(s.params.end === "extendido" ? CYL.front - 0.14 : CYL.rear + 0.1, CYL.y + CYL.tubeR + 0.012, CYL.z);
-        const t = label(s.id);
-        t.position.y = 0.06;
-        b.add(t);
-        (model.cyl ?? model.group).add(b);
-        beacons.push({ id: s.id, b });
-        continue;
-      }
-      const min = Number(s.params.min ?? (s.params.alto != null ? Number(s.params.alto) / 100 : 1));
-      if (CYLINDERS.has(d.type) && s.type === "jwsim/limit-switch") {
-        // Rodillo justo bajo la cabeza del vástago en su posición (0..1).
-        const max = Number(s.params.max ?? min);
-        const cylPos = Math.max(0, Math.min(1, (min + max) / 2));
-        const b = rollerSwitch();
-        b.position.set(headX(cylPos) + 0.03, CYL.y - CYL.headR - 0.016 - 0.05, CYL.z);
-        const t = label(s.id);
-        t.position.y = -0.17;
-        b.add(t);
-        model.cyl.add(b);
-        beacons.push({ id: s.id, b });
-        continue;
-      }
-      if (model.liftSwitch && s.type === "jwsim/limit-switch") {
-        const b = model.liftSwitch(s, key, LIFT_K);
-        if (b) {
+    const mountSensorsFor = (dev, slotModel) => {
+      const beacons = [];
+      for (const s of spec.devices.filter((q) => SENSORS.has(q.type) && (sourceOf(q).startsWith(`${dev.id}.`) || (slotModel.pusherId && sourceOf(q).startsWith(`${slotModel.pusherId}.`))))) {
+        const key = sourceOf(s).slice(dev.id.length + 1);
+        if (slotModel.reed && s.type === "jwsim/sensor-cylinder") {
+          const b = slotModel.reed(s.params.end);
+          const t = label(s.id);
+          t.position.y = 0.08;
+          b.add(t);
+          slotModel.group.add(b);
           beacons.push({ id: s.id, b });
           continue;
         }
-      }
-      if (model.sensor) {
-        const b = model.sensor(key);
+        if (s.type === "jwsim/sensor-cylinder") {
+          const b = slotSensor();
+          b.position.set(s.params.end === "extendido" ? CYL.front - CYL.capLen - 0.025 : CYL.rear + CYL.capLen + 0.025, CYL.y + CYL.tubeR + 0.0125, CYL.z);
+          const t = label(s.id);
+          t.position.y = 0.05;
+          b.add(t);
+          (slotModel.cyl ?? slotModel.group).add(b);
+          beacons.push({ id: s.id, b });
+          continue;
+        }
+        const min = Number(s.params.min ?? (s.params.alto != null ? Number(s.params.alto) / 100 : 1));
+        if (CYLINDERS.has(dev.type) && s.type === "jwsim/limit-switch") {
+          const max = Number(s.params.max ?? min);
+          const cylPos = Math.max(0, Math.min(1, (min + max) / 2));
+          const b = rollerSwitch();
+          b.position.set(headX(cylPos) + 0.0125, CYL.y - CYL.headR - 0.0125 - 0.05, CYL.z);
+          const t = label(s.id);
+          t.position.y = -0.155;
+          b.add(t);
+          slotModel.cyl.add(b);
+          beacons.push({ id: s.id, b });
+          continue;
+        }
+        if (slotModel.liftSwitch && s.type === "jwsim/limit-switch") {
+          const b = slotModel.liftSwitch(s, key, LIFT_K);
+          if (b) {
+            beacons.push({ id: s.id, b });
+            continue;
+          }
+        }
+        if (slotModel.sensor) {
+          const b = slotModel.sensor(key);
+          const t = label(s.id);
+          t.position.set(0, -0.1, -0.12);
+          b.add(t);
+          slotModel.group.add(b);
+          beacons.push({ id: s.id, b });
+          continue;
+        }
+        const onTank = dev.type === "jwsim/tank";
+        const sw = s.type === "jwsim/limit-switch" && !CONVEYORS.has(dev.type) && !onTank;
+        const b = onTank ? levelSwitch() : sw ? rollerSwitch() : beacon();
+        if (sw) b.scale.setScalar(2.2);
+        if (CONVEYORS.has(dev.type)) b.position.set(key === "sensorB" ? slotModel.sB : slotModel.sA, 0.7, slotModel.W / 2 + 0.25);
+        else if (onTank) b.position.set(-slotModel.wallR(min), 0.2 + Math.max(0.04, Math.min(0.97, min)) * slotModel.H, 0);
+        else if (dev.type === "jwsim/lift") {
+          const k = key === "altura" ? Math.max(-0.4, Math.min(Number(dev.params?.entrePisos ?? 3) * 5, min)) * LIFT_K : Number(key.replace(/\D/g, "") || 0) * Number(dev.params?.entrePisos ?? 3) * LIFT_K;
+          b.position.set(key === "altura" ? -0.35 : 1.5, Math.max(0, k), key === "altura" ? 0.6 : -0.65);
+          slotModel.usedSw ??= [];
+          const near = slotModel.usedSw.filter((q) => q.x === b.position.x && Math.abs(q.y - b.position.y) < 0.3).length;
+          if (near) b.position.z += (key === "altura" ? -0.42 : 0.42) * near;
+          slotModel.usedSw.push({ x: b.position.x, y: b.position.y });
+        } else if (dev.type === "jwsim/door") b.position.set(key === "persona" ? 0.2 : min > 0.5 ? 2 * slotModel.A - 0.2 : slotModel.A - 0.2, 0, 0.35);
+        else b.position.set(min > 0.5 ? 1.4 : 0.9, 0, 0.35);
+        if (sw) b.position.y += 0.25;
+        if (sw && dev.type === "jwsim/lift") {
+          const px = b.position.x < 0.55 ? 0 : 1.1;
+          const len = Math.abs(b.position.x - px);
+          const br = box(len, 0.03, 0.03, mat(0x5b6470, { metalness: 0.4 }));
+          br.position.set((b.position.x + px) / 2, b.position.y - 0.13, b.position.z);
+          slotModel.group.add(br);
+        }
         const t = label(s.id);
-        t.position.set(0, -0.1, -0.12);
+        t.position.y = onTank ? 0.08 : sw ? 0.1 : 0.8;
+        if (onTank) t.position.x = -0.12;
         b.add(t);
-        model.group.add(b);
+        slotModel.group.add(b);
         beacons.push({ id: s.id, b });
-        continue;
       }
-      // Un final de carrera se ve como tal (palanca con rodillo); el resto, baliza.
-      const onTank = d.type === "jwsim/tank";
-      const sw = s.type === "jwsim/limit-switch" && !CONVEYORS.has(d.type) && !onTank;
-      const b = onTank ? levelSwitch() : sw ? rollerSwitch() : beacon();
-      if (sw) b.scale.setScalar(2.2);
-      if (CONVEYORS.has(d.type)) b.position.set(key === "sensorB" ? model.sB : model.sA, 0.7, model.W / 2 + 0.25);
-      else if (onTank) b.position.set(-model.wallR(min), 0.2 + Math.max(0.04, Math.min(0.97, min)) * model.H, 0);
-      else if (d.type === "jwsim/lift") {
-        const k = key === "altura" ? Math.max(-0.4, Math.min(Number(d.params?.entrePisos ?? 3) * 5, min)) * LIFT_K : Number(key.replace(/\D/g, "") || 0) * Number(d.params?.entrePisos ?? 3) * LIFT_K;
-        b.position.set(key === "altura" ? -0.35 : 1.5, Math.max(0, k), key === "altura" ? 0.6 : -0.65);
-        // Dos finales a casi la misma altura (p. ej. el de piso y el de
-        // seguridad del extremo): el segundo va a su lado, no encima.
-        model.usedSw ??= [];
-        const near = model.usedSw.filter((q) => q.x === b.position.x && Math.abs(q.y - b.position.y) < 0.3).length;
-        if (near) b.position.z += (key === "altura" ? -0.42 : 0.42) * near;
-        model.usedSw.push({ x: b.position.x, y: b.position.y });
-      } else if (d.type === "jwsim/door") b.position.set(key === "persona" ? 0.2 : min > 0.5 ? 2 * model.A - 0.2 : model.A - 0.2, 0, 0.35);
-      else b.position.set(min > 0.5 ? 1.4 : 0.9, 0, 0.35);
-      if (sw) b.position.y += 0.25;
-      // En el montacargas, el final de carrera va con su ménsula al perfil del pozo.
-      if (sw && d.type === "jwsim/lift") {
-        const px = b.position.x < 0.55 ? 0 : 1.1;
-        const len = Math.abs(b.position.x - px);
-        const br = box(len, 0.03, 0.03, mat(0x5b6470, { metalness: 0.4 }));
-        br.position.set((b.position.x + px) / 2, b.position.y - 0.13, b.position.z);
-        model.group.add(br);
+      return beacons;
+    };
+    if (rackDevs) {
+      const boardId = rackInfo.cfg.id || nextBoardId();
+      model.group.userData.arm.ids = rackDevs.map((q) => q.id);
+      model.group.userData.arm.pneuId = boardId;
+      for (const q of rackDevs) V.armIndex.set(`dev:${q.id}`, model.group);
+      const multiRow = model.slots.some((sl) => Math.abs(sl.ly - model.slots[0].ly) > 0.15);
+      model.group.userData.pneu = {
+        id: boardId,
+        custom: rackInfo.cfg.custom,
+        w: model.w,
+        h: model.h,
+        yBottom: model.yBottom,
+        yTop: model.yTop,
+        zPanel: -0.0125,
+        grid: rackInfo.cfg.grid,
+        cylBox: CYL_BOX,
+        items: rackDevs.map((q, idx) => ({
+          id: q.id,
+          cyl: model.slots[idx].cyl,
+          lx: model.slots[idx].lx,
+          ly: model.slots[idx].ly,
+        })),
+      };
+      V.pneuBoards.push(model.group);
+      rackDevs.forEach((q, idx) => {
+        const sl = model.slots[idx];
+        sl.cyl.userData.pneuCyl = q.id;
+        const tag = label(q.id);
+        if (multiRow) {
+          tag.position.set(CYL.rear + 0.225, CYL.y + 0.135, CYL.z);
+          sl.cyl.add(tag);
+        } else {
+          tag.position.set(sl.lx + 0.4, model.yTop + 0.2, 0);
+          model.group.add(tag);
+        }
+        const slotModel = { group: model.group, focusObj: sl.cyl, cyl: sl.cyl, rod: sl.rod, tip: sl.tip, S: model.S, size: model.size };
+        const beacons = mountSensorsFor(q, slotModel);
+        V.objects.set(q.id, { type: q.type, model: slotModel, beacons, motor: String(q.params?.motor ?? "").split(".")[0] });
+        huds.push(q.id);
+      });
+    } else {
+      const beacons = mountSensorsFor(d, model);
+      V.objects.set(d.id, { type: d.type, model, beacons, motor: String(p.motor ?? "").split(".")[0] });
+      // Cisterna en la azotea: es su propio equipo (nivel, rebalse) aunque la dibuje el edificio.
+      if (model.tank) {
+        const tt = label(model.tankId);
+        tt.position.set(0, model.tank.H + 0.6, 0);
+        model.tank.group.add(tt);
+        V.objects.set(model.tankId, { type: "jwsim/tank", model: model.tank, beacons: [], motor: "" });
       }
-      const t = label(s.id);
-      t.position.y = onTank ? 0.08 : sw ? 0.1 : 0.8;
-      if (onTank) t.position.x = -0.12;
-      b.add(t);
-      model.group.add(b);
-      beacons.push({ id: s.id, b });
+      huds.push(d.id);
     }
-    V.objects.set(d.id, { type: d.type, model, beacons, motor: String(p.motor ?? "").split(".")[0] });
-    // Cisterna en la azotea: es su propio equipo (nivel, rebalse) aunque la dibuje el edificio.
-    if (model.tank) {
-      const tt = label(model.tankId);
-      tt.position.set(0, model.tank.H + 0.6, 0);
-      model.tank.group.add(tt);
-      V.objects.set(model.tankId, { type: "jwsim/tank", model: model.tank, beacons: [], motor: "" });
-    }
-    huds.push(d.id);
     x += w + 1.2;
   }
   // Campo: lo que no dibuja ninguna planta va en una fila adelante, con su
@@ -2330,15 +2512,15 @@ function armTag(g, kind, id) {
 /** Manómetro de frente: esfera blanca y aguja que gira con la presión. */
 function gauge(r) {
   const g = new THREE.Group();
-  const rim = cyl(r, 0.03, mat(0x2a2e33, { metalness: 0.6 }), 32);
+  const rim = cyl(r, 0.025, mat(0x2a2e33, { metalness: 0.6 }), 32);
   rim.rotation.x = Math.PI / 2;
   const face = new THREE.Mesh(new THREE.CircleGeometry(r * 0.86, 32), mat(0xf4f5f6, { roughness: 0.4 }));
-  face.position.z = 0.017;
+  face.position.z = 0.0135;
   const needle = new THREE.Group();
-  const n = box(0.012, r * 0.75, 0.006, mat(0xd8282d));
+  const n = box(Math.max(0.003, r * 0.12), r * 0.75, 0.003, mat(0xd8282d));
   n.position.y = (r * 0.75) / 2;
   needle.add(n);
-  needle.position.z = 0.022;
+  needle.position.z = 0.0155;
   g.add(rim, face, needle);
   g.userData.needle = needle;
   return g;
@@ -2346,48 +2528,53 @@ function gauge(r) {
 /** Aguja a 0..max bar sobre un arco de ±130°. */
 const needleTo = (gg, bar, max) => (gg.userData.needle.rotation.z = THREE.MathUtils.degToRad(130 - (Math.max(0, Math.min(max, bar)) / max) * 260));
 
-/** Compresor de pistón sobre tanque horizontal, con motor, volante y presostato. */
+/** Compresor de pistón de 50 L sobre tanque horizontal (medidas reales en múltiplos de 2,5 cm). */
 function buildCompressor() {
   const g = new THREE.Group();
   const red = mat(0xc8312f, { metalness: 0.3, roughness: 0.45 });
-  const tank = cyl(0.32, 1.5, red, 32);
+  const tank = cyl(0.15, 0.6, red, 32);
   tank.rotation.z = Math.PI / 2;
-  tank.position.set(0.85, 0.42, 0);
-  const capL = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), red);
+  tank.position.set(0.45, 0.275, 0);
+  const capL = new THREE.Mesh(new THREE.SphereGeometry(0.15, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), red);
   capL.rotation.z = Math.PI / 2;
-  capL.position.set(0.1, 0.42, 0);
+  capL.position.set(0.15, 0.275, 0);
   const capR = capL.clone();
   capR.rotation.z = -Math.PI / 2;
-  capR.position.x = 1.6;
-  for (const x of [0.35, 1.35]) {
-    const foot = box(0.08, 0.14, 0.5, mat(COL.post));
-    foot.position.set(x, 0.07, 0);
+  capR.position.x = 0.75;
+  for (const x of [0.25, 0.65]) {
+    const foot = box(0.05, 0.15, 0.3, mat(COL.post));
+    foot.position.set(x, 0.075, 0);
     g.add(foot);
   }
-  const plate = box(1.0, 0.04, 0.5, mat(0x3a4048));
-  plate.position.set(0.85, 0.76, 0);
-  const motor = cyl(0.14, 0.38, mat(0x3d6585, { metalness: 0.35 }), 24);
+  const plate = box(0.5, 0.025, 0.25, mat(0x3a4048));
+  plate.position.set(0.45, 0.4375, 0);
+  const motor = cyl(0.075, 0.225, mat(0x3d6585, { metalness: 0.35 }), 24);
   motor.rotation.z = Math.PI / 2;
-  motor.position.set(0.5, 0.92, 0.05);
-  const pump = box(0.26, 0.3, 0.26, mat(0xa8b0b8, { metalness: 0.55, roughness: 0.35 }));
-  pump.position.set(1.1, 0.93, 0.05);
-  const head = box(0.3, 0.06, 0.3, mat(0x7b8794, { metalness: 0.5 }));
-  head.position.set(1.1, 1.11, 0.05);
+  motor.position.set(0.3, 0.525, 0.025);
+  const pump = box(0.15, 0.175, 0.15, mat(0xa8b0b8, { metalness: 0.55, roughness: 0.35 }));
+  pump.position.set(0.575, 0.5375, 0.025);
+  const head = box(0.175, 0.05, 0.175, mat(0x7b8794, { metalness: 0.5 }));
+  head.position.set(0.575, 0.65, 0.025);
   const wheel = new THREE.Group();
-  const disc = cyl(0.17, 0.03, mat(0x23272d), 28);
+  const disc = cyl(0.1, 0.025, mat(0x23272d), 28);
   disc.rotation.x = Math.PI / 2;
-  const spoke = box(0.3, 0.035, 0.035, mat(0xe7ebef));
-  spoke.position.z = 0.02;
+  const spoke = box(0.175, 0.025, 0.025, mat(0xe7ebef));
+  spoke.position.z = 0.015;
   wheel.add(disc, spoke);
-  wheel.position.set(0.82, 0.95, 0.24);
-  const sw = box(0.12, 0.1, 0.08, mat(0x1f2328));
-  sw.position.set(1.45, 0.86, 0.12);
-  const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 8), mat(COL.off, { emissive: 0x000000 }));
-  led.position.set(1.45, 0.86, 0.17);
-  const gg = gauge(0.11);
-  gg.position.set(1.62, 0.72, 0.18);
-  g.add(tank, capL, capR, plate, motor, pump, head, wheel, sw, led, gg);
-  return { group: g, wheel, led, gauge: gg, size: [1.9, 0.7] };
+  wheel.position.set(0.45, 0.55, 0.125);
+  const stem = cyl(0.0125, 0.075, mat(0x7b8794, { metalness: 0.5 }), 12);
+  stem.position.set(0.775, 0.425, 0.05);
+  const sw = box(0.075, 0.075, 0.05, mat(0x1f2328));
+  sw.position.set(0.775, 0.5, 0.05);
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.0125, 12, 8), mat(COL.off, { emissive: 0x000000 }));
+  led.position.set(0.775, 0.5, 0.075);
+  const ggStem = cyl(0.0125, 0.05, mat(0x7b8794, { metalness: 0.5 }), 12);
+  ggStem.rotation.x = Math.PI / 2;
+  ggStem.position.set(0.8, 0.4, 0.0625);
+  const gg = gauge(0.025);
+  gg.position.set(0.8, 0.4, 0.0875);
+  g.add(tank, capL, capR, plate, motor, pump, head, wheel, stem, sw, led, ggStem, gg);
+  return { group: g, wheel, led, gauge: gg, size: [0.9, 0.35] };
 }
 
 /**
@@ -2782,30 +2969,31 @@ function buildKukaKr60(p) {
   return { group: g, update, tcp, rf, size: [BX + 2.4, 3.2], tomaX: BX + num0(p.tomaY, -1500) / 1000 };
 }
 
-/** Unidad de mantenimiento FR en su soporte: regulador con perilla, manómetro y vaso del filtro. */
+/** Unidad de mantenimiento FR en su soporte (medidas reales en múltiplos de 2,5 cm): regulador con perilla, manómetro y vaso del filtro. */
 function buildServiceUnit() {
   const g = new THREE.Group();
-  const post = box(0.06, 1.2, 0.06, mat(COL.post));
-  post.position.set(0.35, 0.6, -0.1);
-  const pipe = cyl(0.025, 0.7, mat(0xb8c0c8, { metalness: 0.6 }), 12);
+  const base = box(0.3, 0.025, 0.3, mat(COL.post));
+  base.position.set(0.175, 0.0125, 0);
+  const post = box(0.05, 1.1, 0.05, mat(COL.post));
+  post.position.set(0.175, 0.575, -0.075);
+  const bracket = box(0.05, 0.05, 0.05, mat(COL.post));
+  bracket.position.set(0.175, 1.0, -0.025);
+  const pipe = cyl(0.0125, 0.3, mat(0xb8c0c8, { metalness: 0.6 }), 12);
   pipe.rotation.z = Math.PI / 2;
-  pipe.position.set(0.35, 1.0, 0);
-  const bodyR = box(0.16, 0.18, 0.16, mat(0x2c3138));
-  bodyR.position.set(0.35, 1.0, 0);
-  const knob = cyl(0.06, 0.1, mat(0x45709a), 20);
-  knob.position.set(0.35, 1.14, 0);
+  pipe.position.set(0.175, 1.0, 0);
+  const bodyR = box(0.075, 0.075, 0.075, mat(0x2c3138));
+  bodyR.position.set(0.175, 1.0, 0);
+  const knob = cyl(0.025, 0.05, mat(0x45709a), 20);
+  knob.position.set(0.175, 1.0625, 0);
   const bowl = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.06, 0.045, 0.24, 20),
+    new THREE.CylinderGeometry(0.025, 0.0125, 0.1, 20),
     new THREE.MeshPhysicalMaterial({ color: 0xcfe6ff, transparent: true, opacity: 0.45, roughness: 0.1 }),
   );
-  bowl.position.set(0.35, 0.79, 0);
-  const gg = gauge(0.08);
-  gg.position.set(0.35, 1.0, 0.1);
-  const inner = new THREE.Group();
-  inner.add(post, pipe, bodyR, knob, bowl, gg);
-  inner.scale.setScalar(1.4);
-  g.add(inner);
-  return { group: g, gauge: gg, size: [1.0, 0.4] };
+  bowl.position.set(0.175, 0.9125, 0);
+  const gg = gauge(0.025);
+  gg.position.set(0.175, 1.0, 0.05);
+  g.add(base, post, bracket, pipe, bodyR, knob, bowl, gg);
+  return { group: g, gauge: gg, size: [0.35, 0.3] };
 }
 
 // ------------------------------------------------------------ tablero, tubos y canalizaciones
@@ -6323,8 +6511,8 @@ function frame(now) {
     } else {
       const pos = Math.max(0, Math.min(1, Number(out.position ?? 0)));
       // Vástago desde el interior de la tapa hasta la tuerca de la cabeza.
-      const x0 = CYL.front - 0.05;
-      const x1 = headX(pos) - 0.03;
+      const x0 = CYL.front - 0.025;
+      const x1 = headX(pos) - 0.025;
       m.rod.scale.y = x1 - x0;
       m.rod.position.set((x0 + x1) / 2, CYL.y, CYL.z);
       m.tip.position.set(x1, CYL.y, CYL.z);
@@ -6581,7 +6769,7 @@ window.Jwsim3D = {
   focusComponent(kind, id, { edit = false } = {}) {
     if (!V.ready || !V.controls || !V.camera) return false;
     V.afterDoor = null;
-    let obj = V.armIndex?.get(`${kind}:${id}`) ?? (kind === "dev" ? V.objects?.get(id)?.model?.group : null);
+    let obj = (!edit && kind === "dev" ? V.objects?.get(id)?.model?.focusObj : null) ?? V.armIndex?.get(`${kind}:${id}`) ?? (kind === "dev" ? V.objects?.get(id)?.model?.group : null);
     let inBoard = false;
     let inDoor = false;
     if (!obj && kind === "dev" && V.panel?.group) {
