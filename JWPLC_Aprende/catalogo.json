@@ -5758,7 +5758,7 @@
       "titulo": "Celda de paletizado con robot KUKA KR 60-3",
       "ruta": "extras/arquitecturas/05-celda-robot-kuka",
       "imagen": "extras/imagenes/arq-05-celda-robot-kuka.jpg",
-      "resumen": "El JWPLC Basic dirige un robot industrial KUKA KR 60-3 (controlador KR C4) por Ethernet con KUKAVARPROXY (TCP 7000 en 192.168.250.30). El robot guarda sus trayectorias (programa JW_CELDA); el JWPLC elige qué hacer y cuándo: JW_PROG + JW_START, y lee JW_OCUPADO, JW_FIN y JW_FALLA. Medidas, rangos y velocidades de los ejes según la ficha del KR 60-3 (alcance 2033 mm)."
+      "resumen": "El JWPLC Basic dirige un robot industrial KUKA KR 60-3 (controlador KR C4) por Ethernet con KUKAVARPROXY (TCP 7000 en 192.168.250.30). El robot guarda sus trayectorias (programa JW_CELDA); el JWPLC elige qué hacer y cuándo: JW_PROG + JW_START, y lee JW_OCUPADO, JW_FIN y JW_FALLA. Medidas, rangos y velocidades de los ejes según la ficha del KR 60-3 (alcance 2033 mm). Línea como en planta: cargador por gravedad con empujador neumático Y1 (B3/B4 reed de adentro y afuera), fotocelda B1 en la entrada, cinta con física hasta un tope y fotocelda B2 en la toma."
     }
   ]
 }

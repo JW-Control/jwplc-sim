@@ -3419,6 +3419,21 @@
     },
     actionState: (id, action) => out(id).actions?.[action],
     act: (id, action, value) => act(id, action, value),
+    // Para la vista 3D: el frente del equipo (su símbolo con el estado de la
+    // simulación), para mostrarlo flotando junto a la planta.
+    faceplate(id) {
+      const dev = devById(id);
+      if (!dev) return null;
+      const sym = symbolFor(dev);
+      const p = { ...defaultsOf(dev.type), ...(dev.params ?? {}) };
+      const pre = `fp-${id}-`;
+      const svg = window.JwsimSymbols.draw(dev.type, sym.lay, out(id), p, S.defs.get(dev.type))
+        .replace(/\bid="([^"]+)"/g, `id="${pre}$1"`)
+        .replace(/url\(#([^)]+)\)/g, `url(#${pre}$1)`)
+        .replace(/href="#([^"]+)"/g, `href="#${pre}$1"`);
+      return { svg, w: sym.w, h: sym.h };
+    },
+    devicesOfType: (type) => (S.spec?.devices ?? []).filter((d) => d.type === type).map((d) => d.id),
     running: () => !!S.running,
     wireHex: (w) => (S.busWires?.has(w) || (!w.color && BUS_POL(termOf(w.from)) && BUS_POL(termOf(w.from)) === BUS_POL(termOf(w.to))) ? busColor(w) : WIRE_COLORS[wireColorName(w)] ?? WIRE_COLORS.negro),
     // Pestañas de la ventana (tabs.js): cambian la vista del panel derecho.

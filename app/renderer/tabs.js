@@ -109,6 +109,7 @@
   // ---- mini placa (Planta 3D): copia de la TFT y de los LED en cada cuadro
   function miniPlc(on) {
     $("mini-plc").hidden = !on;
+    miniDev(on);
     cancelAnimationFrame(miniRaf);
     if (!on) return;
     const dst = $("mini-tft").getContext("2d");
@@ -121,6 +122,53 @@
     };
     step();
   }
+
+  // ---- frente del KR C4 (Planta 3D): el símbolo del robot con su estado y
+  // sus botones (acusar, marcha, pallet, emergencia), sin cambiar de vista.
+  let devTimer = 0;
+  let devHtml = "";
+  function miniDev(on) {
+    clearInterval(devTimer);
+    const card = $("mini-dev");
+    if (!card) return;
+    const id = on ? window.JwsimScene?.devicesOfType?.("jwsim/kuka-kr60")?.[0] : null;
+    card.hidden = !id;
+    if (!id) return;
+    $("mini-dev-title").textContent = `${id} · Controlador KR C4`;
+    const svg = $("mini-dev-svg");
+    const step = () => {
+      const fp = window.JwsimScene?.faceplate?.(id);
+      if (!fp || fp.svg === devHtml) return;
+      devHtml = fp.svg;
+      svg.innerHTML = fp.svg;
+      for (const el of svg.querySelectorAll(".jw-term")) el.setAttribute("opacity", "0");
+    };
+    devHtml = "";
+    step();
+    devTimer = setInterval(step, 150);
+    svg.dataset.dev = id;
+  }
+  $("mini-dev-min")?.addEventListener("click", () => {
+    const c = $("mini-dev");
+    c.classList.toggle("min");
+    $("mini-dev-min").textContent = c.classList.contains("min") ? "+" : "–";
+  });
+  $("mini-dev-svg")?.addEventListener("pointerdown", (e) => {
+    const el = e.target.closest?.("[data-action]");
+    const id = $("mini-dev-svg").dataset.dev;
+    const scene = window.JwsimScene;
+    if (!el || !id || !scene?.running?.()) return;
+    e.preventDefault();
+    const action = el.dataset.action;
+    if (el.dataset.kind === "momentary") {
+      scene.act(id, action, true);
+      const up = () => {
+        scene.act(id, action, false);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointerup", up);
+    } else if (el.dataset.kind === "toggle") scene.act(id, action, !scene.actionState(id, action));
+  });
 
   // ---- Planta 3D vacía: botones para agregar equipos de planta
   function plantHint() {

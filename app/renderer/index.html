@@ -216,12 +216,18 @@
               <button data-plant="jwsim/solenoid-valve-2">+ Cilindro 5/2</button>
             </div>
             <button class="view3d-labels on" id="view3d-labels" type="button" aria-pressed="true" title="Mostrar u ocultar los rótulos de los equipos">Etiquetas</button>
+            <button class="view3d-door" id="view3d-door" type="button" aria-pressed="true" title="Abrir o cerrar la puerta del tablero" hidden>Cerrar tablero</button>
             <button class="view3d-diag-btn" id="view3d-diag-btn" type="button" aria-pressed="false" title="Diagnóstico: órdenes de trabajo, multímetro con puntas en los bornes del tablero, bloqueo y reparación">Diagnóstico</button>
             <!-- Modo Diagnóstico en la planta: el mismo panel del esquema, flotando. -->
             <div id="view3d-diag" class="view3d-diag" hidden></div>
             <!-- Folio de planos: el esquema IEC sacado del bolsillo de la puerta del tablero. -->
             <div id="view3d-folio" class="view3d-folio" hidden>
               <header><span>Planos del tablero</span><button id="view3d-folio-close" class="icon" type="button" title="Guardar el plano en el bolsillo" aria-label="Cerrar planos">✕</button></header>
+            </div>
+            <!-- Frente del controlador del robot (KR C4) junto a la planta: estado y botones. -->
+            <div class="mini-dev" id="mini-dev" hidden>
+              <header><span id="mini-dev-title">KR C4</span><button id="mini-dev-min" class="icon" type="button" title="Minimizar" aria-label="Minimizar">–</button></header>
+              <svg id="mini-dev-svg" viewBox="14 98 496 204" preserveAspectRatio="xMidYMid meet"></svg>
             </div>
             <!-- Mini placa: la pantalla y los LED del JWPLC mientras se mira la planta. -->
             <button class="mini-plc" id="mini-plc" title="Ir a la placa (Ctrl+4)" hidden>

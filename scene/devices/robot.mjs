@@ -119,11 +119,27 @@ export function inverse(p) {
   return j.every((v, i) => v >= LIMITS[i][0] - 1e-6 && v <= LIMITS[i][1] + 1e-6) ? j : null;
 }
 
-/** Duración de un PTP (s) con la velocidad de programa ov (0-1). */
+/** Fracción del PTP que se usa en acelerar (y la misma en frenar). */
+export const RAMPA = 0.2;
+/**
+ * Perfil trapezoidal de velocidad, como el PTP sincronizado del KR C4: todos
+ * los ejes arrancan, aceleran, frenan y llegan juntos. u = tiempo
+ * normalizado (0 a 1); devuelve la fracción del recorrido (0 a 1).
+ */
+export function perfil(u) {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  const f = RAMPA, v = 1 / (1 - f);
+  if (u < f) return (v * u * u) / (2 * f);
+  if (u > 1 - f) return 1 - (v * (1 - u) * (1 - u)) / (2 * f);
+  return v * (u - f / 2);
+}
+
+/** Duración de un PTP (s) con la velocidad de programa ov (0-1): el eje que guía llega a su velocidad máxima en el tramo constante. */
 export function ptpTime(from, to, ov) {
   let t = 0;
   for (let i = 0; i < 6; i++) t = Math.max(t, Math.abs(to[i] - from[i]) / (VMAX[i] * Math.max(0.01, ov)));
-  return Math.max(0.12, t);
+  return Math.max(0.2, t / (1 - RAMPA));
 }
 
 // ------------------------------------------------------------ texto de KRL
@@ -208,6 +224,7 @@ export const kukaKr60 = {
     { id: "arranque", label: "JW_CELDA en marcha al energizar", type: "boolean", default: true, group: "Ethernet", hint: "como si el operador ya dio Marcha en el smartPAD (modo AUT)" },
     { id: "ov", label: "Velocidad de programa ($OV_PRO)", type: "number", default: 30, unit: "%" },
     { id: "desde", label: "Recibe de", type: "string", default: "", hint: "cinta cuyo final cae en la toma (p. ej. C1)" },
+    { id: "sensor", label: "Sensor de caja en la toma", type: "string", default: "", hint: "con la toma sobre la cinta (tope): fotocelda que ve la caja, p. ej. C1.sensorB; la cinta la retira con «Retira» = R1.tomadas" },
     { id: "pieza", label: "Alto de la caja", type: "number", default: 240, unit: "mm" },
     { id: "tomaX", label: "Toma X", type: "number", default: 0, unit: "mm", group: "Puntos" },
     { id: "tomaY", label: "Toma Y", type: "number", default: -1500, unit: "mm", group: "Puntos" },
@@ -242,7 +259,10 @@ export const kukaKr60 = {
     contacts: Object.fromEntries(OUT_EXT.map((id) => [id, ["DOC", `Q_${id}`]])),
   }),
   net: (p) => ({ role: "server", protocol: "kvp", ip: String(p.ip), port: Number(p.port) || 7000 }),
-  reads: (p) => (p.desde ? [{ id: "entrada", source: fromOut(p.desde) }] : []),
+  reads: (p) => [
+    ...(p.desde ? [{ id: "entrada", source: fromOut(p.desde) }] : []),
+    ...(p.sensor ? [{ id: "sensor", source: String(p.sensor) }] : []),
+  ],
   create(ctx) {
     const P = ctx.params;
     const ext = P.interfaz === EXT;
@@ -253,7 +273,7 @@ export const kukaKr60 = {
     const nf = Math.max(1, Math.round(num(P.filas, 2)));
     const nc = Math.max(1, Math.round(num(P.columnas, 3)));
     const nl = Math.max(1, Math.round(num(P.capas, 2)));
-    const pitch = box + 60;
+    const pitch = Math.max(box, 300) + 60; // huella de la caja: 300 mm
     /** Lugar n del pallet (cara superior de la caja ya puesta). */
     const slot = (n) => {
       const capa = Math.floor(n / (nf * nc));
@@ -277,7 +297,8 @@ export const kukaKr60 = {
     let stepEnd = 0n;
     let prog = 0; // programa en curso (0 = ninguno)
     let ocupado = false, fin = false, enPos = false, pinza = false, conCaja = false;
-    let enToma = 0, enPallet = 0, salidas = 0, soltadas = 0, ciclos = 0;
+    let enToma = 0, enPallet = 0, salidas = 0, soltadas = 0, ciclos = 0, tomadas = 0;
+    const conSensor = !!P.sensor;
     /** @type {number | null} */
     let lastIn = null;
     // Variables globales de KRL que escribe el PLC por KUKAVARPROXY.
@@ -295,7 +316,7 @@ export const kukaKr60 = {
     const jointsAt = (t) => {
       if (!move) return joints;
       if (t >= move.t1) return move.to;
-      const k = Number(t - move.t0) / Number(move.t1 - move.t0);
+      const k = perfil(Number(t - move.t0) / Number(move.t1 - move.t0));
       return move.from.map((v, i) => v + (move.to[i] - v) * k);
     };
     const near = (p, q, tol = 30) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) <= tol;
@@ -322,6 +343,7 @@ export const kukaKr60 = {
         if (enToma > 0 && near(p, toma, 40)) {
           enToma--;
           conCaja = true;
+          tomadas++;
         }
       } else if (!close && pinza) {
         pinza = false;
@@ -455,7 +477,12 @@ export const kukaKr60 = {
 
     const outputsOf = (t) => {
       const j = jointsAt(t);
-      const rates = move && t < move.t1 ? move.to.map((v, i) => (v - move.from[i]) / (Number(move.t1 - move.t0) / 1e9)) : [0, 0, 0, 0, 0, 0];
+      // Velocidad instantánea de cada eje (°/s) y el tramo en curso, para
+      // que la vista 3D lo dibuje con el mismo perfil entre instantáneas.
+      const T = move ? Number(move.t1 - move.t0) / 1e9 : 0;
+      const u = move ? Number(t - move.t0) / 1e9 / T : 1;
+      const dk = move && u < 1 ? (perfil(Math.min(1, u + 1e-3)) - perfil(u)) / (1e-3 * T) : 0;
+      const rates = move ? move.to.map((v, i) => (v - move.from[i]) * dk) : [0, 0, 0, 0, 0, 0];
       const p = forward(j);
       const home = atHome();
       const extOut = {
@@ -474,8 +501,9 @@ export const kukaKr60 = {
         outputs: {
           powered,
           ...Object.fromEntries(j.map((v, i) => [`a${i + 1}`, { value: v, rate: rates[i] }])),
+          tramo: move && t < move.t1 ? { de: move.from, a: move.to, t0: Number(move.t0) / 1e9, t1: Number(move.t1) / 1e9 } : null,
           x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z),
-          pinza, conCaja, enToma, enPallet, salidas, soltadas, ciclos,
+          pinza, conCaja, enToma, enPallet, salidas, soltadas, ciclos, tomadas, conSensor,
           palletLleno: enPallet >= nf * nc * nl,
           ocupado: ocupado || !!move, fin, enPos, falla, fallaTxt: FALLAS[falla] ?? "",
           programa: prog, accionamientos: drives, celda, enReposo: home,
@@ -503,6 +531,8 @@ export const kukaKr60 = {
         const inN = Math.max(0, Math.round(num(inp.values.entrada, 0)));
         if (lastIn !== null && inN > lastIn) enToma += inN - lastIn;
         lastIn = inN;
+        // Toma sobre la cinta: la caja está si la ve el sensor (y no se tomó ya).
+        if (conSensor) enToma = num(inp.values.sensor, 0) > 0 || inp.values.sensor === true ? 1 : 0;
         if (inp.actions.pieza && !prevIn.__pieza) enToma++;
         prevIn.__pieza = !!inp.actions.pieza;
         if (inp.actions.pallet && !prevIn.__pallet) enPallet = 0;

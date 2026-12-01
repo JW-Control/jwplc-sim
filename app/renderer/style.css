@@ -3063,6 +3063,47 @@ body[data-tab="plant"] .view3d-empty {
   font-size: 11px;
   padding: 3px 8px;
 }
+/* Frente del KR C4 sobre la planta 3D, bajo la mini placa. */
+.mini-dev {
+  position: absolute;
+  right: 14px;
+  top: 214px;
+  width: 340px;
+  padding: 6px 8px 8px;
+  border-radius: 10px;
+  background: var(--float-bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 18px var(--shadow);
+}
+.mini-dev[hidden] {
+  display: none;
+}
+.mini-dev header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.mini-dev header button {
+  padding: 0 6px;
+  font-size: 13px;
+  line-height: 1;
+}
+.mini-dev svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 496 / 204;
+}
+.mini-dev.min svg {
+  display: none;
+}
+.mini-dev [data-action] {
+  cursor: pointer;
+}
 /* Mini placa sobre la planta 3D: pantalla y LED. */
 .mini-plc {
   position: absolute;
@@ -6714,6 +6755,20 @@ body[data-schem="iec"] .scene-float {
   opacity: 0.7;
 }
 /* Modo Diagnóstico en la Planta 3D: botón, tarjeta flotante y folio de planos. */
+.view3d-door {
+  position: absolute;
+  left: 272px;
+  top: 12px;
+  padding: 4px 12px;
+  font-size: 12px;
+  border-radius: 6px;
+  background: var(--surface-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.view3d-door[hidden] {
+  display: none;
+}
 .view3d-diag-btn {
   position: absolute;
   left: 168px;

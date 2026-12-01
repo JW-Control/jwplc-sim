@@ -70,21 +70,80 @@
         "y": 900
       },
       {
+        "id": "Y1",
+        "type": "jwsim/solenoid-valve",
+        "params": {
+          "coil": "24VDC",
+          "strokeMs": 700,
+          "returnMs": 500
+        },
+        "x": 1600,
+        "y": 900
+      },
+      {
+        "id": "B1",
+        "type": "jwsim/sensor-photoelectric",
+        "params": {
+          "source": "C1.sensorA"
+        },
+        "x": 0,
+        "y": 1180
+      },
+      {
+        "id": "B2",
+        "type": "jwsim/sensor-photoelectric",
+        "params": {
+          "source": "C1.sensorB"
+        },
+        "x": 140,
+        "y": 1180
+      },
+      {
+        "id": "B3",
+        "type": "jwsim/sensor-cylinder",
+        "params": {
+          "cylinder": "Y1",
+          "end": "retraído"
+        },
+        "x": 280,
+        "y": 1180
+      },
+      {
+        "id": "B4",
+        "type": "jwsim/sensor-cylinder",
+        "params": {
+          "cylinder": "Y1",
+          "end": "extendido"
+        },
+        "x": 420,
+        "y": 1180
+      },
+      {
         "id": "F1",
         "type": "jwsim/feeder",
         "params": {
-          "cada": 6
+          "cada": 0,
+          "empujador": "Y1"
         },
         "x": 760,
         "y": 1320
       },
       {
         "id": "C1",
-        "type": "jwsim/conveyor",
+        "type": "jwsim/conveyor-physics",
         "params": {
           "motor": "M1.speed",
           "desde": "F1",
-          "largo": 3
+          "retira": "R1.tomadas",
+          "largo": 3,
+          "velocidad": 0.4,
+          "pieza": 0.3,
+          "iniciales": 0,
+          "sensorA": 0.2,
+          "sensorB": 2.7,
+          "tope": 2.8,
+          "arranque": 0.4,
+          "frenado": 0.3
         },
         "x": 940,
         "y": 1320
@@ -93,7 +152,9 @@
         "id": "R1",
         "type": "jwsim/kuka-kr60",
         "params": {
-          "desde": "C1"
+          "sensor": "C1.sensorB",
+          "pieza": 200,
+          "tomaZ": 450
         },
         "x": 1040,
         "y": 900
@@ -189,6 +250,81 @@
         "from": "H2.X2",
         "to": "PS1.-V2",
         "color": "azul"
+      },
+      {
+        "from": "PS1.+V2",
+        "to": "plc.Q0_3.1",
+        "color": "rojo"
+      },
+      {
+        "from": "plc.Q0_3.2",
+        "to": "Y1.A1",
+        "color": "negro"
+      },
+      {
+        "from": "Y1.A2",
+        "to": "PS1.-V2",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "B1.BN",
+        "color": "rojo"
+      },
+      {
+        "from": "B1.BU",
+        "to": "PS1.-V1",
+        "color": "azul"
+      },
+      {
+        "from": "B1.BK",
+        "to": "plc.I0_3",
+        "color": "negro"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "B2.BN",
+        "color": "rojo"
+      },
+      {
+        "from": "B2.BU",
+        "to": "PS1.-V1",
+        "color": "azul"
+      },
+      {
+        "from": "B2.BK",
+        "to": "plc.I0_4",
+        "color": "negro"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "B3.BN",
+        "color": "rojo"
+      },
+      {
+        "from": "B3.BU",
+        "to": "PS1.-V1",
+        "color": "azul"
+      },
+      {
+        "from": "B3.BK",
+        "to": "plc.I0_5",
+        "color": "negro"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "B4.BN",
+        "color": "rojo"
+      },
+      {
+        "from": "B4.BU",
+        "to": "PS1.-V1",
+        "color": "azul"
+      },
+      {
+        "from": "B4.BK",
+        "to": "plc.I0_6",
+        "color": "negro"
       }
     ]
   }

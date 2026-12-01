@@ -302,7 +302,8 @@ function flowEye(x, y, z) {
   b.position.set(x, y, z);
   return b;
 }
-function buildFeeder() {
+function buildFeeder(p = {}, spec = null) {
+  if (p.empujador) return buildFeederPusher(p, spec);
   const g = new THREE.Group();
   const frame = mat(COL.frame);
   const w = FLOW_W;
@@ -353,6 +354,152 @@ function buildFeeder() {
       lamp.material.color.setHex(c);
       lamp.material.emissive.setHex(c === COL.off ? 0x000000 : c);
       lamp.material.emissiveIntensity = 0.6;
+    },
+  };
+}
+
+/**
+ * Cargador por gravedad con empujador neumático, como en una línea real: las
+ * cajas se apilan en un cargador de cuatro guías, la de abajo descansa a la
+ * altura de la banda y el cilindro (el de «Empujador», p. ej. Y1) la empuja
+ * a la cinta. Al volver el vástago, la pila cae una caja. Los sensores del
+ * cilindro (reed de retraído y extendido) van en su camisa.
+ */
+function buildFeederPusher(p, spec) {
+  const g = new THREE.Group();
+  const pusherId = String(p.empujador).split(".")[0];
+  // Caja: la misma que la cinta que recibe de este alimentador.
+  const myId = spec?.devices?.find((f) => f.params === p)?.id;
+  const belt = spec?.devices?.find((d) => CONVEYORS.has(d.type) && myId && String(d.params?.desde ?? "").split(".")[0] === myId);
+  const len = Math.max(0.05, Number(belt?.params?.pieza ?? 0.3));
+  const H = belt?.type === "jwsim/conveyor-physics" ? (len * 2) / 3 : len * 0.8;
+  const D = belt?.type === "jwsim/conveyor-physics" ? H : len;
+  const make = () => (belt?.type === "jwsim/conveyor-physics" ? cardboardBox(len, H, D) : box(len, H, D, mat(COL.piece)));
+  const w = len + 0.95; // largo total: cilindro + cargador
+  const mx = w - len / 2 - 0.02; // centro de la caja de abajo del cargador
+  const stroke = w + len / 2 - mx; // hasta el centro de la primera caja en la cinta
+  const frame = mat(COL.frame, { metalness: 0.35 });
+  const steel = mat(0xc9ced5, { metalness: 0.5, roughness: 0.35 });
+  // Mesa de deslizamiento a la altura de la banda, con patas.
+  const top = box(w - 0.02, 0.03, BELT_W, steel);
+  top.position.set(w / 2, DECK_Y - 0.015, 0);
+  g.add(top);
+  for (const x of [0.06, w - 0.06]) {
+    for (const z of [-BELT_W / 2 + 0.04, BELT_W / 2 - 0.04]) {
+      const leg = box(0.05, DECK_Y - 0.03, 0.05, frame);
+      leg.position.set(x, (DECK_Y - 0.03) / 2, z);
+      g.add(leg);
+    }
+  }
+  // Guías laterales del tramo de empuje.
+  for (const z of [-D / 2 - 0.03, D / 2 + 0.03]) {
+    const rail = box(w - (mx - len / 2) + 0.02, 0.05, 0.012, steel);
+    rail.position.set((mx - len / 2 + w) / 2, DECK_Y + 0.025, z);
+    g.add(rail);
+  }
+  // Cargador: cuatro ángulos verticales con las cajas apiladas dentro.
+  const tall = 0.95;
+  for (const x of [mx - len / 2 - 0.015, mx + len / 2 + 0.015]) {
+    for (const z of [-D / 2 - 0.015, D / 2 + 0.015]) {
+      const post = box(0.03, tall, 0.03, frame);
+      post.position.set(x, DECK_Y + H + 0.02 + tall / 2, z);
+      g.add(post);
+    }
+  }
+  const ring = box(len + 0.08, 0.03, D + 0.08, frame);
+  ring.position.set(mx, DECK_Y + H + 0.02 + tall, 0);
+  g.add(ring);
+  const NMAX = 4;
+  const stack = new THREE.Group();
+  for (let i = 0; i < NMAX; i++) {
+    const b = make();
+    b.position.set(mx, DECK_Y + H / 2 + i * (H + 0.002), 0);
+    stack.add(b);
+  }
+  g.add(stack);
+  // Caja que empuja el vástago (se dibuja aparte de la pila mientras avanza).
+  const carried = make();
+  carried.visible = false;
+  g.add(carried);
+  // Cilindro: camisa, tapas, vástago y placa de empuje (eje a media caja).
+  const cy = DECK_Y + H / 2;
+  const rear = 0.04;
+  const plate0 = mx - len / 2 - 0.012; // cara de la placa con el vástago adentro
+  const bodyL = plate0 - 0.08 - rear;
+  const alu = mat(0xc9ced5, { metalness: 0.3, roughness: 0.45 });
+  const body = cyl(0.04, bodyL, alu, 24);
+  body.rotation.z = Math.PI / 2;
+  body.position.set(rear + bodyL / 2, cy, 0);
+  g.add(body);
+  for (const x of [rear, rear + bodyL]) {
+    const cap = box(0.035, 0.1, 0.1, mat(0x3a5f8f, { roughness: 0.45 }));
+    cap.position.set(x, cy, 0);
+    g.add(cap);
+  }
+  const bracket = box(0.04, cy - DECK_Y + 0.05, 0.12, frame);
+  bracket.position.set(rear, (cy + DECK_Y) / 2 - 0.02, 0);
+  g.add(bracket);
+  const rod = cyl(0.012, 1, mat(0xf2f4f6, { metalness: 0.45, roughness: 0.15 }), 16);
+  rod.rotation.z = Math.PI / 2;
+  g.add(rod);
+  const plate = box(0.02, H * 0.8, D * 0.8, steel);
+  g.add(plate);
+  const rodX0 = rear + bodyL;
+  const setRod = (pos) => {
+    const px = plate0 + pos * stroke;
+    plate.position.set(px - 0.01, cy, 0);
+    rod.scale.y = Math.max(0.01, px - 0.02 - rodX0);
+    rod.position.set((rodX0 + px - 0.02) / 2, cy, 0);
+  };
+  setRod(0);
+  // Reed de retraído (atrás) y extendido (adelante) sobre la camisa.
+  const reed = (end) => {
+    const b = slotSensor();
+    b.position.set(end === "extendido" ? rear + bodyL - 0.08 : rear + 0.08, cy + 0.04 + 0.012, 0);
+    return b;
+  };
+  // Estado de la animación.
+  let delivered = false;
+  let drop = 0; // caída pendiente de la pila (m)
+  let vDrop = 0;
+  let lastT = performance.now();
+  return {
+    group: g,
+    size: [w, BELT_W],
+    pusherId,
+    reed,
+    lamp: null,
+    sensor: () => flowEye(mx, DECK_Y + H * 1.5, D / 2 + 0.06),
+    update(o, py = null, dt = 0) {
+      const now = performance.now();
+      const step = Math.min(0.1, (now - lastT) / 1000);
+      lastT = now;
+      const pv = py?.position;
+      const pos = Math.max(0, Math.min(1, pv && typeof pv === "object" ? Number(pv.value ?? 0) + Number(pv.rate ?? 0) * dt : Number(pv ?? 0)));
+      setRod(pos);
+      const q = Number(o.quedan ?? -1);
+      const n = q < 0 ? NMAX : Math.min(NMAX, q);
+      // Empuje: la caja de abajo sale con la placa; al llegar ya es de la cinta.
+      if (pos >= 0.995) delivered = true;
+      if (pos <= 0.01 && delivered) {
+        delivered = false;
+        drop = H + 0.002; // la pila baja una caja (cae por gravedad)
+        vDrop = 0;
+      }
+      if (drop > 0) {
+        vDrop += 9.81 * step;
+        drop = Math.max(0, drop - vDrop * step);
+      }
+      const moving = pos > 0.01 && !delivered && n > 0;
+      carried.visible = moving;
+      if (moving) carried.position.set(mx + pos * stroke, DECK_Y + H / 2, 0);
+      // La pila queda apoyada en la placa mientras el vástago está afuera.
+      const from = moving || delivered ? 1 : 0;
+      const to = moving ? n : delivered ? n + 1 : n;
+      stack.children.forEach((b, i) => {
+        b.visible = i >= from && i < to;
+        b.position.y = DECK_Y + H / 2 + i * (H + 0.002) + (from ? 0 : drop);
+      });
     },
   };
 }
@@ -1167,6 +1314,7 @@ function init() {
     V.labelsOn = true;
   }
   document.getElementById("view3d-labels")?.addEventListener("click", () => setLabels(!V.labelsOn));
+  document.getElementById("view3d-door")?.addEventListener("click", () => setDoor(!V.doorOpen));
   setLabels(V.labelsOn);
   new ResizeObserver(resize).observe(canvas.parentElement);
   setupPicking(canvas);
@@ -1577,7 +1725,7 @@ function rebuild(spec) {
   );
   // El cilindro de un tope o desviador va dibujado en su cinta.
   const onBelt = new Set(
-    spec.devices.filter((d) => CONVEYORS.has(d.type)).flatMap((d) => [d.params?.tope, d.params?.desvio]).filter(Boolean).map((r) => String(r).split(".")[0]),
+    spec.devices.filter((d) => CONVEYORS.has(d.type) || d.type === "jwsim/feeder").flatMap((d) => [d.params?.tope, d.params?.desvio, d.params?.empujador]).filter((r) => r && Number.isNaN(Number(r))).map((r) => String(r).split(".")[0]),
   );
   const plant = spec.devices.filter((d) => PLANT.has(d.type) && !(d.type === "jwsim/tank" && onRoof.has(d.id)) && !(CYLINDERS.has(d.type) && onBelt.has(d.id))).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
   let x = 0;
@@ -1648,8 +1796,29 @@ function rebuild(spec) {
     if (d.p3) placeAt(model.group, d.p3);
     const sh = align(model.group, d.p3);
     if (!d.p3) x += sh.dx;
+    // Cinta que recibe de un alimentador: arranca pegada a su mesa.
+    if (CONVEYORS.has(d.type) && !d.p3 && p.desde) {
+      const f = V.objects.get(String(p.desde).split(".")[0]);
+      if (f && f.type === "jwsim/feeder" && f.model.pusherId) {
+        model.group.position.x = f.model.group.position.x + f.model.size[0];
+        model.group.position.z = f.model.group.position.z;
+        x = model.group.position.x;
+      }
+    }
+    // Robot con sensor en la cinta: toma la caja parada contra el tope.
+    if (d.type === "jwsim/kuka-kr60" && !d.p3 && p.sensor) {
+      const c = V.objects.get(String(p.sensor).split(".")[0]);
+      if (c && CONVEYORS.has(c.type)) {
+        const cp = spec.devices.find((q) => q.id === String(p.sensor).split(".")[0])?.params ?? {};
+        const stop = Number(cp.tope ?? 0);
+        const at = stop > 0 ? stop - c.model.len / 2 : c.model.sB;
+        model.group.position.x = c.model.group.position.x + at - model.tomaX;
+        model.group.position.z = c.model.group.position.z;
+        x = model.group.position.x;
+      }
+    }
     // Robot: la mesa de toma queda justo bajo el final de la cinta que lo alimenta.
-    if (d.type === "jwsim/kuka-kr60" && !d.p3 && p.desde) {
+    if (d.type === "jwsim/kuka-kr60" && !d.p3 && p.desde && !p.sensor) {
       const c = V.objects.get(String(p.desde).split(".")[0]);
       if (c && CONVEYORS.has(c.type)) {
         model.group.position.x = c.model.group.position.x + c.model.size[0] + 0.12 - model.tomaX;
@@ -1664,8 +1833,17 @@ function rebuild(spec) {
     V.root.add(model.group);
     // Sensores enlazados a este equipo.
     const beacons = [];
-    for (const s of spec.devices.filter((q) => SENSORS.has(q.type) && sourceOf(q).startsWith(`${d.id}.`))) {
+    for (const s of spec.devices.filter((q) => SENSORS.has(q.type) && (sourceOf(q).startsWith(`${d.id}.`) || (model.pusherId && sourceOf(q).startsWith(`${model.pusherId}.`))))) {
       const key = sourceOf(s).slice(d.id.length + 1);
+      if (model.reed && s.type === "jwsim/sensor-cylinder") {
+        const b = model.reed(s.params.end);
+        const t = label(s.id);
+        t.position.y = 0.08;
+        b.add(t);
+        model.group.add(b);
+        beacons.push({ id: s.id, b });
+        continue;
+      }
       if (s.type === "jwsim/sensor-cylinder") {
         // Sobre el tubo (radio 0.09, eje a 0.9 m): atrás si marca retraído, adelante si extendido.
         const b = slotSensor();
@@ -2028,13 +2206,20 @@ function buildKukaKr60(p) {
   j6.add(at(box(0.12, 0.2, 0.14, grey), 0.06, 0, 0));
   const fingers = [-1, 1].map((sgn) => at(box(0.11, 0.025, 0.08, dark), 0.175, sgn * 0.09, 0));
   j6.add(...fingers);
-  const held = box(0.3, 0.3, 0.24, mat(COL.piece));
-  held.rotation.z = 0;
-  // La caja cuelga bajo el TCP (su cara superior en el TCP).
-  held.position.set(0.23 + 0.12, 0, 0);
-  held.rotation.y = Math.PI / 2;
+  // Caja en la pinza: la misma caja de cartón de la cinta (300 mm de largo,
+  // alto = «Alto de la caja»). Cuelga bajo el TCP y gira con la pinza.
+  const boxOf = (hb) => cardboardBox(0.3, hb, hb);
+  let heldH = 0.24;
+  let held = boxOf(heldH);
   held.visible = false;
-  j6.add(held);
+  g.add(held);
+  let yaw0 = null;
+  const toolYaw = () => {
+    const q = new THREE.Quaternion();
+    j6.getWorldQuaternion(q);
+    const v = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    return Math.atan2(-v.z, v.x);
+  };
   const tcp = new THREE.Object3D(); // punto TCP (pruebas: debe coincidir con x, y, z del modelo)
   tcp.position.set(0.23, 0, 0);
   j6.add(tcp);
@@ -2042,7 +2227,7 @@ function buildKukaKr60(p) {
   const w2r = (q) => new THREE.Vector3(BX + q[1] / 1000, PED + q[2] / 1000, q[0] / 1000);
   const stand = new THREE.Group();
   g.add(stand);
-  const waiting = box(0.3, 0.24, 0.3, mat(COL.piece));
+  let waiting = boxOf(0.24);
   waiting.visible = false;
   g.add(waiting);
   // Pallet de madera y sus cajas.
@@ -2069,10 +2254,42 @@ function buildKukaKr60(p) {
   krTag.position.set(0, 1.35, 0);
   kr.add(krTag);
   let geom = "";
-  const update = (o, dt = 0) => {
+  // Reloj propio de la vista: avanza con el reloj de pared (a la velocidad de
+  // la simulación) y se corrige suave hacia el tiempo de cada instantánea, sin
+  // ir hacia atrás. Así el robot no salta cuando llega una instantánea.
+  let clk = null;
+  let wall0 = 0;
+  const clockAt = (target, running) => {
+    const w = performance.now();
+    if (clk === null || !running || Math.abs(target - clk) > 0.4) clk = target;
+    else {
+      const next = clk + ((w - wall0) / 1000) * (V.simRate || 1);
+      clk = Math.max(clk, next + (target - next) * 0.12);
+    }
+    wall0 = w;
+    return clk;
+  };
+  const RAMPA = 0.2;
+  const perfil = (u) => {
+    if (u <= 0) return 0;
+    if (u >= 1) return 1;
+    const f = RAMPA, v = 1 / (1 - f);
+    if (u < f) return (v * u * u) / (2 * f);
+    if (u > 1 - f) return 1 - (v * (1 - u) * (1 - u)) / (2 * f);
+    return v * (u - f / 2);
+  };
+  const update = (o, dt = 0, simNow = null, running = false) => {
+    const tr = o.tramo;
+    const now = simNow == null ? null : clockAt(simNow, running);
     const a = (k) => {
+      // Con el tramo en curso, la pose sale del mismo perfil que usa el modelo.
+      if (tr && now != null) {
+        const i = Number(k.slice(1)) - 1;
+        const k2 = perfil((now - tr.t0) / Math.max(1e-6, tr.t1 - tr.t0));
+        return tr.de[i] + (tr.a[i] - tr.de[i]) * k2;
+      }
       const v = o[k];
-      return v && typeof v === "object" ? Number(v.value ?? 0) + Number(v.rate ?? 0) * dt : Number(v ?? 0);
+      return v && typeof v === "object" ? Number(v.value ?? 0) : Number(v ?? 0);
     };
     const R = Math.PI / 180;
     j1.rotation.z = -a("a1") * R;
@@ -2081,21 +2298,39 @@ function buildKukaKr60(p) {
     j4.rotation.x = a("a4") * R;
     j5.rotation.y = a("a5") * R;
     j6.rotation.x = a("a6") * R;
+    if (o.conCaja) {
+      if (yaw0 === null) yaw0 = toolYaw();
+      g.updateMatrixWorld(true);
+      const p = tcp.getWorldPosition(new THREE.Vector3());
+      g.worldToLocal(p);
+      held.position.set(p.x, p.y - heldH / 2, p.z);
+      held.rotation.y = toolYaw() - yaw0;
+    } else yaw0 = null;
     held.visible = !!o.conCaja;
     for (const [i, f] of fingers.entries()) f.position.y = (i ? 1 : -1) * (o.pinza ? 0.075 : 0.09);
     screen.material.emissive.setHex(o.emergencia ? 0x5a0d0d : 0x0b2236);
     // Geometría de la celda (cambia solo con los parámetros).
-    const key = JSON.stringify([o.toma, o.pallet, o.slots?.length, o.caja]);
+    const key = JSON.stringify([o.toma, o.pallet, o.slots?.length, o.caja, !!o.conSensor]);
     if (o.toma && key !== geom) {
       geom = key;
       stand.clear();
       const pt = w2r(o.toma);
       const hb = Number(o.caja ?? 240) / 1000;
       const top = pt.y - hb;
-      const table = box(0.45, top, 0.45, mat(COL.frame));
-      table.position.set(pt.x, top / 2, pt.z);
-      stand.add(table);
-      waiting.scale.y = hb / 0.24;
+      if (hb !== heldH) {
+        heldH = hb;
+        g.remove(held, waiting);
+        held = boxOf(hb);
+        waiting = boxOf(hb);
+        held.visible = waiting.visible = false;
+        g.add(held, waiting);
+      }
+      // Con sensor, la toma es la cinta (la caja la dibuja la cinta): sin mesa.
+      if (!o.conSensor) {
+        const table = box(0.45, top, 0.45, mat(COL.frame));
+        table.position.set(pt.x, top / 2, pt.z);
+        stand.add(table);
+      }
       waiting.position.set(pt.x, top + hb / 2, pt.z);
       palletG.clear();
       stacked.length = 0;
@@ -2110,14 +2345,14 @@ function buildKukaKr60(p) {
       }
       for (const s of o.slots ?? []) {
         const q = w2r(s);
-        const b = box(0.3, hb - 0.004, 0.3, mat(COL.piece));
+        const b = boxOf(hb);
         b.position.set(q.x, q.y - hb / 2, q.z);
         b.visible = false;
         palletG.add(b);
         stacked.push(b);
       }
     }
-    waiting.visible = Number(o.enToma ?? 0) > 0;
+    waiting.visible = !o.conSensor && Number(o.enToma ?? 0) > 0;
     stacked.forEach((b, i) => (b.visible = i < Number(o.enPallet ?? 0)));
   };
   update({ a1: 0, a2: -90, a3: 90, a4: 0, a5: 0, a6: 0 });
@@ -4043,7 +4278,20 @@ function buildPanel(spec, { bench = false } = {}) {
   hinge.rotation.y = bench ? 0 : -1.7;
   g.add(hinge);
   // Puerta (para armar a mano los mandos): su grupo y medidas; origen abajo a la izquierda, cara exterior en z = 0,011.
-  if (!bench) g.userData.door = { hinge, w: W, h: H, z: 0.011 };
+  // Mazo de la puerta (se rehace al abrir o cerrar la puerta).
+  let loom = null;
+  let reLoom = () => {};
+  if (!bench) {
+    g.userData.door = {
+      hinge, w: W, h: H, z: 0.011,
+      OPEN: -1.7,
+      /** Ángulo de la puerta (0 cerrada, -1,7 abierta), con el mazo detrás. */
+      set(angle) {
+        hinge.rotation.y = angle;
+        reLoom();
+      },
+    };
+  }
   const termPts = new Map();
   wirePanel();
   // Modo Diagnóstico: un punto por borne (se ven con el multímetro abierto),
@@ -4206,9 +4454,14 @@ function buildPanel(spec, { bench = false } = {}) {
     // Mazo de la puerta: manguera en espiral desde el borde de la bisagra
     // hasta la canaleta vertical.
     if (doorWires && !bench) {
-      hinge.updateMatrix();
-      const a = new THREE.Vector3(0.04, loomY, -0.065).applyMatrix4(hinge.matrix);
-      const pts = [[a.x, a.y, a.z], [-W / 2 + 0.03, y0 + loomY, D / 2 - 0.04], [-W / 2 + 0.035, y0 + loomY, zf + 0.12], [vdX, y0 + loomY, zf + 0.07]];
+      const loomPts = () => {
+        hinge.updateMatrix();
+        const a = new THREE.Vector3(0.04, loomY, -0.065).applyMatrix4(hinge.matrix);
+        // Con la puerta cerrándose, el mazo se recoge hacia adentro.
+        const k = Math.max(0, Math.min(1, -hinge.rotation.y / 1.7));
+        return [[a.x, a.y, a.z], [-W / 2 + 0.03 + (1 - k) * 0.03, y0 + loomY, D / 2 - 0.04 - (1 - k) * 0.06], [-W / 2 + 0.035, y0 + loomY, zf + 0.12], [vdX, y0 + loomY, zf + 0.07]];
+      };
+      const pts = loomPts();
       const spiral = (() => {
         const c = document.createElement("canvas");
         c.width = 64;
@@ -4230,7 +4483,13 @@ function buildPanel(spec, { bench = false } = {}) {
         return t;
       })();
       const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.011, 8), new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 })));
+      loom = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.011, 8), new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 }));
+      g.add(loom);
+      reLoom = () => {
+        const c = new THREE.CatmullRomCurve3(loomPts().map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
+        loom.geometry.dispose();
+        loom.geometry = new THREE.TubeGeometry(c, 24, 0.011, 8);
+      };
     }
   }
   // Torres de señalización (jwsim/stack-light) sobre el techo del tablero:
@@ -4260,7 +4519,10 @@ function buildPanel(spec, { bench = false } = {}) {
     g.add(tw);
   });
   const glandX = (k, n) => -W / 2 + 0.12 + (k * (W - 0.24)) / Math.max(1, n - 1);
-  bakeStatic(g, [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live)]);
+  const live = [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live)];
+  // La puerta se hornea aparte (gira entera al abrir y cerrar).
+  if (!bench) bakeStatic(hinge, live);
+  bakeStatic(g, [hinge, loom, ...live]);
   return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio };
 }
 
@@ -5383,12 +5645,55 @@ function checkQuality(now) {
   console.info(`[3D] ${V.frames.length} FPS: calidad reducida (sin reflejos del entorno)`);
 }
 
+// ------------------------------------------------------------ puerta del tablero
+// Abre o cierra la puerta con un giro suave (bisagra), no de golpe.
+V.doorOpen = true;
+V.doorAngle = null;
+function setDoor(open) {
+  V.doorOpen = !!open;
+  const b = document.getElementById("view3d-door");
+  if (b) {
+    b.textContent = V.doorOpen ? "Cerrar tablero" : "Abrir tablero";
+    b.setAttribute("aria-pressed", String(V.doorOpen));
+  }
+}
+function doorFrame() {
+  const dr = V.panel?.group?.userData?.door;
+  const b = document.getElementById("view3d-door");
+  if (b) b.hidden = !dr;
+  if (!dr?.set) return;
+  const target = V.doorOpen ? dr.OPEN : 0;
+  if (V.doorAngle === null || dr !== V.doorRef) {
+    // Tablero nuevo (se rearmó la planta): queda como estaba, sin animar.
+    V.doorRef = dr;
+    V.doorAngle = target;
+    V.doorAnim = null;
+    dr.set(target);
+    return;
+  }
+  if (V.doorAngle === target && !V.doorAnim) return;
+  // Giro con arranque y llegada suaves, por tiempo (igual con pocos cuadros):
+  // ~1 s de abierta a cerrada.
+  const now = performance.now();
+  if (!V.doorAnim || V.doorAnim.to !== target) {
+    const T = 1000 * Math.max(0.25, Math.abs(target - V.doorAngle) / Math.abs(dr.OPEN));
+    V.doorAnim = { from: V.doorAngle, to: target, t0: now, T };
+  }
+  const { from, to, t0, T } = V.doorAnim;
+  const u = Math.min(1, (now - t0) / T);
+  const k = u * u * (3 - 2 * u);
+  V.doorAngle = u >= 1 ? to : from + (to - from) * k;
+  if (u >= 1) V.doorAnim = null;
+  dr.set(V.doorAngle);
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   if (!V.visible) {
     V.qualityFrom = null;
     return;
   }
+  doorFrame();
   V.frames.push(now);
   while (V.frames.length && now - V.frames[0] > 1000) V.frames.shift();
   checkQuality(now);
@@ -5412,7 +5717,7 @@ function frame(now) {
       if (m.blade) m.blade.position.y = out.topeArriba ? 0.8 : 0.62;
       if (m.paddle) m.paddle.position.z = out.desviadorAfuera ? m.W / 2 - 0.02 : -m.W / 2 + 0.02;
     } else if (FLOW.has(o.type)) {
-      m.update(out);
+      m.update(out, m.pusherId ? outOf(m.pusherId) : null, dt);
     } else if (o.type === "jwsim/tank") {
       const lvl = Math.max(0.001, Math.min(1, Number(out.nivelPct ?? 0) / 100));
       m.water.scale.y = lvl * m.H;
@@ -5503,7 +5808,7 @@ function frame(now) {
     } else if (o.type === "jwsim/service-unit") {
       needleTo(m.gauge, Number(out.pressure ?? 0), 10);
     } else if (o.type === "jwsim/kuka-kr60") {
-      m.update(out, dt);
+      m.update(out, dt, V.snap ? Number(V.snap.t_ms) / 1000 + dt : null, running);
     } else {
       const pos = Math.max(0, Math.min(1, Number(out.position ?? 0)));
       // Vástago desde el interior de la tapa hasta la tuerca de la cabeza.
@@ -5648,6 +5953,11 @@ window.Jwsim3D = {
   },
   // Para las pruebas: cuadros por segundo del último segundo y objetos dibujados.
   fps: () => V.frames.length,
+  /** Puerta del tablero: abrir (true) o cerrar (false), con animación; sin argumento, el ángulo actual. */
+  door(open) {
+    if (open !== undefined) setDoor(!!open);
+    return V.doorAngle;
+  },
   /** Para pruebas: true si la vista bajó la calidad por falta de cuadros. */
   lowQuality: () => !!V.lowQuality,
   /** Modo Presentación (giro lento de la cámara, sin rótulos). */
@@ -5834,6 +6144,12 @@ window.Jwsim3D = {
     m.tcp.getWorldPosition(a);
     const b = m.rf.localToWorld(new THREE.Vector3(Number(o.x) / 1000, Number(o.y) / 1000, Number(o.z) / 1000));
     return { dibujado: a.toArray().map((v) => +v.toFixed(3)), modelo: b.toArray().map((v) => +v.toFixed(3)), dist: +a.distanceTo(b).toFixed(4) };
+  },
+  /** Para pruebas: TCP del robot tal como se dibuja en este cuadro (sin recalcular). */
+  tcpDrawn(id) {
+    const m = V.objects.get(id)?.model;
+    if (!m?.tcp) return null;
+    return m.tcp.getWorldPosition(new THREE.Vector3()).toArray();
   },
   objectAt(id) {
     const g = V.objects.get(id)?.model.group;
