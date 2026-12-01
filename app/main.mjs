@@ -774,6 +774,19 @@ ipcMain.handle("sketch:deleteFile", (_e, { dir, name }) => {
 // En las pruebas (JWSIM_WORKSPACE) no se muestra, salvo JWSIM_START_SCREEN=1.
 ipcMain.handle("app:startScreen", () => (process.env.JWSIM_START_SCREEN ?? (process.env.JWSIM_WORKSPACE ? "0" : "1")) === "1");
 
+// ------------------------------------------------------- cambios sin guardar
+// El aviso «¿Guardar los cambios?» sale al cerrar la ventana y antes de abrir
+// otro proyecto. En las pruebas (JWSIM_WORKSPACE) no sale, salvo JWSIM_UNSAVED_PROMPT=1.
+const unsavedPromptOn = () => (process.env.JWSIM_UNSAVED_PROMPT ?? (process.env.JWSIM_WORKSPACE ? "0" : "1")) === "1";
+ipcMain.handle("app:unsavedPrompt", () => unsavedPromptOn());
+let closeApproved = false;
+let appQuitting = false;
+app.on("before-quit", () => (appQuitting = true));
+ipcMain.handle("app:closeConfirm", () => {
+  closeApproved = true;
+  win?.close();
+});
+
 const editorCfgFile = () => join(app.getPath("userData"), "openplc-editor.json");
 function configuredEditor() {
   try {
@@ -2112,7 +2125,7 @@ function buildMenu() {
           { label: "Abrir en OpenPLC Editor", click: send("openInEditor") },
           { label: "Abrir carpeta de trabajo", click: () => shell.openPath(workspaceDir()) },
           { type: "separator" },
-          { role: "quit", label: "Salir" },
+          { label: "Salir", accelerator: process.platform === "darwin" ? "Cmd+Q" : undefined, click: () => win?.close() },
         ],
       },
       {
@@ -2282,6 +2295,16 @@ app.whenReady().then(() => {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+  // Cerrar la ventana (✕ o Archivo ▸ Salir): la interfaz pregunta si hay cambios sin guardar.
+  // app.quit() desde el actualizador o las pruebas cierra sin preguntar.
+  win.on("close", (e) => {
+    if (closeApproved || appQuitting || !rendererReady || !unsavedPromptOn()) return;
+    e.preventDefault();
+    forward("app:closeRequest");
+  });
+  win.on("closed", () => {
+    closeApproved = false;
   });
   win.loadFile(join(import.meta.dirname, "renderer", "index.html"));
   win.webContents.once("did-finish-load", () => {
