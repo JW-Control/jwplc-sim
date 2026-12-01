@@ -90,3 +90,66 @@ test("ordenar: red → diferencial → termomagnético → fuente en una fila (r
     assert.ok(!ends.every((id) => rail.includes(id)), `cable del riel cortado: ${ends.join(" – ")}`);
   }
 });
+
+test("ordenar: los finales de carrera de un cilindro permanecen acoplados encima de su émbolo", () => {
+  const pneum = {
+    devices: [
+      { id: "PS1", type: "jwsim/power-24vdc", x: 0, y: 0 },
+      { id: "plc", type: "jwsim/jwplc-basic", x: 240, y: 0 },
+      { id: "S1", type: "jwsim/pushbutton-no", x: 0, y: 600 },
+      { id: "Y1", type: "jwsim/solenoid-valve-2", x: 760, y: 440 },
+      { id: "A0", type: "jwsim/limit-switch", params: { model: "compacto", orientacion: "abajo", source: "Y1.position", min: 0, max: 0 }, x: 1040, y: 280 },
+      { id: "A1", type: "jwsim/limit-switch", params: { model: "compacto", orientacion: "abajo", source: "Y1.position", min: 1, max: 1 }, x: 1180, y: 280 },
+      { id: "Y2", type: "jwsim/solenoid-valve-2", x: 1520, y: 440 },
+      { id: "B0", type: "jwsim/limit-switch", params: { model: "compacto", orientacion: "abajo", source: "Y2.position", min: 0, max: 0 }, x: 1800, y: 280 },
+      { id: "B1", type: "jwsim/limit-switch", params: { model: "compacto", orientacion: "abajo", source: "Y2.position", min: 1, max: 1 }, x: 1940, y: 280 },
+    ],
+    wiring: [
+      { from: "PS1.+V1", to: "plc.24VDC" },
+      { from: "PS1.-V1", to: "plc.M0" },
+      { from: "PS1.-V1", to: "plc.M1" },
+      { from: "PS1.+V1", to: "S1.13" },
+      { from: "S1.14", to: "plc.I0_0" },
+      { from: "PS1.+V1", to: "A0.13" },
+      { from: "A0.14", to: "plc.I0_1" },
+      { from: "PS1.+V1", to: "A1.13" },
+      { from: "A1.14", to: "plc.I0_2" },
+      { from: "PS1.+V1", to: "B0.13" },
+      { from: "B0.14", to: "plc.I0_3" },
+      { from: "PS1.+V1", to: "B1.13" },
+      { from: "B1.14", to: "plc.I0_4" },
+      { from: "PS1.+V2", to: "plc.Q0_0.1" },
+      { from: "plc.Q0_0.2", to: "Y1.A+1" },
+      { from: "Y1.A+2", to: "PS1.-V2" },
+      { from: "PS1.+V2", to: "plc.Q0_1.1" },
+      { from: "plc.Q0_1.2", to: "Y1.A-1" },
+      { from: "Y1.A-2", to: "PS1.-V2" },
+      { from: "PS1.+V2", to: "plc.Q0_2.1" },
+      { from: "plc.Q0_2.2", to: "Y2.A+1" },
+      { from: "Y2.A+2", to: "PS1.-V2" },
+      { from: "PS1.+V2", to: "plc.Q0_3.1" },
+      { from: "plc.Q0_3.2", to: "Y2.A-1" },
+      { from: "Y2.A-2", to: "PS1.-V2" },
+    ],
+  };
+  const sc = new Scene(pneum);
+  const devs = geometry(pneum).map((d) => {
+    const raw = pneum.devices.find((x) => x.id === d.id);
+    const sz = /solenoid-valve/.test(d.type) ? [520, 220] : /limit-switch/.test(d.type) ? [120, 200] : [d.w, d.h];
+    return { ...d, w: sz[0], h: sz[1], params: raw.params };
+  });
+  const r = arrange(iecModel(sc), devs, pneum.wiring, { mountDy: { "jwsim/overload-relay": 340 } });
+  const P = r.pos;
+  assert.ok(!r.bands.above.includes("A0") && !r.bands.above.includes("B1"), "los finales de carrera no suben al grupo above");
+  assert.equal(P.A0.y, P.Y1.y - 160);
+  assert.equal(P.A1.y, P.Y1.y - 160);
+  assert.equal(P.A0.x, P.Y1.x + 280);
+  assert.equal(P.A1.x, P.Y1.x + 420);
+  assert.equal(P.B0.y, P.Y2.y - 160);
+  assert.equal(P.B1.y, P.Y2.y - 160);
+  assert.equal(P.B0.x, P.Y2.x + 280);
+  assert.equal(P.B1.x, P.Y2.x + 420);
+  // Sin colisión entre los finales de carrera y el PLC ni entre Y1 y Y2.
+  assert.ok(P.A0.y >= P.plc.y + 400, "A0/A1 quedan libres debajo del PLC");
+  assert.ok(P.Y1.x + 540 < P.Y2.x, "Y1+A1 no se enciman con Y2");
+});

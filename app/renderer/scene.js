@@ -1779,7 +1779,7 @@
       const sym = symbolFor(d);
       const terms = {};
       for (const [id, p] of Object.entries(sym.terms)) terms[id] = [p[0], p[1], sym.sides[id]];
-      return { id: d.id, type: d.type, w: sym.w, h: sym.h, mount: d.mount && canMount(d, devById(d.mount)) ? d.mount : undefined, terms };
+      return { id: d.id, type: d.type, w: sym.w, h: sym.h, mount: d.mount && canMount(d, devById(d.mount)) ? d.mount : undefined, params: d.params, terms };
     });
     const mountDy = Object.fromEntries(S.spec.devices.filter((d) => mountRule(d)).map((d) => [d.type, mountRule(d).dy]));
     const r = window.JwsimArrange.arrange(model, devs, S.spec.wiring, { mountDy });
