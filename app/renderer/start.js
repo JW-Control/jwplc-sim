@@ -215,14 +215,17 @@
   const hex = (t, extra = "") => `<span class="ini-hex ${t.total && t.done === t.total ? "full" : ""} ${t.open ? "" : "locked"} ${extra}">${icon(t.open ? t.icon : "lock")}</span>`;
 
   function ribbon() {
-    const b = (act, ico, label, title, cls = "") => `<button class="ini-rb ${cls}" data-act="${act}" title="${esc(title)}">${icon(ico)}<span>${label}</span></button>`;
+    const b = (act, ico, label, title, cls = "", sub = "") =>
+      `<button class="ini-rb ${cls}" data-act="${act}" title="${esc(title)}">${icon(ico)}<span>${label}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
     return (
       `<nav class="ini-ribbon" aria-label="Accesos">` +
-      `<div class="ini-rgroup"><small>Archivo</small><div>` +
-      b("new", "new", "Nuevo proyecto", "Arduino (C++) u OpenPLC (Ladder, ST, FBD…)", "start-big") +
-      b("open", "open", "Abrir", "Un sketch (.ino) o un proyecto del OpenPLC Editor", "start-big") +
-      b("openJwsim", "jwsim", "Proyecto JWPLC Sim", "Escena, simulación y programa (.jwsim)", "start-big") +
-      b("blank", "blank", "Sketch en blanco", "Seguir con un sketch nuevo, como Arduino IDE", "start-big") +
+      `<div class="ini-rgroup"><small>Nuevo</small><div>` +
+      b("new", "new", "Nuevo proyecto", "Asistente para crear un proyecto Arduino (C++) u OpenPLC (Ladder, ST, FBD…)", "start-big", "C++ · OpenPLC") +
+      b("blank", "blank", "Sketch en blanco", "Cerrar Inicio y seguir con un sketch .ino vacío, como en Arduino IDE", "start-big", ".ino nuevo") +
+      `</div></div>` +
+      `<div class="ini-rgroup"><small>Abrir</small><div>` +
+      b("openJwsim", "jwsim", "Abrir proyecto", "Abrir un proyecto completo de JWPLC Sim (.jwsim: escena 2D/3D, simulación y programa)", "start-big", ".jwsim") +
+      b("open", "open", "Abrir código", "Abrir un sketch de Arduino (.ino) o un proyecto del OpenPLC Editor (project.json)", "start-big", ".ino · OpenPLC") +
       `</div></div>` +
       `<div class="ini-rgroup"><small>Componentes</small><div>` +
       b("devices", "devices", "Dispositivos propios", "Equipos propios en la paleta del esquema") +

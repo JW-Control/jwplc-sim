@@ -5941,10 +5941,11 @@ body.dock-collapsed #btn-dock-toggle {
   max-width: 82px;
 }
 .ini .ini-rb {
-  width: 84px;
-  min-width: 0;
-  padding: 6px 4px;
-  gap: 4px;
+  min-width: 84px;
+  width: auto;
+  max-width: 108px;
+  padding: 6px 8px;
+  gap: 3px;
   align-items: center;
   text-align: center;
   white-space: normal;
@@ -5962,6 +5963,13 @@ body.dock-collapsed #btn-dock-toggle {
   color: var(--text);
   font-size: 11px;
   line-height: 1.2;
+}
+.ini .ini-rb small {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.15;
+  white-space: nowrap;
 }
 .ini-noimg {
   display: block;
