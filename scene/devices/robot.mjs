@@ -1,0 +1,603 @@
+// SPDX-FileCopyrightText: 2026 JW Control
+// SPDX-License-Identifier: GPL-3.0-or-later
+// @ts-check
+// Robot industrial KUKA KR 60-3 con su controlador KR C4 (alpha.20).
+//
+// Medidas, rangos y velocidades de los ejes según la ficha del fabricante
+// (KR 60-3: carga 60 kg, alcance 2033 mm, A1 ±185°, A2 +35/-135°,
+// A3 +158/-120°, A4 ±350°, A5 ±119°, A6 ±350°; 128, 102, 128, 260, 245 y
+// 322 °/s; cotas 815, 350, 850, 145, 820 y 170 mm).
+//
+// Como en una celda real, las trayectorias las calcula el controlador del
+// robot; el PLC elige qué hacer y cuándo. Dos maneras de mandarlo:
+//
+//  - Ethernet (KUKAVARPROXY, TCP 7000): el JWPLC lee y escribe variables
+//    globales de KRL. El programa JW_CELDA del robot (docs/robot/KRL) espera
+//    JW_START y corre JW_PROG (1 paletizar, 2 dejar en la salida, 3 reposo),
+//    o mueve al punto JW_DESTINO con JW_MOVER (punto a punto).
+//  - E/S de 24 V en Automático externo: $MOVE_ENABLE, $DRIVES_OFF,
+//    $DRIVES_ON, $CONF_MESS, $EXT_START, PGNO_VALID y PGNO (3 bits) del PLC;
+//    $RC_RDY1, $ALARM_STOP, $PERI_RDY, $STOPMESS, $PRO_ACT, $IN_HOME,
+//    PGNO_REQ, APPL_RUN y FIN ($OUT[2]) hacia el PLC.
+//
+// Simplificaciones: los movimientos son PTP con velocidad constante por eje
+// (sin rampas), la herramienta trabaja siempre vertical (pinza hacia abajo)
+// y la acometida 3×400 VAC del KR C4 no se cablea.
+
+import { earliest, ms } from "../device-kit.mjs";
+
+/** Cotas del KR 60-3 (m). */
+export const KR60 = { h: 0.815, a1: 0.35, a2: 0.85, a3: 0.145, d4: 0.82, d6: 0.17 };
+/** Largo de la pinza desde la brida hasta el TCP (m). */
+export const TOOL = 0.23;
+/** Rangos de los ejes (°). */
+export const LIMITS = [
+  [-185, 185], [-135, 35], [-120, 158], [-350, 350], [-119, 119], [-350, 350],
+];
+/** Velocidades máximas de los ejes con carga nominal (°/s). */
+export const VMAX = [128, 102, 128, 260, 245, 322];
+/** Posición de reposo (HOME de KUKA). */
+export const HOME = [0, -90, 90, 0, 0, 0];
+
+const D2R = Math.PI / 180;
+const R2D = 180 / Math.PI;
+const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+const r1 = (v) => (Math.round(v * 10) / 10 || 0).toFixed(1);
+const fromOut = (d) => (String(d).includes(".") ? String(d) : `${String(d)}.salidas`);
+
+// ------------------------------------------------------------- cinemática
+// Marco del robot como en KUKA: X adelante, Y a la izquierda, Z arriba (mm).
+// A1 positivo gira en sentido horario visto desde arriba; A2 = -90 deja el
+// brazo vertical; A3 = 90 deja el antebrazo horizontal; A5 = 90 apunta la
+// brida hacia abajo con el antebrazo horizontal.
+
+/** Matriz 4×4 en filas (16 números). */
+const mul = (a, b) => {
+  const r = new Array(16).fill(0);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) r[i * 4 + j] += a[i * 4 + k] * b[k * 4 + j];
+  return r;
+};
+const tr = (x, y, z) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
+const rx = (d) => { const c = Math.cos(d * D2R), s = Math.sin(d * D2R); return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1]; };
+const ry = (d) => { const c = Math.cos(d * D2R), s = Math.sin(d * D2R); return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1]; };
+const rz = (d) => { const c = Math.cos(d * D2R), s = Math.sin(d * D2R); return [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; };
+
+/**
+ * Cinemática directa: posición del TCP (mm) y orientación A, B, C (°, ZYX de KUKA).
+ * @param {number[]} j ejes A1..A6 (°)
+ */
+export function forward(j) {
+  const K = KR60;
+  let T = rz(-j[0]);
+  T = mul(T, tr(K.a1, 0, K.h));
+  T = mul(T, ry(j[1]));
+  T = mul(T, tr(K.a2, 0, 0));
+  T = mul(T, ry(j[2]));
+  T = mul(T, tr(K.d4, 0, K.a3));
+  T = mul(T, rx(j[3]));
+  T = mul(T, ry(j[4]));
+  T = mul(T, tr(K.d6 + TOOL, 0, 0));
+  T = mul(T, rx(j[5]));
+  const B = Math.atan2(-T[8], Math.hypot(T[0], T[4]));
+  let A, C;
+  if (Math.abs(Math.cos(B)) < 1e-6) {
+    // Herramienta vertical (B = ±90): A y C se confunden; KUKA informa C = 0.
+    C = 0;
+    A = Math.atan2(-T[1], T[5]);
+  } else {
+    A = Math.atan2(T[4], T[0]);
+    C = Math.atan2(T[9], T[10]);
+  }
+  return { x: T[3] * 1000, y: T[7] * 1000, z: T[11] * 1000, a: A * R2D, b: B * R2D, c: C * R2D };
+}
+
+/**
+ * Cinemática inversa con la herramienta vertical (B = 90) y giro A.
+ * @param {{ x: number, y: number, z: number, a?: number }} p mm y °
+ * @returns {number[] | null} ejes, o null si queda fuera de alcance o de los rangos
+ */
+export function inverse(p) {
+  const K = KR60;
+  const x = p.x / 1000, y = p.y / 1000, z = p.z / 1000;
+  const A1 = -Math.atan2(y, x) * R2D;
+  const r = Math.hypot(x, y);
+  const wz = z + K.d6 + TOOL; // centro de la muñeca, sobre el TCP
+  const dx = r - K.a1, dz = wz - K.h;
+  const L2 = K.a2, L3 = Math.hypot(K.d4, K.a3), phi = Math.atan2(K.a3, K.d4);
+  const D2 = dx * dx + dz * dz;
+  const cq = (D2 - L2 * L2 - L3 * L3) / (2 * L2 * L3);
+  if (cq < -1 || cq > 1) return null;
+  const q = Math.acos(cq);
+  const e2 = Math.atan2(dz, dx) + Math.atan2(L3 * Math.sin(q), L2 + L3 * Math.cos(q));
+  const e3 = e2 - q - phi;
+  const A2 = -e2 * R2D;
+  const A3 = (e2 - e3) * R2D;
+  const A5 = 90 + e3 * R2D;
+  // Giro de la pinza: con B = 90, A = -A1 - A6 (ver forward()).
+  const A6 = -num(p.a, 0) - A1;
+  const j = [A1, A2, A3, 0, A5, A6];
+  return j.every((v, i) => v >= LIMITS[i][0] - 1e-6 && v <= LIMITS[i][1] + 1e-6) ? j : null;
+}
+
+/** Duración de un PTP (s) con la velocidad de programa ov (0-1). */
+export function ptpTime(from, to, ov) {
+  let t = 0;
+  for (let i = 0; i < 6; i++) t = Math.max(t, Math.abs(to[i] - from[i]) / (VMAX[i] * Math.max(0.01, ov)));
+  return Math.max(0.12, t);
+}
+
+// ------------------------------------------------------------ texto de KRL
+/** Valor de KRL a texto, como lo devuelve KUKAVARPROXY. */
+function krlText(v) {
+  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : v.toFixed(3);
+  return String(v);
+}
+/** Texto de KRL a valor (BOOL, INT/REAL o agregado). */
+function krlParse(s) {
+  const t = String(s).trim();
+  if (/^true$/i.test(t)) return true;
+  if (/^false$/i.test(t)) return false;
+  if (t.startsWith("{")) {
+    /** @type {Record<string, number>} */
+    const o = {};
+    for (const m of t.replace(/^\{\s*\w+\s*:/, "{").matchAll(/([A-Za-z]\w*)\s+(-?[\d.]+(?:e-?\d+)?)/g)) o[m[1].toUpperCase()] = Number(m[2]);
+    return o;
+  }
+  if (t.startsWith("#")) return t;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : t;
+}
+const pos6 = (p) => `{E6POS: X ${r1(p.x)}, Y ${r1(p.y)}, Z ${r1(p.z)}, A ${r1(p.a)}, B ${r1(p.b)}, C ${r1(p.c)}, S 2, T 2, E1 0.0, E2 0.0, E3 0.0, E4 0.0, E5 0.0, E6 0.0}`;
+const axis6 = (j) => `{E6AXIS: A1 ${r1(j[0])}, A2 ${r1(j[1])}, A3 ${r1(j[2])}, A4 ${r1(j[3])}, A5 ${r1(j[4])}, A6 ${r1(j[5])}, E1 0.0, E2 0.0, E3 0.0, E4 0.0, E5 0.0, E6 0.0}`;
+
+/**
+ * Respuesta de KUKAVARPROXY a una trama completa del cliente.
+ * Pedido:   [id 2][largo 2][modo 1: 0 leer, 1 escribir][largo nombre 2][nombre][largo valor 2][valor] (escritura)
+ * Respuesta: [id 2][largo 2][modo 1][largo valor 2][valor][estado 3: 00 01 01 = correcto]
+ * @param {number[]} frame
+ * @param {(name: string, value?: string) => string | null} access null = variable inexistente
+ */
+export function kvpAnswer(frame, access) {
+  const id = [frame[0], frame[1]];
+  const mode = frame[4];
+  const nl = (frame[5] << 8) | frame[6];
+  const name = Buffer.from(frame.slice(7, 7 + nl)).toString("latin1");
+  let value;
+  if (mode === 1) {
+    const o = 7 + nl;
+    const vl = (frame[o] << 8) | frame[o + 1];
+    value = Buffer.from(frame.slice(o + 2, o + 2 + vl)).toString("latin1");
+  }
+  const res = access(name, value);
+  const body = Buffer.from(res ?? "", "latin1");
+  const ok = res !== null;
+  const len = 1 + 2 + body.length + 3;
+  return [...id, (len >> 8) & 255, len & 255, mode, (body.length >> 8) & 255, body.length & 255, ...body, 0, ok ? 1 : 0, ok ? 1 : 0];
+}
+
+/** Códigos de JW_FALLA. */
+export const FALLAS = {
+  0: "sin falla",
+  1: "programa inexistente",
+  2: "pallet lleno",
+  3: "punto fuera de alcance",
+  4: "paro de emergencia",
+  5: "accionamientos apagados",
+  6: "pieza soltada fuera de lugar",
+};
+
+const IN_EXT = ["MOVE_ENABLE", "DRIVES_OFF", "DRIVES_ON", "CONF_MESS", "EXT_START", "PGNO_VALID", "PGNO1", "PGNO2", "PGNO3"];
+const OUT_EXT = ["RC_RDY1", "ALARM_STOP", "PERI_RDY", "STOPMESS", "PRO_ACT", "IN_HOME", "PGNO_REQ", "APPL_RUN", "FIN"];
+const ETH = "Ethernet (KUKAVARPROXY)";
+const EXT = "E/S Automático externo";
+
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const kukaKr60 = {
+  type: "jwsim/kuka-kr60",
+  version: "1.0.0",
+  name: "Robot KUKA KR 60-3 con KR C4",
+  category: "Robótica",
+  description:
+    "Robot industrial de 6 ejes KUKA KR 60-3 (60 kg, alcance 2033 mm, rangos y velocidades de la ficha) con su controlador KR C4 y pinza. Toma las cajas que caen al final de una cinta («Recibe de», p. ej. C1) y las paletiza o las deja en la salida (otra cinta recibe de R1). Se manda por Ethernet con KUKAVARPROXY (TCP 7000 en su IP): JW_PROG (1 paletizar, 2 dejar en la salida, 3 reposo) y JW_START; responde JW_OCUPADO, JW_FIN y JW_FALLA. Punto a punto: JW_DESTINO = {X, Y, Z, A} en mm y JW_MOVER; responde JW_EN_POS; JW_PINZA abre y cierra. Se leen también $AXIS_ACT, $POS_ACT, $IN_HOME, $PRO_ACT y se escribe $OV_PRO (velocidad %). O por E/S de 24 V en Automático externo ($MOVE_ENABLE, $DRIVES_OFF, $DRIVES_ON, $CONF_MESS, $EXT_START, PGNO_VALID, PGNO1-3; salidas $RC_RDY1 … APPL_RUN y FIN en DOC).",
+  parameters: [
+    { id: "interfaz", label: "Mando desde el PLC", type: "enum", options: [ETH, EXT], default: ETH },
+    { id: "ip", label: "IP del KR C4", type: "string", default: "192.168.250.30", group: "Ethernet" },
+    { id: "port", label: "Puerto KUKAVARPROXY", type: "number", default: 7000, group: "Ethernet" },
+    { id: "cable", label: "Cable de red conectado", type: "boolean", default: true, group: "Ethernet" },
+    { id: "arranque", label: "JW_CELDA en marcha al energizar", type: "boolean", default: true, group: "Ethernet", hint: "como si el operador ya dio Marcha en el smartPAD (modo AUT)" },
+    { id: "ov", label: "Velocidad de programa ($OV_PRO)", type: "number", default: 30, unit: "%" },
+    { id: "desde", label: "Recibe de", type: "string", default: "", hint: "cinta cuyo final cae en la toma (p. ej. C1)" },
+    { id: "pieza", label: "Alto de la caja", type: "number", default: 240, unit: "mm" },
+    { id: "tomaX", label: "Toma X", type: "number", default: 0, unit: "mm", group: "Puntos" },
+    { id: "tomaY", label: "Toma Y", type: "number", default: -1500, unit: "mm", group: "Puntos" },
+    { id: "tomaZ", label: "Toma Z (cara de la caja)", type: "number", default: 480, unit: "mm", group: "Puntos" },
+    { id: "palletX", label: "Pallet X (centro)", type: "number", default: 0, unit: "mm", group: "Puntos" },
+    { id: "palletY", label: "Pallet Y (centro)", type: "number", default: 1500, unit: "mm", group: "Puntos" },
+    { id: "palletZ", label: "Pallet Z (superficie)", type: "number", default: -350, unit: "mm", group: "Puntos" },
+    { id: "filas", label: "Pallet: filas", type: "number", default: 2, group: "Puntos" },
+    { id: "columnas", label: "Pallet: columnas", type: "number", default: 3, group: "Puntos" },
+    { id: "capas", label: "Pallet: capas", type: "number", default: 2, group: "Puntos" },
+    { id: "salidaX", label: "Salida X", type: "number", default: 1500, unit: "mm", group: "Puntos" },
+    { id: "salidaY", label: "Salida Y", type: "number", default: 0, unit: "mm", group: "Puntos" },
+    { id: "salidaZ", label: "Salida Z", type: "number", default: 480, unit: "mm", group: "Puntos" },
+  ],
+  terminals: [
+    { id: "+24V", label: "+24V (fuente interna de E/S)" },
+    { id: "0V", label: "0V (común de entradas)" },
+    ...IN_EXT.map((id) => ({ id, label: id.startsWith("PGNO") || id === "FIN" ? id : `$${id}` })),
+    { id: "DOC", label: "DOC (común de salidas)" },
+    ...OUT_EXT.map((id) => ({ id: `Q_${id}`, label: id === "FIN" ? "FIN ($OUT[2])" : id.startsWith("PGNO") || id === "APPL_RUN" ? id : `$${id}` })),
+  ],
+  actions: [
+    { id: "emergencia", label: "Paro de emergencia (smartPAD)", kind: "toggle" },
+    { id: "acusar", label: "Acusar mensajes", kind: "momentary" },
+    { id: "marcha", label: "Marcha (smartPAD, modo AUT)", kind: "momentary" },
+    { id: "pallet", label: "Cambiar pallet", kind: "momentary" },
+    { id: "pieza", label: "Poner caja en la toma", kind: "momentary" },
+  ],
+  electrical: () => ({
+    sources: [{ id: "dc", pos: "+24V", neg: "0V", kind: "DC", volts: 24, controlled: true }],
+    loads: IN_EXT.map((id) => ({ id, a: id, b: "0V", rating: "24VDC", polar: true })),
+    contacts: Object.fromEntries(OUT_EXT.map((id) => [id, ["DOC", `Q_${id}`]])),
+  }),
+  net: (p) => ({ role: "server", protocol: "kvp", ip: String(p.ip), port: Number(p.port) || 7000 }),
+  reads: (p) => (p.desde ? [{ id: "entrada", source: fromOut(p.desde) }] : []),
+  create(ctx) {
+    const P = ctx.params;
+    const ext = P.interfaz === EXT;
+    const box = Math.max(50, num(P.pieza, 240));
+    const toma = { x: num(P.tomaX, 0), y: num(P.tomaY, -1500), z: num(P.tomaZ, 480), a: 0 };
+    const salida = { x: num(P.salidaX, 1500), y: num(P.salidaY, 0), z: num(P.salidaZ, 480), a: 0 };
+    const pal = { x: num(P.palletX, 0), y: num(P.palletY, 1500), z: num(P.palletZ, -350) };
+    const nf = Math.max(1, Math.round(num(P.filas, 2)));
+    const nc = Math.max(1, Math.round(num(P.columnas, 3)));
+    const nl = Math.max(1, Math.round(num(P.capas, 2)));
+    const pitch = box + 60;
+    /** Lugar n del pallet (cara superior de la caja ya puesta). */
+    const slot = (n) => {
+      const capa = Math.floor(n / (nf * nc));
+      const k = n % (nf * nc);
+      const f = Math.floor(k / nc), c = k % nc;
+      return { x: pal.x + (f - (nf - 1) / 2) * pitch, y: pal.y + (c - (nc - 1) / 2) * pitch, z: pal.z + (capa + 1) * box, a: 0 };
+    };
+    const up = (p, dz = 300) => ({ ...p, z: p.z + dz });
+
+    // Estado del controlador.
+    let powered = false;
+    let drives = !ext; // accionamientos (en AUT los da el operador con Marcha; aquí al energizar)
+    let celda = false; // JW_CELDA (o CELL.SRC en EXT) corriendo
+    let falla = 0;
+    let ov = Math.max(1, Math.min(100, num(P.ov, 30))) / 100;
+    let joints = [...HOME];
+    /** @type {{ from: number[], to: number[], t0: bigint, t1: bigint } | null} */
+    let move = null;
+    /** @type {any[]} pasos pendientes del programa en curso */
+    let steps = [];
+    let stepEnd = 0n;
+    let prog = 0; // programa en curso (0 = ninguno)
+    let ocupado = false, fin = false, enPos = false, pinza = false, conCaja = false;
+    let enToma = 0, enPallet = 0, salidas = 0, soltadas = 0, ciclos = 0;
+    /** @type {number | null} */
+    let lastIn = null;
+    // Variables globales de KRL que escribe el PLC por KUKAVARPROXY.
+    const V = { JW_START: false, JW_PROG: 0, JW_MOVER: false, JW_PINZA: false, JW_ACUSAR: false };
+    /** @type {{ x: number, y: number, z: number, a: number }} */
+    let destino = { ...forward(HOME) };
+    let pend = { start: false, mover: false, pinza: /** @type {boolean | null} */ (null), acusar: false };
+    // Automático externo: flancos de las entradas.
+    let prevIn = /** @type {Record<string, boolean>} */ ({});
+    let pgnoReq = false;
+    let finPulse = false;
+    let tNow = 0n;
+    let netDirty = false;
+
+    const jointsAt = (t) => {
+      if (!move) return joints;
+      if (t >= move.t1) return move.to;
+      const k = Number(t - move.t0) / Number(move.t1 - move.t0);
+      return move.from.map((v, i) => v + (move.to[i] - v) * k);
+    };
+    const near = (p, q, tol = 30) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) <= tol;
+    const tcp = () => forward(jointsAt(tNow));
+    const atHome = () => !move && jointsAt(tNow).every((v, i) => Math.abs(v - HOME[i]) < 0.5);
+
+    /** Detiene en seco (paro): congela los ejes donde estén. */
+    const halt = (t) => {
+      joints = jointsAt(t);
+      move = null;
+      steps = [];
+      ocupado = false;
+      prog = 0;
+    };
+    const fault = (t, code) => {
+      falla = code;
+      halt(t);
+    };
+    /** Cierra o abre la pinza donde esté el TCP: toma o deja una caja. */
+    const grip = (close) => {
+      const p = tcp();
+      if (close && !pinza) {
+        pinza = true;
+        if (enToma > 0 && near(p, toma, 40)) {
+          enToma--;
+          conCaja = true;
+        }
+      } else if (!close && pinza) {
+        pinza = false;
+        if (!conCaja) return;
+        conCaja = false;
+        if (enPallet < nf * nc * nl && near(p, slot(enPallet), 40)) enPallet++;
+        else if (near(p, salida, 60)) salidas++;
+        else if (near(p, toma, 40)) enToma++;
+        else {
+          soltadas++;
+          return 6;
+        }
+      }
+      return 0;
+    };
+    /** Programa de JW_CELDA como pasos (mover, pinza, esperar caja). */
+    const program = (n) => {
+      if (n === 3) return [{ to: HOME }];
+      if (n !== 1 && n !== 2) return null;
+      const dest = n === 1 ? slot(enPallet) : salida;
+      if (n === 1 && enPallet >= nf * nc * nl) return "lleno";
+      return [
+        { to: up(toma) }, { wait: "caja" }, { to: toma }, { grip: true }, { dwell: 0.3 }, { to: up(toma) },
+        { to: up(dest) }, { to: dest }, { grip: false }, { dwell: 0.3 }, { to: up(dest) }, { to: HOME },
+      ];
+    };
+    const startProgram = (t, n) => {
+      if (!drives || !celda || falla) return;
+      const s = program(n);
+      if (s === null) return fault(t, 1);
+      if (s === "lleno") return fault(t, 2);
+      // Los puntos fuera de alcance se detectan antes de mover.
+      for (const st of s) if (st.to && st.to !== HOME && !inverse(st.to)) return fault(t, 3);
+      steps = s;
+      prog = n;
+      ocupado = true;
+      fin = false;
+      stepEnd = t;
+    };
+    /** Ejecuta los pasos que vencen hasta t. */
+    const run = (t) => {
+      for (let guard = 0; guard < 50; guard++) {
+        if (move && t >= move.t1) {
+          joints = move.to;
+          move = null;
+        }
+        if (move || t < stepEnd) return;
+        const st = steps[0];
+        if (!st) {
+          if (ocupado) {
+            ocupado = false;
+            if (prog) {
+              fin = true;
+              finPulse = true;
+              ciclos++;
+            }
+            prog = 0;
+          }
+          return;
+        }
+        if (st.wait === "caja") {
+          if (enToma <= 0) return; // espera la caja sobre la toma
+          steps.shift();
+          continue;
+        }
+        steps.shift();
+        if (st.to) {
+          const target = Array.isArray(st.to) ? st.to : inverse(st.to);
+          if (!target) return fault(t, 3);
+          const dur = ptpTime(joints, target, ov);
+          move = { from: joints, to: target, t0: t, t1: t + BigInt(Math.round(dur * 1e9)) };
+          stepEnd = move.t1;
+        } else if (st.grip !== undefined) {
+          const f = grip(st.grip);
+          if (f) return fault(t, f);
+        } else if (st.dwell) stepEnd = t + BigInt(Math.round(st.dwell * 1e9));
+      }
+    };
+
+    /** Lectura y escritura de variables por KUKAVARPROXY. */
+    const access = (name, value) => {
+      const n = name.trim().toUpperCase();
+      if (value !== undefined) {
+        const v = krlParse(value);
+        netDirty = true;
+        switch (n) {
+          case "JW_START": V.JW_START = !!v; if (v) pend.start = true; return krlText(V.JW_START);
+          case "JW_PROG": V.JW_PROG = Math.round(num(v, 0)); return krlText(V.JW_PROG);
+          case "JW_MOVER": V.JW_MOVER = !!v; if (v) pend.mover = true; return krlText(V.JW_MOVER);
+          case "JW_PINZA": V.JW_PINZA = !!v; pend.pinza = !!v; return krlText(V.JW_PINZA);
+          case "JW_ACUSAR": if (v) pend.acusar = true; return "FALSE";
+          case "JW_FIN": fin = !!v; return krlText(fin);
+          case "JW_PALLET": enPallet = Math.max(0, Math.round(num(v, 0))); return krlText(enPallet);
+          case "$OV_PRO": ov = Math.max(1, Math.min(100, num(v, 30))) / 100; return krlText(Math.round(ov * 100));
+          case "JW_DESTINO": {
+            if (typeof v !== "object") return null;
+            const o = /** @type {Record<string, number>} */ (v);
+            destino = { x: o.X ?? destino.x, y: o.Y ?? destino.y, z: o.Z ?? destino.z, a: o.A ?? destino.a };
+            return pos6({ ...destino, b: 90, c: 0 });
+          }
+          default: return null;
+        }
+      }
+      const p = tcp();
+      switch (n) {
+        case "JW_START": return krlText(V.JW_START);
+        case "JW_PROG": return krlText(V.JW_PROG);
+        case "JW_MOVER": return krlText(V.JW_MOVER);
+        case "JW_PINZA": return krlText(pinza);
+        case "JW_OCUPADO": return krlText(ocupado || !!move);
+        case "JW_FIN": return krlText(fin);
+        case "JW_EN_POS": return krlText(enPos);
+        case "JW_FALLA": return krlText(falla);
+        case "JW_TOMA": return krlText(enToma > 0);
+        case "JW_PALLET": return krlText(enPallet);
+        case "JW_CICLOS": return krlText(ciclos);
+        case "JW_DESTINO": return pos6({ ...destino, b: 90, c: 0 });
+        case "$OV_PRO": return krlText(Math.round(ov * 100));
+        case "$AXIS_ACT": return axis6(jointsAt(tNow));
+        case "$POS_ACT": return pos6(p);
+        case "$IN_HOME": return krlText(atHome());
+        case "$PRO_ACT": return krlText(celda && drives);
+        case "$PERI_RDY": return krlText(drives);
+        case "$STOPMESS": return krlText(falla === 4 || !drives);
+        case "$MODE_OP": return ext ? "#EX" : "#AUT";
+        case "$OUT[1]": return krlText(pinza);
+        case "$OUT[2]": return krlText(fin);
+        default: return null;
+      }
+    };
+
+    const outputsOf = (t) => {
+      const j = jointsAt(t);
+      const rates = move && t < move.t1 ? move.to.map((v, i) => (v - move.from[i]) / (Number(move.t1 - move.t0) / 1e9)) : [0, 0, 0, 0, 0, 0];
+      const p = forward(j);
+      const home = atHome();
+      const extOut = {
+        RC_RDY1: powered && !falla && drives,
+        ALARM_STOP: powered && falla !== 4,
+        PERI_RDY: powered && drives,
+        STOPMESS: powered && (falla !== 0 || !drives),
+        PRO_ACT: powered && celda && drives,
+        IN_HOME: powered && home,
+        PGNO_REQ: powered && pgnoReq && celda && !ocupado,
+        APPL_RUN: powered && ocupado,
+        FIN: powered && fin,
+      };
+      return {
+        contacts: extOut,
+        outputs: {
+          powered,
+          ...Object.fromEntries(j.map((v, i) => [`a${i + 1}`, { value: v, rate: rates[i] }])),
+          x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z),
+          pinza, conCaja, enToma, enPallet, salidas, soltadas, ciclos,
+          palletLleno: enPallet >= nf * nc * nl,
+          ocupado: ocupado || !!move, fin, enPos, falla, fallaTxt: FALLAS[falla] ?? "",
+          programa: prog, accionamientos: drives, celda, enReposo: home,
+          emergencia: falla === 4,
+          modo: ext ? "EXT" : "AUT", ov: Math.round(ov * 100),
+          // Geometría para la vista 3D.
+          toma: [toma.x, toma.y, toma.z], salida: [salida.x, salida.y, salida.z], pallet: [pal.x, pal.y, pal.z],
+          slots: Array.from({ length: nf * nc * nl }, (_, i) => { const s = slot(i); return [s.x, s.y, s.z]; }),
+          caja: box,
+          ...Object.fromEntries(OUT_EXT.map((k) => [`q_${k}`, extOut[k]])),
+        },
+      };
+    };
+
+    return {
+      update(t, inp) {
+        tNow = t;
+        const wasPowered = powered;
+        powered = true; // KR C4 con su acometida propia
+        if (!wasPowered && powered) {
+          drives = !ext;
+          celda = !ext && P.arranque !== false;
+        }
+        // Cajas que caen de la cinta a la toma.
+        const inN = Math.max(0, Math.round(num(inp.values.entrada, 0)));
+        if (lastIn !== null && inN > lastIn) enToma += inN - lastIn;
+        lastIn = inN;
+        if (inp.actions.pieza && !prevIn.__pieza) enToma++;
+        prevIn.__pieza = !!inp.actions.pieza;
+        if (inp.actions.pallet && !prevIn.__pallet) enPallet = 0;
+        prevIn.__pallet = !!inp.actions.pallet;
+
+        // Paro de emergencia (smartPAD): detiene en seco y apaga los accionamientos.
+        if (inp.actions.emergencia) {
+          if (falla !== 4) fault(t, 4);
+          drives = false;
+        }
+        const acusar = (!!inp.actions.acusar && !prevIn.__acusar) || pend.acusar;
+        prevIn.__acusar = !!inp.actions.acusar;
+        pend.acusar = false;
+        if (acusar && !inp.actions.emergencia) {
+          falla = 0;
+          if (!ext) drives = true;
+        }
+        if (inp.actions.marcha && !prevIn.__marcha && !ext && !falla) {
+          drives = true;
+          celda = true;
+        }
+        prevIn.__marcha = !!inp.actions.marcha;
+
+        if (ext) {
+          // Automático externo por E/S de 24 V.
+          const I = Object.fromEntries(IN_EXT.map((id) => [id, !!inp.loads[id]?.on]));
+          const rise = (id) => I[id] && !prevIn[id];
+          if (!I.DRIVES_OFF || !I.MOVE_ENABLE) {
+            // $DRIVES_OFF activo en bajo; sin $MOVE_ENABLE no hay movimiento.
+            if (drives || ocupado) halt(t);
+            drives = false;
+            if (!I.MOVE_ENABLE) celda = false;
+          } else if (I.DRIVES_ON && !inp.actions.emergencia) drives = true;
+          if (rise("CONF_MESS") && !inp.actions.emergencia) falla = 0;
+          if (rise("EXT_START") && drives && !falla) {
+            celda = true;
+            pgnoReq = true;
+          }
+          if (rise("PGNO_VALID") && celda && pgnoReq && !ocupado) {
+            const n = (I.PGNO1 ? 1 : 0) + (I.PGNO2 ? 2 : 0) + (I.PGNO3 ? 4 : 0);
+            fin = false;
+            startProgram(t, n);
+          }
+          for (const id of IN_EXT) prevIn[id] = I[id];
+        } else {
+          // Ethernet: JW_CELDA atiende las variables que escribió el PLC.
+          if (pend.start && celda && drives && !ocupado && !falla) {
+            pend.start = false;
+            V.JW_START = false; // el programa del robot la consume
+            startProgram(t, V.JW_PROG);
+          } else if (pend.start && (falla || !drives)) {
+            pend.start = false;
+            V.JW_START = false;
+            if (!drives && !falla) falla = 5;
+          }
+          if (pend.mover && celda && drives && !ocupado && !falla) {
+            pend.mover = false;
+            V.JW_MOVER = false;
+            enPos = false;
+            const target = inverse(destino);
+            if (!target) fault(t, 3);
+            else {
+              steps = [{ to: target }];
+              ocupado = true;
+              prog = 0;
+              stepEnd = t;
+            }
+          }
+          if (pend.pinza !== null && drives && !move) {
+            const f = grip(pend.pinza);
+            pend.pinza = null;
+            if (f) falla = f;
+          }
+        }
+        if (drives) run(t);
+        else if (move) halt(t);
+        // Punto a punto: en posición cuando llegó al destino.
+        if (!ocupado && !move && !enPos && prog === 0 && near(forward(joints), destino, 2)) enPos = true;
+        if (move) enPos = false;
+        finPulse = false;
+        netDirty = false;
+        const o = outputsOf(t);
+        for (const id of IN_EXT) o.outputs[`in_${id}`] = !!inp.loads[id]?.on;
+        return {
+          sources: { dc: { on: powered } },
+          contacts: o.contacts,
+          outputs: o.outputs,
+          nextEventNs: earliest(move ? move.t1 : undefined, steps.length && !move && stepEnd > t ? stepEnd : undefined, move ? t + ms(50) : undefined),
+        };
+      },
+      netOnline: () => powered && P.cable !== false,
+      kvp: (frame, t) => {
+        if (t !== undefined && t > tNow) tNow = t;
+        return kvpAnswer(frame, access);
+      },
+    };
+  },
+};

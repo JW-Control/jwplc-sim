@@ -1,0 +1,75 @@
+{
+  "$schema": "../../../../schema/jwsim-test-1.json",
+  "$comment": "Celda KUKA: el JWPLC se conecta al KR C4 por KUKAVARPROXY (TCP 7000). S1 arranca el ciclo: la cinta trae cajas, se detiene con una en la toma, el JWPLC manda JW_PROG = 1 y JW_START y el robot las paletiza. Luego SA1 = punto a punto y S1 recorre el cuadrado de demo.",
+  "sketch": "sketch/celda_robot_kuka",
+  "scene": "05-celda-robot-kuka.jwsim",
+  "until_ms": 100000,
+  "actions": [
+    {
+      "at_ms": 3000,
+      "device": "S1",
+      "action": "press",
+      "value": true
+    },
+    {
+      "at_ms": 3300,
+      "device": "S1",
+      "action": "press",
+      "value": false
+    },
+    {
+      "at_ms": 62000,
+      "device": "SA1",
+      "action": "position",
+      "value": 1
+    },
+    {
+      "at_ms": 63000,
+      "device": "S1",
+      "action": "press",
+      "value": true
+    },
+    {
+      "at_ms": 63300,
+      "device": "S1",
+      "action": "press",
+      "value": false
+    }
+  ],
+  "expect": {
+    "scene": {
+      "state": [
+        {
+          "at_ms": 10000,
+          "plc.Q0_1": true
+        },
+        {
+          "at_ms": 60000,
+          "R1.enPallet": 3
+        },
+        {
+          "at_ms": 99000,
+          "R1.x": 900,
+          "R1.y": -300,
+          "R1.z": 700,
+          "R1.enPos": true
+        }
+      ],
+      "faults": []
+    },
+    "console": [
+      {
+        "match": "Robot en línea",
+        "count": 1
+      },
+      {
+        "match": "Robot: programa 1",
+        "min": 3
+      },
+      {
+        "match": "Mover a X 900 Y -300 Z 700",
+        "count": 1
+      }
+    ]
+  }
+}

@@ -7,3 +7,5 @@ sdk/examples/** text eol=lf
 sdk/native/** text eol=lf
 index/src/** text eol=lf
 *.bat text eol=crlf
+# Programas KRL para el KR C4 (Windows): fin de línea CRLF.
+docs/robot/KRL/** text eol=crlf

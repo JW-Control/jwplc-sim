@@ -5752,6 +5752,13 @@
       "ruta": "extras/arquitecturas/04-tablero-autotec",
       "imagen": "extras/imagenes/arq-04-tablero-autotec.jpg",
       "resumen": "Recreación de un tablero didáctico real (Autotech): termomagnéticos Q1 3P fuerza, Q2 2P mando y fuente, Q3 2P variadores; fuente de 24 V, JWPLC Basic y cuatro relés de interfaz K1-K4. M1 arranca con inversión (KM1/KM2 enclavados, térmico F1) y M2/M3 con variadores VF1/VF2 por bornes. Borneras de paso de 4 (X1-X5) y barra de tierra XE1. Puerta con 4 pilotos, 2 selectores, adelante/atrás/paro y parada de emergencia."
+    },
+    {
+      "id": "05-celda-robot-kuka",
+      "titulo": "Celda de paletizado con robot KUKA KR 60-3",
+      "ruta": "extras/arquitecturas/05-celda-robot-kuka",
+      "imagen": "extras/imagenes/arq-05-celda-robot-kuka.jpg",
+      "resumen": "El JWPLC Basic dirige un robot industrial KUKA KR 60-3 (controlador KR C4) por Ethernet con KUKAVARPROXY (TCP 7000 en 192.168.250.30). El robot guarda sus trayectorias (programa JW_CELDA); el JWPLC elige qué hacer y cuándo: JW_PROG + JW_START, y lee JW_OCUPADO, JW_FIN y JW_FALLA. Medidas, rangos y velocidades de los ejes según la ficha del KR 60-3 (alcance 2033 mm)."
     }
   ]
 }

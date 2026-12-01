@@ -1,0 +1,23 @@
+&ACCESS RVP
+&REL 1
+DEFDAT JW_CELDA PUBLIC
+;---------------------------------------------------------------------
+; Puntos y datos de la celda. Los valores son los del JWPLC Sim:
+; RE-ENSENAR XP_TOMA, XP_PALLET, XP_SALIDA y XP_REF con el smartPAD
+; (Touchup) con la pinza y la base reales antes de mover el robot.
+;---------------------------------------------------------------------
+DECL E6POS XP_TOMA={X 0.0,Y -1500.0,Z 480.0,A 0.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
+DECL E6POS XP_PALLET={X -150.0,Y 1200.0,Z -110.0,A 0.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
+DECL E6POS XP_SALIDA={X 1500.0,Y 0.0,Z 480.0,A 0.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
+; Pose de referencia: da la orientacion (B, C) y el estado (S, T) de los
+; puntos que manda el JWPLC en JW_DESTINO.
+DECL E6POS XP_REF={X 1200.0,Y 0.0,Z 900.0,A 0.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
+DECL INT JW_FILAS=2           ; pallet: filas (en X)
+DECL INT JW_COLUMNAS=3        ; pallet: columnas (en Y)
+DECL INT JW_CAPAS=2           ; pallet: capas
+DECL REAL JW_PASO=300.0       ; mm entre cajas
+DECL REAL JW_ALTO=240.0       ; mm de alto de la caja
+DECL REAL JW_SUBIR=300.0      ; mm de acercamiento sobre cada punto
+DECL INT JW_IN_CAJA=2         ; entrada del sensor de caja en la toma
+DECL INT JW_OUT_PINZA=1       ; salida de la electrovalvula de la pinza
+ENDDAT

@@ -1,0 +1,233 @@
+// SPDX-FileCopyrightText: 2026 JW Control
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Robot KUKA KR 60-3 con KR C4: cinemática, KUKAVARPROXY por la red de la
+// escena, programas de JW_CELDA y Automático externo por E/S.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { HOME, forward, inverse, kvpAnswer } from "../devices/robot.mjs";
+import { VirtualNet } from "../network.mjs";
+import { ms, scene } from "./helpers.mjs";
+
+const close = (a, b, tol = 0.5) => Math.abs(a - b) <= tol;
+
+test("KR 60-3: HOME deja la brida a 1,37 m adelante y 1,8 m de alto (cotas de la ficha)", () => {
+  const p = forward(HOME);
+  // 350 + 820 + 170 + pinza adelante; 815 + 850 + 145 de alto.
+  assert.ok(close(p.x, 350 + 820 + 170 + 230), `x ${p.x}`);
+  assert.ok(close(p.y, 0), `y ${p.y}`);
+  assert.ok(close(p.z, 815 + 850 + 145), `z ${p.z}`);
+});
+
+test("KR 60-3: la inversa con la pinza vertical vuelve al mismo punto", () => {
+  for (const q of [
+    { x: 1200, y: 0, z: 400, a: 0 },
+    { x: 0, y: -1500, z: 480, a: 0 },
+    { x: 0, y: 1500, z: -110, a: 30 },
+    { x: 900, y: 900, z: 1000, a: -45 },
+  ]) {
+    const j = inverse(q);
+    assert.ok(j, `alcanza ${JSON.stringify(q)}`);
+    const p = forward(/** @type {number[]} */ (j));
+    assert.ok(close(p.x, q.x) && close(p.y, q.y) && close(p.z, q.z), `${JSON.stringify(q)} → ${JSON.stringify(p)}`);
+    assert.ok(close(p.b, 90), `pinza vertical (B ${p.b})`);
+    assert.ok(close(p.a, q.a), `giro A ${p.a} ≠ ${q.a}`);
+  }
+  assert.equal(inverse({ x: 3000, y: 0, z: 500 }), null, "fuera del alcance de 2033 mm");
+});
+
+// ----------------------------------------------------------- KUKAVARPROXY
+const enc = (id, name, value) => {
+  const n = Buffer.from(name, "latin1");
+  const body = value === undefined ? [0, n.length >> 8, n.length & 255, ...n] : [1, n.length >> 8, n.length & 255, ...n, Buffer.byteLength(value) >> 8, Buffer.byteLength(value) & 255, ...Buffer.from(value, "latin1")];
+  return [id >> 8, id & 255, body.length >> 8, body.length & 255, ...body];
+};
+const dec = (bytes) => {
+  const vl = (bytes[5] << 8) | bytes[6];
+  return { id: (bytes[0] << 8) | bytes[1], value: Buffer.from(bytes.slice(7, 7 + vl)).toString("latin1"), ok: bytes.at(-1) === 1 };
+};
+
+test("KUKAVARPROXY: formato de la trama (como py_openshowvar)", () => {
+  const rep = kvpAnswer(enc(7, "$OV_PRO"), () => "30");
+  assert.deepEqual(rep, [0, 7, 0, 8, 0, 0, 2, 0x33, 0x30, 0, 1, 1]);
+  assert.equal(dec(kvpAnswer(enc(8, "NO_EXISTE"), () => null)).ok, false);
+});
+
+/** Celda: alimentador → cinta → robot, y la red de la escena con el PLC como cliente. */
+function cell(params = {}) {
+  const s = scene(
+    [
+      { id: "F1", type: "jwsim/feeder", params: { periodo: 0 } },
+      { id: "C1", type: "jwsim/conveyor", params: { motor: "", desde: "F1" } },
+      { id: "R1", type: "jwsim/kuka-kr60", params: { ov: 100, ...params } },
+    ],
+    [],
+  );
+  /** @type {any[]} */
+  const rx = [];
+  const net = new VirtualNet(s, { send: (m) => rx.push(m) });
+  let id = 0;
+  const S = 3;
+  const io = (name, value, t) => {
+    net.onNet({ type: "net", op: "send", s: S, hex: Buffer.from(enc(++id, name, value)).toString("hex") }, t);
+    const m = rx.filter((x) => x.op === "data").at(-1);
+    return dec([...Buffer.from(m.hex, "hex")]);
+  };
+  const connect = (t = 0n) => {
+    const m = { type: "net", op: "connect", s: S, ip: "192.168.250.30", port: 7000 };
+    assert.ok(net.claims(m), "la red reclama la IP del KR C4");
+    net.onNet(m, t);
+    return rx.at(-1);
+  };
+  return { s, net, io, connect, rx };
+}
+
+test("KUKAVARPROXY: el JWPLC se conecta al puerto 7000, lee $AXIS_ACT y escribe $OV_PRO", () => {
+  const c = cell();
+  c.s.advanceTo(ms(10));
+  assert.equal(c.connect(ms(10)).op, "connected");
+  const ax = c.io("$AXIS_ACT", undefined, ms(11));
+  assert.ok(ax.ok);
+  assert.match(ax.value, /^\{E6AXIS: A1 0\.0, A2 -90\.0, A3 90\.0, A4 0\.0, A5 0\.0, A6 0\.0/);
+  assert.equal(c.io("$IN_HOME", undefined, ms(12)).value, "TRUE");
+  assert.equal(c.io("$OV_PRO", "50", ms(13)).value, "50");
+  assert.equal(c.io("$OV_PRO", undefined, ms(14)).value, "50");
+  assert.equal(c.io("$MODE_OP", undefined, ms(15)).value, "#AUT");
+  assert.equal(c.io("NADA", undefined, ms(16)).ok, false, "variable inexistente: estado de error");
+});
+
+test("JW_CELDA: programa 1 toma la caja de la cinta y la deja en el pallet; JW_FIN al terminar", () => {
+  const c = cell();
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  c.s.act("R1", "pieza", true, ms(20));
+  c.s.act("R1", "pieza", false, ms(30));
+  c.s.advanceTo(ms(40));
+  assert.equal(c.io("JW_TOMA", undefined, ms(40)).value, "TRUE", "hay caja en la toma");
+  c.io("JW_PROG", "1", ms(41));
+  c.io("JW_START", "TRUE", ms(42));
+  c.s.advanceTo(ms(60));
+  assert.equal(c.io("JW_OCUPADO", undefined, ms(60)).value, "TRUE");
+  assert.equal(c.io("JW_START", undefined, ms(61)).value, "FALSE", "JW_CELDA consume el arranque");
+  c.s.advanceTo(ms(20000));
+  assert.equal(c.s.output("R1", "enPallet"), 1, "una caja en el pallet");
+  assert.equal(c.s.output("R1", "enToma"), 0);
+  assert.equal(c.io("JW_FIN", undefined, ms(20000)).value, "TRUE");
+  assert.equal(c.io("JW_OCUPADO", undefined, ms(20001)).value, "FALSE");
+  assert.equal(c.io("$IN_HOME", undefined, ms(20002)).value, "TRUE", "vuelve a reposo");
+  assert.equal(c.io("JW_FALLA", undefined, ms(20003)).value, "0");
+});
+
+test("JW_CELDA: sin caja el robot espera sobre la toma; la caja de la cinta la recibe", () => {
+  const c = cell();
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  c.io("JW_PROG", "2", ms(11));
+  c.io("JW_START", "TRUE", ms(12));
+  c.s.advanceTo(ms(8000));
+  assert.equal(c.s.output("R1", "ocupado"), true, "espera la caja");
+  assert.ok(Math.abs(c.s.output("R1", "z") - 780) < 2, "sobre la toma (+300 mm)");
+  c.s.act("R1", "pieza", true, ms(8000));
+  c.s.act("R1", "pieza", false, ms(8010));
+  c.s.advanceTo(ms(30000));
+  assert.equal(c.s.output("R1", "salidas"), 1, "dejada en la salida");
+  assert.equal(c.s.output("R1", "fin"), true);
+});
+
+test("JW_CELDA: programa inexistente y pallet lleno dan JW_FALLA; JW_ACUSAR la borra", () => {
+  const c = cell({ filas: 1, columnas: 1, capas: 1 });
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  c.io("JW_PROG", "7", ms(11));
+  c.io("JW_START", "TRUE", ms(12));
+  c.s.advanceTo(ms(20));
+  assert.equal(c.io("JW_FALLA", undefined, ms(20)).value, "1");
+  c.io("JW_ACUSAR", "TRUE", ms(21));
+  c.s.advanceTo(ms(30));
+  assert.equal(c.io("JW_FALLA", undefined, ms(30)).value, "0");
+  c.io("JW_PALLET", "1", ms(31));
+  c.io("JW_PROG", "1", ms(32));
+  c.io("JW_START", "TRUE", ms(33));
+  c.s.advanceTo(ms(40));
+  assert.equal(c.io("JW_FALLA", undefined, ms(40)).value, "2", "pallet lleno");
+});
+
+test("Punto a punto: JW_DESTINO + JW_MOVER lleva el TCP al punto y responde JW_EN_POS", () => {
+  const c = cell();
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  const d = c.io("JW_DESTINO", "{X 1200, Y 300, Z 600, A 0}", ms(11));
+  assert.match(d.value, /^\{E6POS: X 1200\.0, Y 300\.0, Z 600\.0/);
+  c.io("JW_MOVER", "TRUE", ms(12));
+  c.s.advanceTo(ms(20));
+  assert.equal(c.io("JW_EN_POS", undefined, ms(20)).value, "FALSE", "en camino");
+  c.s.advanceTo(ms(5000));
+  assert.equal(c.io("JW_EN_POS", undefined, ms(5000)).value, "TRUE");
+  const p = c.io("$POS_ACT", undefined, ms(5001)).value;
+  assert.match(p, /X 1200\.0, Y 300\.0, Z 600\.0/);
+  c.io("JW_DESTINO", "{X 5000, Y 0, Z 0}", ms(5002));
+  c.io("JW_MOVER", "TRUE", ms(5003));
+  c.s.advanceTo(ms(5010));
+  assert.equal(c.io("JW_FALLA", undefined, ms(5010)).value, "3", "fuera de alcance");
+});
+
+test("Paro de emergencia del smartPAD: se detiene en seco, falla 4, y vuelve con acusar", () => {
+  const c = cell();
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  c.io("JW_PROG", "2", ms(11));
+  c.io("JW_START", "TRUE", ms(12));
+  c.s.advanceTo(ms(600));
+  c.s.act("R1", "emergencia", true, ms(600));
+  c.s.advanceTo(ms(610));
+  const a1 = c.s.output("R1", "a1").value;
+  c.s.advanceTo(ms(3000));
+  assert.equal(c.s.output("R1", "a1").value, a1, "quieto");
+  assert.equal(c.s.output("R1", "falla"), 4);
+  assert.equal(c.s.output("R1", "q_ALARM_STOP"), false);
+  c.s.act("R1", "emergencia", false, ms(3100));
+  c.s.act("R1", "acusar", true, ms(3200));
+  c.s.act("R1", "acusar", false, ms(3300));
+  c.s.advanceTo(ms(3400));
+  assert.equal(c.s.output("R1", "falla"), 0);
+  assert.equal(c.s.output("R1", "accionamientos"), true);
+});
+
+test("Cable de red suelto: el KR C4 no responde (timeout)", () => {
+  const c = cell({ cable: false });
+  c.s.advanceTo(ms(10));
+  assert.equal(c.connect(ms(10)).op, "timeout");
+});
+
+test("Automático externo por E/S: DRIVES_ON, EXT_START, PGNO = 3 con PGNO_VALID → a reposo y FIN", () => {
+  const s = scene(
+    [
+      { id: "R1", type: "jwsim/kuka-kr60", params: { interfaz: "E/S Automático externo", ov: 100 } },
+      "S1:pushbutton-no", "S2:pushbutton-no", "S3:pushbutton-no", "S4:pushbutton-no", "S5:pushbutton-no",
+    ],
+    [
+      // $MOVE_ENABLE y $DRIVES_OFF puenteados a +24 V; el resto por pulsadores.
+      "R1.+24V - R1.MOVE_ENABLE", "R1.+24V - R1.DRIVES_OFF",
+      "R1.+24V - S1.13", "S1.14 - R1.DRIVES_ON",
+      "R1.+24V - S2.13", "S2.14 - R1.EXT_START",
+      "R1.+24V - R1.PGNO1", "R1.+24V - R1.PGNO2",
+      "R1.+24V - S3.13", "S3.14 - R1.PGNO_VALID",
+    ],
+  );
+  const pulse = (id, t) => {
+    s.act(id, "press", true, ms(t));
+    s.advanceTo(ms(t + 30));
+    s.act(id, "press", false, ms(t + 30));
+    s.advanceTo(ms(t + 60));
+  };
+  s.advanceTo(ms(10));
+  assert.equal(s.output("R1", "accionamientos"), false, "en EXT arranca con los accionamientos apagados");
+  pulse("S1", 20);
+  assert.equal(s.output("R1", "q_PERI_RDY"), true, "$PERI_RDY");
+  pulse("S2", 100);
+  assert.equal(s.output("R1", "q_PRO_ACT"), true, "$PRO_ACT: CELL en marcha");
+  assert.equal(s.output("R1", "q_PGNO_REQ"), true, "pide número de programa");
+  pulse("S3", 200);
+  s.advanceTo(ms(3000));
+  assert.equal(s.output("R1", "q_FIN"), true, "programa 3 (reposo) terminado");
+  assert.equal(s.output("R1", "q_IN_HOME"), true);
+});

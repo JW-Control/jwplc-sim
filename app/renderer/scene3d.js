@@ -23,7 +23,7 @@ const CYLINDERS = new Set(["jwsim/solenoid-valve", "jwsim/solenoid-valve-2"]);
 const AIR = new Set(["jwsim/compressor", "jwsim/service-unit"]);
 const CONVEYORS = new Set(["jwsim/conveyor", "jwsim/conveyor-physics"]);
 const FLOW = new Set(["jwsim/feeder", "jwsim/bin"]);
-const PLANT = new Set([...CONVEYORS, ...FLOW, "jwsim/tank", "jwsim/door", "jwsim/solenoid-valve", "jwsim/solenoid-valve-2", "jwsim/building-water", "jwsim/lift", "jwsim/sand-filter", "jwsim/chlorinator", ...AIR]);
+const PLANT = new Set([...CONVEYORS, ...FLOW, "jwsim/tank", "jwsim/door", "jwsim/solenoid-valve", "jwsim/solenoid-valve-2", "jwsim/building-water", "jwsim/lift", "jwsim/sand-filter", "jwsim/chlorinator", "jwsim/kuka-kr60", ...AIR]);
 const SENSORS = new Set(["jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-cylinder", "jwsim/sensor-capacitive", "jwsim/float-switch"]);
 /** Equipo.salida que acciona un sensor (el magnético de cilindro lo arma con su cilindro). */
 const sourceOf = (s) => (s.type === "jwsim/sensor-cylinder" ? (s.params?.cylinder ? `${s.params.cylinder}.position` : "") : String(s.params?.source ?? ""));
@@ -1627,6 +1627,7 @@ function rebuild(spec) {
       "jwsim/chlorinator": buildChlorinator,
       "jwsim/compressor": buildCompressor,
       "jwsim/service-unit": buildServiceUnit,
+      "jwsim/kuka-kr60": buildKukaKr60,
     };
     const model = (BUILD[d.type] ?? buildCylinder)(p, spec);
     if (model.panel?.vfds) V.panel = model.panel;
@@ -1647,9 +1648,18 @@ function rebuild(spec) {
     if (d.p3) placeAt(model.group, d.p3);
     const sh = align(model.group, d.p3);
     if (!d.p3) x += sh.dx;
+    // Robot: la mesa de toma queda justo bajo el final de la cinta que lo alimenta.
+    if (d.type === "jwsim/kuka-kr60" && !d.p3 && p.desde) {
+      const c = V.objects.get(String(p.desde).split(".")[0]);
+      if (c && CONVEYORS.has(c.type)) {
+        model.group.position.x = c.model.group.position.x + c.model.size[0] + 0.12 - model.tomaX;
+        model.group.position.z = c.model.group.position.z;
+        x = model.group.position.x;
+      }
+    }
     armTag(model.group, "dev", d.id);
     const tag = label(d.id);
-    tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : d.type === "jwsim/bin" ? 0.9 : d.type === "jwsim/feeder" ? 2.0 : CYLINDERS.has(d.type) ? 1.85 : AIR.has(d.type) ? 1.55 : 2.2, 0);
+    tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : d.type === "jwsim/bin" ? 0.9 : d.type === "jwsim/feeder" ? 2.0 : d.type === "jwsim/kuka-kr60" ? 3.2 : CYLINDERS.has(d.type) ? 1.85 : AIR.has(d.type) ? 1.55 : 2.2, 0);
     model.group.add(tag);
     V.root.add(model.group);
     // Sensores enlazados a este equipo.
@@ -1935,6 +1945,183 @@ function buildCompressor() {
   gg.position.set(1.62, 0.72, 0.18);
   g.add(tank, capL, capR, plate, motor, pump, head, wheel, sw, led, gg);
   return { group: g, wheel, led, gauge: gg, size: [1.9, 0.7] };
+}
+
+/**
+ * Robot KUKA KR 60-3 sobre su pedestal, con el KR C4 y el smartPAD, la mesa
+ * de toma al final de la cinta y el pallet. Las cotas son las de la ficha
+ * (815, 350, 850, 145, 820, 170 mm) y los ejes siguen a a1..a6 del modelo
+ * (scene/devices/robot.mjs). Dentro de «rf» se trabaja en el marco del robot
+ * (X adelante = +z del mundo, Y izquierda = +x, Z arriba = +y).
+ */
+function buildKukaKr60(p) {
+  const num0 = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  const g = new THREE.Group();
+  const PED = 0.5; // pedestal negro, como el de la foto del laboratorio
+  const BX = 1.7; // eje A1 desde el borde izquierdo (la cinta termina en x = 0)
+  const orange = mat(0xf26a1b, { metalness: 0.25, roughness: 0.42 });
+  const black = mat(0x1d2024, { metalness: 0.3, roughness: 0.55 });
+  const grey = mat(0x8c939b, { metalness: 0.6, roughness: 0.35 });
+  const dark = mat(0x34393f, { metalness: 0.45, roughness: 0.5 });
+  // Pedestal: placa octogonal y columna negra.
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.05, 8), dark);
+  plate.position.set(BX, 0.025, 0);
+  const column = cyl(0.36, PED - 0.05, black, 32);
+  column.position.set(BX, 0.05 + (PED - 0.05) / 2, 0);
+  g.add(plate, column);
+  const rf = new THREE.Group();
+  rf.matrixAutoUpdate = false;
+  rf.matrix.makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0));
+  rf.matrix.setPosition(BX, PED, 0);
+  g.add(rf);
+  /** Cilindro con eje a lo largo de x, y o z del marco del robot. */
+  const cylAx = (r, h, m, axis, seg = 28) => {
+    const c = cyl(r, h, m, seg);
+    if (axis === "x") c.rotation.z = Math.PI / 2;
+    if (axis === "z") c.rotation.x = Math.PI / 2;
+    return c;
+  };
+  const at = (o, x, y, z) => {
+    o.position.set(x, y, z);
+    return o;
+  };
+  // Base fija (anillo naranja) y carrusel (A1).
+  rf.add(at(cylAx(0.38, 0.12, orange, "z", 40), 0, 0, 0.06));
+  const j1 = new THREE.Group();
+  rf.add(j1);
+  j1.add(at(cylAx(0.33, 0.3, orange, "z", 40), 0, 0, 0.27));
+  j1.add(at(box(0.55, 0.5, 0.3, orange), 0.12, 0, 0.55));
+  j1.add(at(cylAx(0.2, 0.62, orange, "y", 32), 0.35, 0, 0.815)); // cubo del eje A2
+  const motA1 = at(box(0.22, 0.2, 0.26, black), -0.25, 0.18, 0.45);
+  const motA2 = at(cylAx(0.11, 0.26, black, "y"), 0.35, -0.42, 0.815);
+  j1.add(motA1, motA2);
+  // Brazo (A2): de 0 a 850 mm en x.
+  const j2 = new THREE.Group();
+  j2.position.set(0.35, 0, 0.815);
+  j1.add(j2);
+  j2.add(at(box(0.85, 0.24, 0.26, orange), 0.425, 0.12, 0));
+  j2.add(at(cylAx(0.17, 0.3, orange, "y", 32), 0, 0.12, 0));
+  j2.add(at(cylAx(0.15, 0.36, orange, "y", 32), 0.85, 0.05, 0));
+  // Compensador de peso (cilindro negro paralelo al brazo).
+  j2.add(at(cylAx(0.06, 0.6, black, "x", 16), 0.35, 0.3, -0.12));
+  // Antebrazo (A3): carcasa con motores atrás y tubo hasta la muñeca.
+  const j3 = new THREE.Group();
+  j3.position.set(0.85, 0, 0);
+  j2.add(j3);
+  j3.add(at(box(0.42, 0.3, 0.3, orange), 0.0, 0, 0.12));
+  j3.add(at(box(0.26, 0.24, 0.22, black), -0.3, 0, 0.16)); // motores A4-A6
+  j3.add(at(cylAx(0.1, 0.62, orange, "x", 28), 0.5, 0, 0.145));
+  // Muñeca (A4, A5) y brida (A6).
+  const j4 = new THREE.Group();
+  j4.position.set(0.82, 0, 0.145);
+  j3.add(j4);
+  j4.add(at(box(0.16, 0.2, 0.16, orange), -0.06, 0, 0));
+  const j5 = new THREE.Group();
+  j4.add(j5);
+  j5.add(at(cylAx(0.085, 0.2, orange, "y", 24), 0, 0, 0));
+  j5.add(at(cylAx(0.07, 0.12, orange, "x", 24), 0.08, 0, 0));
+  const j6 = new THREE.Group();
+  j6.position.set(0.17, 0, 0);
+  j5.add(j6);
+  j6.add(at(cylAx(0.07, 0.03, grey, "x", 24), -0.015, 0, 0));
+  // Pinza neumática: bloque y dos dedos (el TCP queda 230 mm bajo la brida).
+  j6.add(at(box(0.12, 0.2, 0.14, grey), 0.06, 0, 0));
+  const fingers = [-1, 1].map((sgn) => at(box(0.11, 0.025, 0.08, dark), 0.175, sgn * 0.09, 0));
+  j6.add(...fingers);
+  const held = box(0.3, 0.3, 0.24, mat(COL.piece));
+  held.rotation.z = 0;
+  // La caja cuelga bajo el TCP (su cara superior en el TCP).
+  held.position.set(0.23 + 0.12, 0, 0);
+  held.rotation.y = Math.PI / 2;
+  held.visible = false;
+  j6.add(held);
+  const tcp = new THREE.Object3D(); // punto TCP (pruebas: debe coincidir con x, y, z del modelo)
+  tcp.position.set(0.23, 0, 0);
+  j6.add(tcp);
+  // Mesa de toma al final de la cinta y caja que espera.
+  const w2r = (q) => new THREE.Vector3(BX + q[1] / 1000, PED + q[2] / 1000, q[0] / 1000);
+  const stand = new THREE.Group();
+  g.add(stand);
+  const waiting = box(0.3, 0.24, 0.3, mat(COL.piece));
+  waiting.visible = false;
+  g.add(waiting);
+  // Pallet de madera y sus cajas.
+  const wood = mat(0xb58a55, { roughness: 0.85, metalness: 0 });
+  const palletG = new THREE.Group();
+  g.add(palletG);
+  const stacked = [];
+  // Controlador KR C4 (gabinete naranja con marco gris) y smartPAD encima.
+  const kr = new THREE.Group();
+  kr.add(at(box(0.62, 0.95, 0.56, dark), 0, 0.5, 0));
+  kr.add(at(box(0.5, 0.75, 0.02, orange), -0.02, 0.48, 0.285));
+  kr.add(at(box(0.16, 0.05, 0.01, black), -0.1, 0.78, 0.3));
+  const pad = new THREE.Group();
+  pad.add(at(box(0.34, 0.05, 0.22, black), 0, 0, 0));
+  const screen = at(box(0.2, 0.01, 0.13, mat(0x2a6f97, { emissive: 0x0b2236 })), 0.02, 0.03, 0);
+  const estop = at(cyl(0.022, 0.03, mat(0xd62828), 16), -0.12, 0.04, -0.07);
+  pad.add(screen, estop);
+  pad.position.set(0.05, 1.0, 0);
+  pad.rotation.y = 0.3;
+  kr.add(pad);
+  kr.position.set(BX + 2.1, 0, -1.5);
+  g.add(kr);
+  const krTag = label("KR C4");
+  krTag.position.set(0, 1.35, 0);
+  kr.add(krTag);
+  let geom = "";
+  const update = (o, dt = 0) => {
+    const a = (k) => {
+      const v = o[k];
+      return v && typeof v === "object" ? Number(v.value ?? 0) + Number(v.rate ?? 0) * dt : Number(v ?? 0);
+    };
+    const R = Math.PI / 180;
+    j1.rotation.z = -a("a1") * R;
+    j2.rotation.y = a("a2") * R;
+    j3.rotation.y = a("a3") * R;
+    j4.rotation.x = a("a4") * R;
+    j5.rotation.y = a("a5") * R;
+    j6.rotation.x = a("a6") * R;
+    held.visible = !!o.conCaja;
+    for (const [i, f] of fingers.entries()) f.position.y = (i ? 1 : -1) * (o.pinza ? 0.075 : 0.09);
+    screen.material.emissive.setHex(o.emergencia ? 0x5a0d0d : 0x0b2236);
+    // Geometría de la celda (cambia solo con los parámetros).
+    const key = JSON.stringify([o.toma, o.pallet, o.slots?.length, o.caja]);
+    if (o.toma && key !== geom) {
+      geom = key;
+      stand.clear();
+      const pt = w2r(o.toma);
+      const hb = Number(o.caja ?? 240) / 1000;
+      const top = pt.y - hb;
+      const table = box(0.45, top, 0.45, mat(COL.frame));
+      table.position.set(pt.x, top / 2, pt.z);
+      stand.add(table);
+      waiting.scale.y = hb / 0.24;
+      waiting.position.set(pt.x, top + hb / 2, pt.z);
+      palletG.clear();
+      stacked.length = 0;
+      const pp = w2r(o.pallet);
+      const deck = box(1.2, 0.04, 1.0, wood);
+      deck.position.set(pp.x, pp.y - 0.02, pp.z);
+      palletG.add(deck);
+      for (const dz of [-0.4, 0, 0.4]) {
+        const blk = box(1.2, Math.max(0.02, pp.y - 0.04), 0.1, wood);
+        blk.position.set(pp.x, (pp.y - 0.04) / 2, pp.z + dz);
+        palletG.add(blk);
+      }
+      for (const s of o.slots ?? []) {
+        const q = w2r(s);
+        const b = box(0.3, hb - 0.004, 0.3, mat(COL.piece));
+        b.position.set(q.x, q.y - hb / 2, q.z);
+        b.visible = false;
+        palletG.add(b);
+        stacked.push(b);
+      }
+    }
+    waiting.visible = Number(o.enToma ?? 0) > 0;
+    stacked.forEach((b, i) => (b.visible = i < Number(o.enPallet ?? 0)));
+  };
+  update({ a1: 0, a2: -90, a3: 90, a4: 0, a5: 0, a6: 0 });
+  return { group: g, update, tcp, rf, size: [BX + 2.4, 3.2], tomaX: BX + num0(p.tomaY, -1500) / 1000 };
 }
 
 /** Unidad de mantenimiento FR en su soporte: regulador con perilla, manómetro y vaso del filtro. */
@@ -5315,6 +5502,8 @@ function frame(now) {
       m.led.material.emissive.setHex(out.running ? 0x1f8a46 : 0x000000);
     } else if (o.type === "jwsim/service-unit") {
       needleTo(m.gauge, Number(out.pressure ?? 0), 10);
+    } else if (o.type === "jwsim/kuka-kr60") {
+      m.update(out, dt);
     } else {
       const pos = Math.max(0, Math.min(1, Number(out.position ?? 0)));
       // Vástago desde el interior de la tapa hasta la tuerca de la cabeza.
@@ -5633,6 +5822,18 @@ window.Jwsim3D = {
   modelSize(id) {
     const m = V.objects.get(id)?.model;
     return m ? { L: m.L ?? null, H: m.H ?? null, A: m.A ?? null } : null;
+  },
+  /** Para pruebas: TCP dibujado del robot y el que informa su modelo (x, y, z en mm), en el mundo. */
+  robotTcp(id) {
+    const m = V.objects.get(id)?.model;
+    if (!m?.tcp) return null;
+    const o = outOf(id);
+    m.update(o, 0);
+    m.group.updateMatrixWorld(true);
+    const a = new THREE.Vector3();
+    m.tcp.getWorldPosition(a);
+    const b = m.rf.localToWorld(new THREE.Vector3(Number(o.x) / 1000, Number(o.y) / 1000, Number(o.z) / 1000));
+    return { dibujado: a.toArray().map((v) => +v.toFixed(3)), modelo: b.toArray().map((v) => +v.toFixed(3)), dist: +a.distanceTo(b).toFixed(4) };
   },
   objectAt(id) {
     const g = V.objects.get(id)?.model.group;

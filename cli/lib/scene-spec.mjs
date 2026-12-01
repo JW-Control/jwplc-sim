@@ -74,6 +74,7 @@ export const PREFIX_BY_TYPE = {
   "earth-bar": "XE",
   transformer: "TR",
   igniter: "EI",
+  "kuka-kr60": "R",
   feedthrough: "X",
   "motor-protector": "QM",
   "vfd-el": "VF",

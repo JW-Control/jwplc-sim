@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **74** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **75** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -95,6 +95,12 @@ Total de tipos integrados: **74** · Grilla obligatoria: **20 px**.
 | `jwsim/motor-2v` | `M` | 320×260 | `1U`, `1V`, `1W`, `2U`, `2V`, `2W`, `PE` | salidas: energized, corriente, velocidad, conflicto, faltaFase, speed… | Motor trifásico de 220 V con dos bobinados independientes, como el de lavado y centrifugado de la JWPLC Laundry: 1U 1V 1W para la velocid... |
 | `jwsim/vfd-el` | `VF` | 640×700 | `R`, `S`, `PE`, `U`, `V`, `W`, `RA`, `RB`, `RC`, `+24V`, `MI2`, `MI1`, `MI4`, `MI3`, `MI6`, `MI5`, `DCM`, `+10V`, `AVI`, `ACM`, `SG+`, `SG-` | salidas: powered, running, hz, fRef, corriente, avi… | Variador de frecuencia de 0,75 kW (estructura A: entrada monofásica 220 V en R/L1-S/L2, salida trifásica 220 V en U/T1 V/T2 W/T3, 0,75 kW... |
 | `jwsim/water-valve` | `YV` | 120×120 | `A1`, `A2` | salidas: energized, open | Electroválvula 2/2 para agua, normalmente cerrada (NC) o abierta (NA). Bobina A1-A2. Salidas: energized, open. |
+
+## Robótica
+
+| Tipo | Prefijo | Tamaño | Bornes | Variantes / Enlaces | Descripción corta |
+|---|---|---|---|---|---|
+| `jwsim/kuka-kr60` | `R` | 520×400 | `+24V`, `0V`, `MOVE_ENABLE`, `DRIVES_OFF`, `DRIVES_ON`, `CONF_MESS`, `EXT_START`, `PGNO_VALID`, `PGNO1`, `PGNO2`, `PGNO3`, `DOC`, `Q_RC_RDY1`, `Q_ALARM_STOP`, `Q_PERI_RDY`, `Q_STOPMESS`, `Q_PRO_ACT`, `Q_IN_HOME`, `Q_PGNO_REQ`, `Q_APPL_RUN`, `Q_FIN` | salidas: powered, a1, a2, a3, a4, a5… | Robot industrial de 6 ejes KUKA KR 60-3 (60 kg, alcance 2033 mm, rangos y velocidades de la ficha) con su controlador KR C4 y pinza. Toma... |
 
 ## Neumática
 

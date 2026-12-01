@@ -13,6 +13,7 @@ import { emergencyStop, limitSwitch, pushbuttonLit, pushbuttonNC, pushbuttonNO, 
 import { jwplcBasic } from "./jwplc-basic.mjs";
 import { power230, power24, power3ph, transformer } from "./supplies.mjs";
 import { igniter } from "./burner.mjs";
+import { kukaKr60 } from "./robot.mjs";
 import { sensorCapacitive, sensorCylinder, sensorInductive, sensorPhotoelectric } from "./sensors.mjs";
 import { fermenter, phRs485, pt100Rs485, waterValve } from "./process.mjs";
 import { motor2v, overloadRelay } from "./drives.mjs";
@@ -64,6 +65,7 @@ export const builtinDevices = [
   solenoidValve,
   solenoidValve2,
   igniter,
+  kukaKr60,
   compressor,
   serviceUnit,
   buildingWater,

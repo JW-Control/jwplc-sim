@@ -1,0 +1,127 @@
+&ACCESS RVP
+&REL 1
+DEF JW_CELDA( )
+;---------------------------------------------------------------------
+; JW Control  Celda mandada por el JWPLC Basic por Ethernet
+; (KUKAVARPROXY). Seleccionar y arrancar en modo AUT (o llamarlo desde
+; CELL.SRC en Automatico externo). El robot calcula las trayectorias;
+; el JWPLC elige que hacer con las variables JW_* de $config.dat.
+;---------------------------------------------------------------------
+DECL E6POS pDest
+DECL E6AXIS eje
+DECL INT err
+
+;FOLD INI
+BAS(#INITMOV,0)
+;ENDFOLD
+
+PTP XHOME
+JW_OCUPADO=FALSE
+JW_START=FALSE
+JW_MOVER=FALSE
+
+LOOP
+  JW_TOMA=$IN[JW_IN_CAJA]
+  IF JW_ACUSAR THEN
+    JW_FALLA=0
+    JW_ACUSAR=FALSE
+  ENDIF
+
+  ; ---- Programas guardados: JW_PROG + JW_START
+  IF JW_START AND (JW_FALLA==0) THEN
+    JW_START=FALSE
+    JW_FIN=FALSE
+    JW_OCUPADO=TRUE
+    SWITCH JW_PROG
+    CASE 1
+      IF JW_PALLET>=JW_FILAS*JW_COLUMNAS*JW_CAPAS THEN
+        JW_FALLA=2
+      ELSE
+        TOMAR()
+        DEJAR_EN_PALLET()
+      ENDIF
+    CASE 2
+      TOMAR()
+      DEJAR(XP_SALIDA)
+    CASE 3
+      PTP XHOME
+    DEFAULT
+      JW_FALLA=1
+    ENDSWITCH
+    JW_OCUPADO=FALSE
+    IF JW_FALLA==0 THEN
+      JW_FIN=TRUE
+      JW_CICLOS=JW_CICLOS+1
+    ENDIF
+  ENDIF
+
+  ; ---- Punto a punto: JW_DESTINO + JW_MOVER
+  IF JW_MOVER AND (JW_FALLA==0) THEN
+    JW_MOVER=FALSE
+    JW_EN_POS=FALSE
+    pDest=XP_REF
+    pDest.X=JW_DESTINO.X
+    pDest.Y=JW_DESTINO.Y
+    pDest.Z=JW_DESTINO.Z
+    pDest.A=JW_DESTINO.A
+    eje=INVERSE(pDest,$AXIS_ACT,err)
+    IF err<>0 THEN
+      JW_FALLA=3
+    ELSE
+      JW_OCUPADO=TRUE
+      PTP pDest
+      JW_OCUPADO=FALSE
+      JW_EN_POS=TRUE
+    ENDIF
+  ENDIF
+
+  ; ---- Pinza a mano desde el JWPLC
+  IF JW_PINZA<>$OUT[JW_OUT_PINZA] THEN
+    PINZA(JW_PINZA)
+  ENDIF
+  WAIT SEC 0.012
+ENDLOOP
+END
+
+DEF TOMAR( )
+DECL E6POS p
+p=XP_TOMA
+p.Z=p.Z+JW_SUBIR
+PTP p
+WAIT FOR $IN[JW_IN_CAJA]
+LIN XP_TOMA
+PINZA(TRUE)
+LIN p
+END
+
+DEF DEJAR_EN_PALLET( )
+DECL E6POS p
+DECL INT k,capa,f,c
+k=JW_PALLET MOD (JW_FILAS*JW_COLUMNAS)
+capa=JW_PALLET/(JW_FILAS*JW_COLUMNAS)
+f=k/JW_COLUMNAS
+c=k MOD JW_COLUMNAS
+p=XP_PALLET
+p.X=p.X+f*JW_PASO
+p.Y=p.Y+c*JW_PASO
+p.Z=p.Z+capa*JW_ALTO
+DEJAR(p)
+JW_PALLET=JW_PALLET+1
+END
+
+DEF DEJAR(p:IN)
+DECL E6POS p,arriba
+arriba=p
+arriba.Z=arriba.Z+JW_SUBIR
+PTP arriba
+LIN p
+PINZA(FALSE)
+LIN arriba
+PTP XHOME
+END
+
+DEF PINZA(cerrar:IN)
+DECL BOOL cerrar
+$OUT[JW_OUT_PINZA]=cerrar
+WAIT SEC 0.3
+END

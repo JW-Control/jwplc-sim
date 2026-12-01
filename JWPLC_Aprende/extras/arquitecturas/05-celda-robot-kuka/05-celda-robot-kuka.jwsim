@@ -1,0 +1,195 @@
+{
+  "$schema": "https://jw-control.github.io/jwplc-sim/schema/jwsim-1.json",
+  "format": "jwsim",
+  "version": 1,
+  "name": "Celda de paletizado con robot KUKA KR 60-3",
+  "board": {
+    "id": "jwplcbasic"
+  },
+  "program": {
+    "kind": "arduino",
+    "sketch": "./sketch/celda_robot_kuka/celda_robot_kuka.ino"
+  },
+  "scene": {
+    "devices": [
+      {
+        "id": "PS1",
+        "type": "jwsim/power-24vdc",
+        "x": 0,
+        "y": 0
+      },
+      {
+        "id": "plc",
+        "type": "jwsim/jwplc-basic",
+        "x": 240,
+        "y": 0
+      },
+      {
+        "id": "S1",
+        "type": "jwsim/pushbutton-no",
+        "x": 0,
+        "y": 600
+      },
+      {
+        "id": "S2",
+        "type": "jwsim/pushbutton-nc",
+        "x": 220,
+        "y": 600
+      },
+      {
+        "id": "SA1",
+        "type": "jwsim/selector-2",
+        "x": 440,
+        "y": 600
+      },
+      {
+        "id": "H1",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "verde"
+        },
+        "x": 0,
+        "y": 900
+      },
+      {
+        "id": "H2",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "rojo"
+        },
+        "x": 220,
+        "y": 900
+      },
+      {
+        "id": "M1",
+        "type": "jwsim/motor",
+        "params": {
+          "rating": "24VDC"
+        },
+        "x": 760,
+        "y": 900
+      },
+      {
+        "id": "F1",
+        "type": "jwsim/feeder",
+        "params": {
+          "cada": 6
+        },
+        "x": 760,
+        "y": 1320
+      },
+      {
+        "id": "C1",
+        "type": "jwsim/conveyor",
+        "params": {
+          "motor": "M1.speed",
+          "desde": "F1",
+          "largo": 3
+        },
+        "x": 940,
+        "y": 1320
+      },
+      {
+        "id": "R1",
+        "type": "jwsim/kuka-kr60",
+        "params": {
+          "desde": "C1"
+        },
+        "x": 1040,
+        "y": 900
+      }
+    ],
+    "wiring": [
+      {
+        "from": "PS1.+V1",
+        "to": "plc.24VDC",
+        "color": "rojo"
+      },
+      {
+        "from": "PS1.-V1",
+        "to": "plc.M0",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.-V1",
+        "to": "plc.M1",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "S1.13",
+        "color": "rojo"
+      },
+      {
+        "from": "S1.14",
+        "to": "plc.I0_0",
+        "color": "negro"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "S2.11",
+        "color": "rojo"
+      },
+      {
+        "from": "S2.12",
+        "to": "plc.I0_1",
+        "color": "negro"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "SA1.13",
+        "color": "rojo"
+      },
+      {
+        "from": "SA1.14",
+        "to": "plc.I0_2",
+        "color": "negro"
+      },
+      {
+        "from": "PS1.+V2",
+        "to": "plc.Q0_0.1",
+        "color": "rojo"
+      },
+      {
+        "from": "plc.Q0_0.2",
+        "to": "M1.U1",
+        "color": "negro"
+      },
+      {
+        "from": "M1.U2",
+        "to": "PS1.-V2",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.+V2",
+        "to": "plc.Q0_1.1",
+        "color": "rojo"
+      },
+      {
+        "from": "plc.Q0_1.2",
+        "to": "H1.X1",
+        "color": "negro"
+      },
+      {
+        "from": "H1.X2",
+        "to": "PS1.-V2",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.+V2",
+        "to": "plc.Q0_2.1",
+        "color": "rojo"
+      },
+      {
+        "from": "plc.Q0_2.2",
+        "to": "H2.X1",
+        "color": "negro"
+      },
+      {
+        "from": "H2.X2",
+        "to": "PS1.-V2",
+        "color": "azul"
+      }
+    ]
+  }
+}
