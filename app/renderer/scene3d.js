@@ -1343,13 +1343,29 @@ function init() {
 function setupPicking(canvas) {
   const ray = new THREE.Raycaster();
   const ptr = new THREE.Vector2();
+  const pickRay = (r) => {
+    if (!V.hits?.length) return null;
+    const hit = r.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
+    if (!hit) return null;
+    // Evita accionar o resaltar mandos tapados por la puerta cerrada, la trasera del tablero o un muro.
+    const blockers = [];
+    V.root?.traverse((o) => {
+      if (!o.visible || !o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi) return;
+      if (o.material?.transparent && (o.material.opacity ?? 1) < 0.9) return;
+      if (o === hit.object || o.parent === hit.object) return;
+      blockers.push(o);
+    });
+    const block = r.intersectObjects(blockers, false)[0];
+    if (block && block.distance < hit.distance - 0.005) return null;
+    return V.hits.find((h) => h.mesh === hit.object) ?? null;
+  };
+  V.pickRay = pickRay;
   const pick = (e) => {
     if (!V.hits?.length) return null;
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, V.camera);
-    const hit = ray.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
-    return hit ? V.hits.find((h) => h.mesh === hit.object) : null;
+    return pickRay(ray);
   };
   const pickIn = (e, meshes) => {
     if (!meshes.length) return null;
@@ -1366,8 +1382,132 @@ function setupPicking(canvas) {
   };
   const folioHit = (e) => !!pickIn(e, V.panel?.folio ?? []);
   const hoverMat = new THREE.MeshBasicMaterial({ color: 0x37d67a, transparent: true, opacity: 0.9, depthTest: false });
+  const tip = document.createElement("div");
+  tip.id = "view3d-tip";
+  tip.className = "view3d-tip";
+  tip.hidden = true;
+  canvas.parentElement?.appendChild(tip);
+  const ACT3D = { lever: "palanca", knob: "perilla", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
+  const hiMats = {
+    active: {
+      shell: new THREE.MeshBasicMaterial({ color: 0x00d9ff, side: THREE.BackSide, transparent: true, opacity: 0.95, depthWrite: false }),
+      edge: new THREE.LineBasicMaterial({ color: 0x80f2ff, transparent: true, opacity: 0.98, depthWrite: false }),
+      tint: new THREE.MeshBasicMaterial({
+        color: 0x00d9ff,
+        transparent: true,
+        opacity: 0.26,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    },
+    idle: {
+      shell: new THREE.MeshBasicMaterial({ color: 0xff5a1f, side: THREE.BackSide, transparent: true, opacity: 0.95, depthWrite: false }),
+      edge: new THREE.LineBasicMaterial({ color: 0xffa07a, transparent: true, opacity: 0.98, depthWrite: false }),
+      tint: new THREE.MeshBasicMaterial({
+        color: 0xff5a1f,
+        transparent: true,
+        opacity: 0.26,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    },
+  };
+  const sameHit = (a, b) =>
+    !!a &&
+    !!b &&
+    (a === b || (a.door && b.door) || (a.folio && b.folio) || (!a.door && !b.door && !a.folio && !b.folio && a.id === b.id && a.act === b.act && a.key === b.key));
+  const makeOutlineGeo = (src) => {
+    const g = src.clone();
+    g.computeBoundingBox();
+    const sz = g.boundingBox?.getSize(new THREE.Vector3()) ?? new THREE.Vector3(0.03, 0.03, 0.03);
+    const pad = Math.max(0.0035, Math.min(0.012, Math.min(sz.x, sz.y, sz.z) * 0.14));
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    if (!p || !n) return g;
+    const avg = new Map();
+    const kOf = (i) => `${Math.round(p.getX(i) * 1e4)},${Math.round(p.getY(i) * 1e4)},${Math.round(p.getZ(i) * 1e4)}`;
+    for (let i = 0; i < p.count; i++) {
+      const k = kOf(i);
+      let v = avg.get(k);
+      if (!v) {
+        v = [0, 0, 0];
+        avg.set(k, v);
+      }
+      v[0] += n.getX(i);
+      v[1] += n.getY(i);
+      v[2] += n.getZ(i);
+    }
+    for (let i = 0; i < p.count; i++) {
+      const v = avg.get(kOf(i));
+      const len = Math.hypot(v[0], v[1], v[2]) || 1;
+      p.setXYZ(i, p.getX(i) + (v[0] / len) * pad, p.getY(i) + (v[1] / len) * pad, p.getZ(i) + (v[2] / len) * pad);
+    }
+    p.needsUpdate = true;
+    return g;
+  };
+  const ensureHi = (mesh) => {
+    if (!mesh?.geometry) return null;
+    if (!mesh.userData.__hi) {
+      const shell = new THREE.Mesh(makeOutlineGeo(mesh.geometry), hiMats.active.shell);
+      shell.userData.__isHi = true;
+      shell.raycast = () => {};
+      shell.renderOrder = 18;
+      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 24), hiMats.active.edge);
+      lines.userData.__isHi = true;
+      lines.scale.setScalar(1.006);
+      lines.raycast = () => {};
+      lines.renderOrder = 20;
+      const tint = new THREE.Mesh(mesh.geometry, hiMats.active.tint);
+      tint.userData.__isHi = true;
+      tint.raycast = () => {};
+      tint.renderOrder = 19;
+      mesh.add(shell, lines, tint);
+      mesh.userData.__hi = { shell, lines, tint };
+    }
+    return mesh.userData.__hi;
+  };
+  const setHighlight = (h) => {
+    const running = !!window.JwsimScene?.running?.();
+    const key = h ? `${h.door ? "door" : h.folio ? "folio" : h.id}|${h.act ?? ""}|${h.key ?? ""}|${running ? 1 : 0}` : "";
+    if (key === (V.hiKey ?? "")) return;
+    V.hiKey = key;
+    for (const m of V.hiMeshes ?? []) {
+      if (m.userData?.__hi) {
+        m.userData.__hi.shell.visible = false;
+        m.userData.__hi.lines.visible = false;
+        m.userData.__hi.tint.visible = false;
+      }
+    }
+    V.hiMeshes = [];
+    if (!h) return;
+    const tone = h.door || h.folio || running ? hiMats.active : hiMats.idle;
+    for (const item of V.hits ?? []) {
+      if (!sameHit(item, h)) continue;
+      const hi = ensureHi(item.mesh);
+      if (!hi) continue;
+      hi.shell.material = tone.shell;
+      hi.lines.material = tone.edge;
+      hi.tint.material = tone.tint;
+      hi.shell.visible = true;
+      hi.lines.visible = true;
+      hi.tint.visible = true;
+      V.hiMeshes.push(item.mesh);
+    }
+  };
+  V.setHighlight = setHighlight;
+  canvas.addEventListener("pointerleave", () => {
+    tip.hidden = true;
+    if (!V.walking) setHighlight(null);
+  });
   canvas.addEventListener("pointermove", (e) => {
-    if (e.buttons) return;
+    if (e.buttons) {
+      tip.hidden = true;
+      return;
+    }
     const t = termHit(e);
     // Solo se resalta el borne bajo el mouse.
     if (V.hoverTerm && V.hoverTerm !== t?.mesh) {
@@ -1380,18 +1520,34 @@ function setupPicking(canvas) {
       V.hoverTerm = t.mesh;
     }
     const ph = pick(e);
-    canvas.style.cursor = folioHit(e) || t || ph?.door || (window.JwsimScene?.running?.() && ph) ? "pointer" : "";
+    const running = !!window.JwsimScene?.running?.();
+    if (!V.walking) {
+      setHighlight(ph);
+      let msg = "";
+      if (ph?.folio || (!t && folioHit(e))) msg = "Clic: abrir planos del tablero";
+      else if (ph?.door) msg = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
+      else if (ph && !running) msg = `${ph.id}${ph.act ? ` · ${ACT3D[ph.act] ?? ph.act}` : ""} · Inicia la simulación para accionar`;
+      if (msg) {
+        const r = canvas.parentElement.getBoundingClientRect();
+        tip.textContent = msg;
+        tip.classList.toggle("warn", !!ph && !ph.door && !ph.folio && !running);
+        tip.hidden = false;
+        tip.style.left = `${Math.min(r.width - tip.offsetWidth - 10, Math.max(8, e.clientX - r.left + 14))}px`;
+        tip.style.top = `${Math.min(r.height - tip.offsetHeight - 10, Math.max(8, e.clientY - r.top + 14))}px`;
+      } else {
+        tip.hidden = true;
+      }
+    } else {
+      tip.hidden = true;
+    }
+    canvas.style.cursor = folioHit(e) || t || ph?.door || ph?.folio || (running && ph) ? "pointer" : "";
   });
   canvas.addEventListener(
     "pointerdown",
     (e) => {
+      tip.hidden = true;
       const Sc = window.JwsimScene;
       if (e.button !== 0) return;
-      if (folioHit(e) && !termHit(e)) {
-        e.stopImmediatePropagation();
-        openFolio(true);
-        return;
-      }
       const t = termHit(e);
       if (t) {
         e.stopImmediatePropagation();
@@ -1399,6 +1555,12 @@ function setupPicking(canvas) {
         return;
       }
       const h = pick(e);
+      if (h?.folio || folioHit(e)) {
+        e.stopImmediatePropagation();
+        if (e.__walk && document.pointerLockElement) document.exitPointerLock?.();
+        openFolio(true);
+        return;
+      }
       if (h?.door) {
         // Clic (sin arrastrar) en la puerta: abre o cierra; arrastrando sigue girando la vista.
         const x0 = e.clientX, y0 = e.clientY;
@@ -1754,6 +1916,8 @@ function rebuild(spec) {
   V.panel = null;
   V.field = [];
   V.hits = [];
+  V.hiMeshes = [];
+  V.hiKey = "";
   V.zFront = 0;
   V.armIndex = new Map();
   // Todo apoya en la rejilla del piso (0,5 m o 0,25 m): la esquina de cada
@@ -2062,6 +2226,10 @@ function rebuild(spec) {
   }
   const roof = [...V.objects.values()].find((o) => o.model.roofY);
   V.focus = roof ? roof.model.roofY + 0.5 : null;
+  if (V.scene.fog) {
+    V.scene.fog.near = roof ? 42 : 26;
+    V.scene.fog.far = roof ? 115 : 70;
+  }
   V.height = Math.max(0, ...[...V.objects.values()].map((o) => o.model.height ?? 0));
   contactShadows(V.root);
   sunShadows(V.root);
@@ -2746,7 +2914,7 @@ function dinBreaker(poles, label, { test = false } = {}) {
     winM.color.setHex(on ? 0xd8282d : 0x2fae4f);
   };
   update({ on: true });
-  return { group: g, w, h: 0.18, top: xs, bottom: xs, levers, keys, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
+  return { group: g, w, h: 0.18, top: xs, bottom: xs, levers, parts: [body, front, ...levers], keys, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
 }
 function dinContactor(overload, coilTxt = "24VDC") {
   const g = new THREE.Group();
@@ -4012,7 +4180,8 @@ function buildPanel(spec, { bench = false } = {}) {
       // La palanca sigue al estado (baja si dispara) y se acciona con clic:
       // red 230 VAC y trifásica (interruptor general), termomagnético y guardamotor.
       mods.push({ id: d.id, update: m.update, live: m.live });
-      for (const l of m.levers) railHits.push({ mesh: l, id: d.id, act: t === "motor-protector" ? "knob" : "lever" });
+      const act = t === "motor-protector" ? "knob" : "lever";
+      for (const part of m.parts ?? m.levers) railHits.push({ mesh: part, id: d.id, act });
       return m;
     }
     if (t === "power-24vdc") {
@@ -4277,30 +4446,50 @@ function buildPanel(spec, { bench = false } = {}) {
     gs.position.set(gx, gy, -0.014);
     if (!bench) hinge.add(gs);
   }
-  // Bolsillo de planos con los planos asomando.
-  const pocket = box(W * 0.5, 0.2, 0.016, mat(0x9aa1a9));
-  pocket.position.set(W / 2, 0.26, -0.02);
-  const docs = box(W * 0.44, 0.06, 0.008, mat(0xf4f1e6));
-  docs.position.set(W / 2, 0.37, -0.018);
+  // Bolsillo de planos con varias hojas, planos doblados y ficha técnica asomando.
+  const pocket = box(W * 0.52, 0.2, 0.018, mat(0x9aa1a9));
+  pocket.position.set(W / 2, 0.24, -0.02);
+  const doc1 = box(W * 0.46, 0.12, 0.005, mat(0xf6f3e8));
+  doc1.position.set(W / 2, 0.36, -0.017);
+  const doc2 = box(W * 0.38, 0.145, 0.004, mat(0xffffff));
+  doc2.position.set(W / 2 - W * 0.03, 0.38, -0.021);
+  doc2.rotation.z = 0.025;
+  const doc3 = box(W * 0.3, 0.11, 0.004, mat(0x2f8545));
+  doc3.position.set(W / 2 + W * 0.07, 0.355, -0.014);
+  doc3.rotation.z = -0.03;
+  const doc4 = box(W * 0.25, 0.155, 0.004, mat(0xe8eff7));
+  doc4.position.set(W / 2 + W * 0.04, 0.39, -0.023);
+  doc4.rotation.z = -0.018;
+  const docs = doc1;
+  const folioMeshes = [pocket, doc1, doc2, doc3, doc4];
   let handle = null;
   if (!bench) {
-    hinge.add(leaf, pocket, docs);
+    hinge.add(leaf, ...folioMeshes);
     for (const y of [0.15, H - 0.15]) {
       const hg = cyl(0.012, 0.08, PM.screw, 12);
       hg.position.set(0, y, 0);
       hinge.add(hg);
     }
-    handle = box(0.025, 0.12, 0.03, PM.black);
+    handle = box(0.032, 0.14, 0.034, PM.black);
     handle.position.set(W - 0.06, H / 2, 0.025);
-    hinge.add(handle);
+    const latch = box(0.028, 0.11, 0.022, PM.black);
+    latch.position.set(W - 0.06, H / 2, -0.02);
+    hinge.add(handle, latch);
+    handle.userData.doorLatch = latch;
   }
   const lamps = [];
   const doorAt = new Map();
   const doorGroups = [];
   const hits = [...railHits];
-  // La puerta se abre o cierra con un clic en la hoja o la manija (frente al
-  // tablero, o con la mira al caminar), no con un botón aparte.
-  if (!bench) for (const m of [leaf, handle]) hits.push({ mesh: m, id: "Tablero", door: true });
+  // La puerta se abre o cierra con un clic en su manija (exterior o pestillo
+  // interior cuando está abierta), nunca en toda la hoja.
+  if (!bench && handle) {
+    hits.push({ mesh: handle, id: "Tablero", door: true });
+    if (handle.userData.doorLatch) hits.push({ mesh: handle.userData.doorLatch, id: "Tablero", door: true });
+  }
+  if (!bench) {
+    for (const m of folioMeshes) hits.push({ mesh: m, id: "Planos", folio: true });
+  }
   const controls = [];
   if (bench && door.length) {
     const top = yLow - y0 - 0.14 + 0.065;
@@ -4458,7 +4647,7 @@ function buildPanel(spec, { bench = false } = {}) {
     lock.visible = false;
     g.add(lock);
   }
-  const folio = bench ? [] : [pocket, docs];
+  const folio = bench ? [] : folioMeshes;
   /**
    * Cableado real: cada cable del esquema se tiende de borne a borne. Dentro
    * del tablero sale del borne a la canaleta más cercana (por dentro de las
@@ -5293,10 +5482,12 @@ function buildBuilding(p, spec = { devices: [] }) {
   const height = BH + 1.6;
   const flows = [sucF, disF, bajF, ...pumps.flatMap((pm) => [pm.suc, pm.dis]), ...(refill ? [refill.flow] : [])];
   g.updateMatrixWorld(true);
-  const obstacles = [panel.group, tank?.group, skid, hydro, hfoot, ...pumps.map((pm) => pm.grp)].filter(Boolean).map((o) => {
+  const obstacles = [tank?.group, skid, hydro, hfoot, ...pumps.map((pm) => pm.grp)].filter(Boolean).map((o) => {
     const b = new THREE.Box3().setFromObject(o);
     return [b.min.x, b.max.x, b.min.z, b.max.z];
   });
+  // Gabinete del tablero (sin contar la puerta abierta para poder acercarse a los mandos).
+  obstacles.push([cx - panel.W / 2, cx + panel.W / 2, cz - panel.D / 2, cz + panel.D / 2]);
   // Tuberías a la altura del cuerpo: colector de descarga y su subida por el muro de la caseta.
   obstacles.push([px0 - 0.2, downX + 0.06, zd0 - 0.06, zd0 + 0.06], [downX - 0.06, cx0, zd0 - 0.06, zUp + 0.06]);
   // Sombras de contacto de los equipos sobre la losa de la azotea.
@@ -6140,6 +6331,8 @@ window.Jwsim3D = {
     V.root?.traverse((o) => o.userData?.isLabel && out.push({ visible: o.visible, h: o.scale.y, att: o.material.sizeAttenuation }));
     return out;
   },
+  /** Para pruebas: elemento interactivo actualmente resaltado con borde, o null. */
+  highlighted: () => V.hiKey || null,
   objects: () => [...V.objects.entries()].map(([id, o]) => ({ id, type: o.type, beacons: o.beacons.length })),
   /** La escena cambió (esquema, Ctrl+Z, armado): si la vista está abierta, se vuelve a dibujar. */
   onSpec() {

@@ -21,12 +21,30 @@ import * as THREE from "three";
 const EYE = 1.6; // altura de los ojos (m)
 const WALK = 1.5; // m/s
 const RUN = 3.2;
+const FLY_V = 4.5; // m/s ascenso/descenso al volar
+const FLY_RUN = 7.5; // m/s desplazamiento horizontal al volar con Mayús
+const GRAVITY = 12.0; // m/s² caída al soltar el vuelo
+const DIST_MAX = 18; // m máximos de alejamiento con la rueda
 const STEP_UP = 0.45; // desnivel máximo de un paso a otro
 const REACH = 2.6; // distancia para accionar un mando
 const ACT = { lever: "palanca", knob: "perilla", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
 
 export function setupCaminar({ V, host, canvas }) {
-  const st = { active: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, keys: new Set(), saved: null, last: 0 };
+  const st = {
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    pitch: 0,
+    dist: 0,
+    fly: false,
+    vy: 0,
+    lastSpace: 0,
+    keys: new Set(),
+    saved: null,
+    last: 0,
+  };
 
   // ---- interfaz: botón, mira y ayuda
   const btn = document.createElement("button");
@@ -48,6 +66,8 @@ export function setupCaminar({ V, host, canvas }) {
       <strong>Caminar</strong>
       <span id="vw-lock">Clic en la vista para mirar con el mouse</span>
       <span>W A S D o flechas: caminar · Mayús: correr</span>
+      <span>Rueda: alejar cámara / volver a 1.ª persona</span>
+      <span>Doble Espacio: flotar y volar (Espacio sube, C/Ctrl baja)</span>
       <span>Clic: accionar lo que está en la mira</span>
       <span>Esc: soltar el mouse · Esc otra vez: salir</span>
       <span class="vw-where" id="vw-where"></span>
@@ -68,13 +88,47 @@ export function setupCaminar({ V, host, canvas }) {
     const take = (h) => {
       if (Math.abs(h - y) <= STEP_UP && (best === null || Math.abs(h - y) < Math.abs(best - y))) best = h;
     };
-    if (!(x > fx0 && x < fx1 && z > fz0 && z < fz1) && Math.abs(x) < 60 && Math.abs(z) < 60) take(0);
+    if (!(x > fx0 && x < fx1 && z > fz0 && z < fz1) && Math.abs(x) < 80 && Math.abs(z) < 80) take(0);
     for (const r of walk.rects) {
       if (x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) continue;
       if (r.roof && walk.obstacles.some(([a, b, c, d]) => x > a - walk.r && x < b + walk.r && z > c - walk.r && z < d + walk.r)) continue;
       take(typeof r.y === "function" ? r.y(x, z) : r.y);
     }
     return best;
+  }
+
+  /** Piso más alto debajo de (x, z, y) para aterrizar al soltar el vuelo. */
+  function floorBelow(walk, x, z, y) {
+    const [fx0, fx1, fz0, fz1] = walk.footprint;
+    let best = null;
+    const take = (h) => {
+      if (h <= y + 0.25 && (best === null || h > best)) best = h;
+    };
+    if (!(x > fx0 && x < fx1 && z > fz0 && z < fz1) && Math.abs(x) < 80 && Math.abs(z) < 80) take(0);
+    for (const r of walk.rects) {
+      if (x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) continue;
+      take(typeof r.y === "function" ? r.y(x, z) : r.y);
+    }
+    return best;
+  }
+
+  /** Si al caer queda sobre un obstáculo o muro, busca el punto caminable más cercano. */
+  function settleWalkable(walk) {
+    if (groundAt(walk, st.x, st.z, st.y) !== null) return;
+    for (let rad = 0.25; rad <= 3.0; rad += 0.25) {
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const nx = st.x + Math.cos(a) * rad;
+        const nz = st.z + Math.sin(a) * rad;
+        const h = groundAt(walk, nx, nz, st.y);
+        if (h !== null) {
+          st.x = nx;
+          st.z = nz;
+          st.y = h;
+          return;
+        }
+      }
+    }
   }
 
   function move(walk, dx, dz) {
@@ -94,12 +148,21 @@ export function setupCaminar({ V, host, canvas }) {
   function place(model) {
     const g = model.group;
     g.updateMatrixWorld(true);
-    V.camera.position.copy(g.localToWorld(new THREE.Vector3(st.x, st.y + EYE, st.z)));
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(st.pitch, st.yaw, 0, "YXZ"));
+    const pos = new THREE.Vector3(st.x, st.y + EYE, st.z);
+    if (st.dist > 0) {
+      const back = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+      pos.addScaledVector(back, st.dist);
+    }
+    const worldPos = g.localToWorld(pos);
+    if (st.dist > 0) worldPos.y = Math.max(0.25, worldPos.y);
+    V.camera.position.copy(worldPos);
     V.camera.quaternion.copy(g.getWorldQuaternion(new THREE.Quaternion()).multiply(q));
   }
 
   function where(model) {
+    if (st.fly) return "Volando · movimiento libre";
+    if (st.vy < -0.5) return "Cayendo…";
     const w = model.walk;
     const roof = w.rects.find((r) => r.roof);
     if (Math.abs(st.y - w.roofY) < 0.3) return st.x < roof.x1 + 0.3 ? "Azotea · sala de bombas" : "Caseta de la escalera";
@@ -124,7 +187,19 @@ export function setupCaminar({ V, host, canvas }) {
     if (!model || st.active) return false;
     st.saved = { pos: V.camera.position.clone(), target: V.controls.target.clone(), quat: V.camera.quaternion.clone() };
     const sp = model.walk.spawn;
-    Object.assign(st, { active: true, x: sp.x, y: 0, z: sp.z, yaw: sp.yaw, pitch: 0.12, last: performance.now() });
+    Object.assign(st, {
+      active: true,
+      x: sp.x,
+      y: 0,
+      z: sp.z,
+      yaw: sp.yaw,
+      pitch: 0.12,
+      dist: 0,
+      fly: false,
+      vy: 0,
+      lastSpace: 0,
+      last: performance.now(),
+    });
     st.keys.clear();
     V.walking = true;
     V.controls.enabled = false;
@@ -132,6 +207,7 @@ export function setupCaminar({ V, host, canvas }) {
     labelsDepth(true);
     btn.classList.add("on");
     btn.setAttribute("aria-pressed", "true");
+    btn.blur?.();
     place(model);
     return true;
   }
@@ -139,7 +215,11 @@ export function setupCaminar({ V, host, canvas }) {
   function stop() {
     if (!st.active) return;
     st.active = false;
+    st.fly = false;
+    st.vy = 0;
+    st.dist = 0;
     V.walking = false;
+    V.setHighlight?.(null);
     if (document.pointerLockElement === canvas) document.exitPointerLock?.();
     hud.hidden = true;
     labelsDepth(false);
@@ -204,9 +284,13 @@ export function setupCaminar({ V, host, canvas }) {
   canvas.addEventListener(
     "wheel",
     (e) => {
-      if (st.active) e.stopImmediatePropagation();
+      if (!st.active) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const next = Math.max(0, Math.min(DIST_MAX, st.dist + e.deltaY * 0.008));
+      st.dist = next < 0.08 ? 0 : next;
     },
-    { capture: true },
+    { capture: true, passive: false },
   );
 
   // ---- teclado
@@ -220,7 +304,17 @@ export function setupCaminar({ V, host, canvas }) {
         return;
       }
       const k = e.code;
-      if (/^(KeyW|KeyA|KeyS|KeyD|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|ShiftLeft|ShiftRight)$/.test(k)) {
+      if (k === "Space" && !e.repeat) {
+        const now = performance.now();
+        if (now - st.lastSpace < 320) {
+          st.fly = !st.fly;
+          st.vy = 0;
+          st.lastSpace = 0;
+        } else {
+          st.lastSpace = now;
+        }
+      }
+      if (/^(KeyW|KeyA|KeyS|KeyD|KeyC|Space|ControlLeft|ControlRight|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|ShiftLeft|ShiftRight)$/.test(k)) {
         st.keys.add(k);
         e.preventDefault();
         e.stopPropagation();
@@ -237,9 +331,11 @@ export function setupCaminar({ V, host, canvas }) {
   function aimed() {
     if (!V.hits?.length) return null;
     ray.setFromCamera(center, V.camera);
-    ray.far = REACH;
-    const hit = ray.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
-    return hit ? V.hits.find((h) => h.mesh === hit.object) : null;
+    ray.far = REACH + st.dist;
+    return V.pickRay ? V.pickRay(ray) : (() => {
+      const hit = ray.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
+      return hit ? V.hits.find((h) => h.mesh === hit.object) : null;
+    })();
   }
 
   function step(model, dt, input) {
@@ -247,11 +343,43 @@ export function setupCaminar({ V, host, canvas }) {
     const side = (input.has("KeyD") ? 1 : 0) - (input.has("KeyA") ? 1 : 0);
     const turn = (input.has("ArrowLeft") ? 1 : 0) - (input.has("ArrowRight") ? 1 : 0);
     st.yaw += turn * 1.8 * dt;
-    if (!fwd && !side) return;
-    const sp = (input.has("ShiftLeft") || input.has("ShiftRight") ? RUN : WALK) * dt;
+    const fast = input.has("ShiftLeft") || input.has("ShiftRight");
     const n = Math.hypot(fwd, side);
     const s = Math.sin(st.yaw);
     const c = Math.cos(st.yaw);
+
+    if (st.fly) {
+      const sp = (fast ? FLY_RUN : FLY_V) * dt;
+      if (n > 0) {
+        st.x = Math.max(-80, Math.min(80, st.x + ((-s * fwd + c * side) / n) * sp));
+        st.z = Math.max(-80, Math.min(80, st.z + ((-c * fwd - s * side) / n) * sp));
+      }
+      const up = (input.has("Space") ? 1 : 0) - (input.has("KeyC") || input.has("ControlLeft") || input.has("ControlRight") ? 1 : 0);
+      if (up) st.y = Math.max(0, Math.min(80, st.y + up * FLY_V * dt));
+      return;
+    }
+
+    const floorY = floorBelow(model.walk, st.x, st.z, st.y);
+    const falling = floorY === null || st.y > floorY + 0.02 || st.vy < -0.01;
+    if (falling) {
+      if (n > 0) {
+        const sp = (fast ? RUN : WALK) * dt;
+        st.x = Math.max(-80, Math.min(80, st.x + ((-s * fwd + c * side) / n) * sp));
+        st.z = Math.max(-80, Math.min(80, st.z + ((-c * fwd - s * side) / n) * sp));
+      }
+      const targetY = floorBelow(model.walk, st.x, st.z, st.y) ?? 0;
+      st.vy -= GRAVITY * dt;
+      st.y += st.vy * dt;
+      if (st.y <= targetY) {
+        st.y = targetY;
+        st.vy = 0;
+        settleWalkable(model.walk);
+      }
+      return;
+    }
+
+    if (!fwd && !side) return;
+    const sp = (fast ? RUN : WALK) * dt;
     // yaw = 0 mira hacia −z (hacia el edificio desde la calle).
     const dx = ((-s * fwd + c * side) / n) * sp;
     const dz = ((-c * fwd - s * side) / n) * sp;
@@ -276,11 +404,17 @@ export function setupCaminar({ V, host, canvas }) {
     step(model, dt, st.keys);
     place(model);
     if ((st.frame = (st.frame ?? 0) + 1) % 30 === 0) labelsDepth(true); // rótulos nuevos tras reconstruir
-    const h = locked() ? aimed() : null;
+    const aim = aimed();
+    V.setHighlight?.(aim);
+    const h = locked() ? aim : null;
     const tg = $("vw-target");
     tg.hidden = !h;
+    const run = !!window.JwsimScene?.running?.();
     if (h?.door) tg.textContent = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
+    else if (h?.folio) tg.textContent = "Clic: abrir planos del tablero";
+    else if (h && !run) tg.textContent = `${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : ""} · Inicia la simulación para accionar`;
     else if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
+    tg.classList.toggle("warn", !!h && !h.door && !h.folio && !run);
     $("vw-where").textContent = where(model);
     return true;
   }
@@ -338,13 +472,13 @@ export function setupCaminar({ V, host, canvas }) {
     get active() {
       return st.active;
     },
-    state: () => ({ active: st.active, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch }),
+    state: () => ({ active: st.active, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch, dist: st.dist, fly: st.fly, vy: st.vy }),
     /** Para pruebas: coloca al caminante (coordenadas del edificio) y su vista. */
     put(x, z, yaw = st.yaw, pitch = st.pitch, y = null) {
       const model = building();
       if (!model) return null;
       if (!st.active) start();
-      Object.assign(st, { x, z, yaw, pitch });
+      Object.assign(st, { x, z, yaw, pitch, fly: false, vy: 0, dist: 0 });
       st.y = y ?? groundAt(model.walk, x, z, model.walk.roofY) ?? groundAt(model.walk, x, z, 0) ?? 0;
       place(model);
       return st.y;
@@ -388,7 +522,7 @@ export function setupCaminar({ V, host, canvas }) {
         const z = p.z + Math.cos(a) * 1.1;
         const y = groundAt(model.walk, x, z, model.walk.roofY);
         if (y === null) continue;
-        Object.assign(st, { x, z, y });
+        Object.assign(st, { x, z, y, fly: false, vy: 0, dist: 0 });
         st.yaw = Math.atan2(-(p.x - x), -(p.z - z));
         st.pitch = Math.atan2(p.y - (y + EYE), Math.hypot(p.x - x, p.z - z));
         place(model);
