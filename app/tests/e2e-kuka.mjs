@@ -5,6 +5,7 @@
 //   ONLINE       compila y corre: el JWPLC se conecta al KR C4 (KUKAVARPROXY) y enciende H1
 //   PALLET       con S1 el robot toma cajas de la cinta y las deja en el pallet
 //   MOVES_3D     la Planta 3D muestra el robot y sus ejes cambian mientras trabaja
+//   COLISION     con giro 0 la pinza baja sobre el tope: falla 7 y Acusar la borra
 //   POINT        en punto a punto (SA1 = 1), S1 recorre el cuadrado y termina en X 900, Y -300
 //   SYMBOL       el esquema dibuja el robot con su símbolo propio
 //   FEED         el cargador con empujador está pegado al inicio de la cinta y el robot
@@ -223,6 +224,32 @@ try {
   const reopened = await t(() => window.Jwsim3D.door());
   criteria.DOOR = { ok: p0 < -1.6 && mid < -0.05 && mid > -1.65 && Math.abs(closed) < 1e-6 && reopened < -1.6, desde: p0, medio: mid, cerrada: closed, abierta: reopened };
   log(`DOOR ${JSON.stringify(criteria.DOOR)}`);
+  // Colisión: con la pinza en giro 0 la mordaza delantera baja sobre el tope
+  // (zona de obstáculo del R1): el robot frena con falla 7, la zona se ve en
+  // rojo y Acusar en el KR C4 la borra.
+  await win.click("#btn-stop");
+  await waitFor(async () => ({ ok: (await t(() => window.jwsimTest.status())) !== "running" }), 20000);
+  await t(() => window.jwsimTest.scene.setParam("R1", "giro", 0));
+  await win.click("#btn-run");
+  await waitFor(async () => ({ ok: (await t(() => window.jwsimTest.status())) === "running" }), 300000);
+  await t(() => window.jwsimTest.scene.view("3d"));
+  await waitFor(async () => ({ ok: !!(await out("R1")).celda }), 30000);
+  await press("S1");
+  const golpe = await waitFor(async () => {
+    const o = await out("R1");
+    return { ok: Number(o.falla) === 7, falla: o.falla, fallaTxt: o.fallaTxt, x: o.x, y: o.y, z: o.z };
+  }, 120000);
+  if (golpe?.ok) {
+    await t(([c]) => window.Jwsim3D.camera([c[0] + 3.3, 1.7, c[2] + 1.3], [c[0] + 2.65, 1.0, c[2]]), [lay.c]);
+    await win.waitForTimeout(1200);
+    await win.screenshot({ path: join(OUT, "07-colision.png") });
+  }
+  await t(() => window.jwsimTest.scene.act("R1", "acusar", true));
+  await win.waitForTimeout(400);
+  await t(() => window.jwsimTest.scene.act("R1", "acusar", false));
+  const acusada = await waitFor(async () => ({ ok: Number((await out("R1")).falla) === 0 }), 10000);
+  criteria.COLISION = { ok: !!golpe?.ok && golpe.fallaTxt === "colisión" && !!acusada?.ok, ...golpe, acusada: !!acusada?.ok };
+  log(`COLISION ${JSON.stringify(criteria.COLISION)}`);
   await win.click("#btn-stop");
 } catch (err) {
   console.error(`[e2e] ERROR: ${err?.stack ?? err}`);

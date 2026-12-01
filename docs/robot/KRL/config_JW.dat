@@ -16,6 +16,8 @@ DECL BOOL JW_OCUPADO=FALSE    ; ejecutando un programa o un movimiento
 DECL BOOL JW_FIN=FALSE        ; programa terminado (el JWPLC la baja a FALSE)
 DECL BOOL JW_EN_POS=FALSE     ; llego a JW_DESTINO
 DECL INT JW_FALLA=0           ; 0 ok, 1 programa inexistente, 2 pallet lleno, 3 fuera de alcance
+                              ; (el Sim usa además 4 paro, 5 sin accionamientos, 6 pieza soltada y 7 colisión;
+                              ; en el KR C4 real la colisión es un mensaje del sistema con $STOPMESS)
 DECL BOOL JW_TOMA=FALSE       ; hay caja en la toma (sensor en $IN[JW_IN_CAJA])
 DECL INT JW_PALLET=0          ; cajas en el pallet (el JWPLC puede escribir 0 al cambiarlo)
 DECL INT JW_CICLOS=0          ; programas terminados

@@ -2257,6 +2257,11 @@ function buildKukaKr60(p) {
   const w2r = (q) => new THREE.Vector3(BX + q[1] / 1000, PED + q[2] / 1000, q[0] / 1000);
   const stand = new THREE.Group();
   g.add(stand);
+  const zonasG = new THREE.Group();
+  zonasG.visible = false;
+  g.add(zonasG);
+  let zonasKey = "";
+  const zonaMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.35, depthWrite: false });
   let waiting = boxOf(0.24);
   waiting.visible = false;
   g.add(waiting);
@@ -2297,13 +2302,14 @@ function buildKukaKr60(p) {
     const w = performance.now();
     const dw = Math.min(0.25, (w - wall0) / 1000);
     wall0 = w;
-    if (clk === null || !running || Math.abs(target - clk) > 1.0) clk = target;
+    if (clk === null || !running || Math.abs(target - clk) > 3.0) clk = target;
     else {
       // El reloj del robot sigue al de la simulación sin saltos: la corrección
-      // por cuadro se limita a ±25 % del avance normal (las instantáneas llegan
-      // a rachas y una corrección grande se vería como un brinco del brazo).
+      // por cuadro se limita a ±40 % del avance normal (las instantáneas llegan
+      // a rachas y una corrección grande se vería como un brinco del brazo); solo
+      // con más de 3 s de diferencia (pausa, salto de tiempo) se iguala de golpe.
       const base = dw * (V.simRate || 1);
-      const fix = Math.max(-0.25 * base, Math.min(0.25 * base, (target - clk) * Math.min(1, dw * 2)));
+      const fix = Math.max(-0.4 * base, Math.min(0.4 * base, (target - clk) * Math.min(1, dw * 2)));
       clk += Math.max(0, base + fix);
     }
     return clk;
@@ -2426,6 +2432,22 @@ function buildKukaKr60(p) {
       f.position.y += simNow == null ? goal - f.position.y : (goal - f.position.y) * 0.35;
     }
     screen.material.emissive.setHex(o.emergencia ? 0x5a0d0d : 0x0b2236);
+    // Detección de colisión: las zonas de obstáculo se ven en rojo mientras
+    // el robot está en falla 7 (hasta Acusar en el KR C4).
+    const zk = JSON.stringify(o.zonas ?? []);
+    if (zk !== zonasKey) {
+      zonasKey = zk;
+      zonasG.clear();
+      for (const [x0, x1, y0, y1, z0, z1] of o.zonas ?? []) {
+        const a = w2r([x0, y0, z0]), b = w2r([x1, y1, z1]);
+        const m = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(b.x - a.x), Math.abs(b.y - a.y), Math.abs(b.z - a.z)), zonaMat);
+        m.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+        zonasG.add(m);
+      }
+    }
+    const choque = Number(o.falla) === 7;
+    zonasG.visible = choque;
+    if (choque) zonaMat.opacity = 0.25 + 0.2 * Math.sin(performance.now() / 150);
     // Geometría de la celda (cambia solo con los parámetros).
     const key = JSON.stringify([o.toma, o.pallet, o.slots?.length, o.caja, !!o.conSensor]);
     if (o.toma && key !== geom) {

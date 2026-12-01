@@ -201,7 +201,41 @@ export const FALLAS = {
   4: "paro de emergencia",
   5: "accionamientos apagados",
   6: "pieza soltada fuera de lugar",
+  7: "colisión",
 };
+
+/**
+ * Zonas de obstáculo: «x0 x1 y0 y1 z0 z1; …» en mm, en la base del robot.
+ * @param {unknown} txt
+ * @returns {{ x0: number, x1: number, y0: number, y1: number, z0: number, z1: number }[]}
+ */
+export function parseZonas(txt) {
+  return String(txt ?? "")
+    .split(";")
+    .map((z) => z.trim().split(/[\s,]+/).map(Number))
+    .filter((v) => v.length === 6 && v.every(Number.isFinite))
+    .map(([a, b, c, d, e, f]) => ({ x0: Math.min(a, b), x1: Math.max(a, b), y0: Math.min(c, d), y1: Math.max(c, d), z0: Math.min(e, f), z1: Math.max(e, f) }));
+}
+
+/**
+ * Volumen de la pinza (y de la caja que lleva) con el TCP en p: cajas alineadas a los ejes, en mm.
+ * Mordazas de 200 mm (de 40 mm sobre el TCP a 160 mm bajo él) que cierran a lo
+ * largo de (sen A, cos A); abiertas 160 mm por lado.
+ */
+export function toolBoxes(p, { pinza, conCaja, caja }) {
+  const a = p.a * D2R;
+  const s = Math.abs(Math.sin(a)), c = Math.abs(Math.cos(a));
+  const half = (pinza ? (conCaja ? caja / 2 + 11 : 40) : 160) + 10;
+  const w = 50;
+  const out = [{ x0: p.x - (s * half + c * w), x1: p.x + (s * half + c * w), y0: p.y - (c * half + s * w), y1: p.y + (c * half + s * w), z0: p.z - 160, z1: p.z + 40 }];
+  if (conCaja) {
+    // La caja (300 mm de largo) cuelga con su cara superior en el TCP.
+    const hb = caja / 2, L = 150;
+    out.push({ x0: p.x - (s * hb + c * L), x1: p.x + (s * hb + c * L), y0: p.y - (c * hb + s * L), y1: p.y + (c * hb + s * L), z0: p.z - caja, z1: p.z });
+  }
+  return out;
+}
+const overlap = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1 && a.z0 < b.z1 && b.z0 < a.z1;
 
 const IN_EXT = ["MOVE_ENABLE", "DRIVES_OFF", "DRIVES_ON", "CONF_MESS", "EXT_START", "PGNO_VALID", "PGNO1", "PGNO2", "PGNO3"];
 const OUT_EXT = ["RC_RDY1", "ALARM_STOP", "PERI_RDY", "STOPMESS", "PRO_ACT", "IN_HOME", "PGNO_REQ", "APPL_RUN", "FIN"];
@@ -227,6 +261,7 @@ export const kukaKr60 = {
     { id: "sensor", label: "Sensor de caja en la toma", type: "string", default: "", hint: "con la toma sobre la cinta (tope): fotocelda que ve la caja, p. ej. C1.sensorB; la cinta la retira con «Retira» = R1.tomadas" },
     { id: "pieza", label: "Alto de la caja", type: "number", default: 240, unit: "mm" },
     { id: "giro", label: "Giro de la pinza (A)", type: "number", default: 90, unit: "°", hint: "en la toma, el pallet y la salida; 90 = mordazas cruzadas a la cinta" },
+    { id: "obstaculos", label: "Obstáculos (detección de colisión)", type: "string", default: "", hint: "cajas «x0 x1 y0 y1 z0 z1» en mm desde la base del robot, separadas por «;». Si la pinza o la caja entra en una, el robot frena en seco y queda en falla 7 (colisión) hasta Acusar, como la detección de colisión del KR C4" },
     { id: "tomaX", label: "Toma X", type: "number", default: 0, unit: "mm", group: "Puntos" },
     { id: "tomaY", label: "Toma Y", type: "number", default: -1500, unit: "mm", group: "Puntos" },
     { id: "tomaZ", label: "Toma Z (cara de la caja)", type: "number", default: 480, unit: "mm", group: "Puntos" },
@@ -287,7 +322,19 @@ export const kukaKr60 = {
       return { x: pal.x + (f - (nf - 1) / 2) * pitch, y: pal.y + (c - (nc - 1) / 2) * pitch, z: pal.z + (capa + 1) * box, a: giro };
     };
     const up = (p, dz = 300) => ({ ...p, z: p.z + dz });
-
+    const zonas = parseZonas(P.obstaculos);
+    let chk = 0n; // hasta dónde se revisó el tramo en curso
+    /** Primer instante de [desde, hasta] en que la pinza toca un obstáculo (cada 10 ms), o null. */
+    const choque = (desde, hasta) => {
+      if (!zonas.length || hasta <= desde) return null;
+      const dt = ms(10);
+      for (let t = desde; ; t += dt) {
+        const tt = t > hasta ? hasta : t;
+        const bxs = toolBoxes(forward(jointsAt(tt)), { pinza, conCaja, caja: box });
+        if (bxs.some((b) => zonas.some((z) => overlap(b, z)))) return tt;
+        if (tt === hasta) return null;
+      }
+    };
     // Estado del controlador.
     let powered = false;
     let drives = !ext; // accionamientos (en AUT los da el operador con Marcha; aquí al energizar)
@@ -481,7 +528,7 @@ export const kukaKr60 = {
         case "$IN_HOME": return krlText(atHome());
         case "$PRO_ACT": return krlText(celda && drives);
         case "$PERI_RDY": return krlText(drives);
-        case "$STOPMESS": return krlText(falla === 4 || !drives);
+        case "$STOPMESS": return krlText(falla === 4 || falla === 7 || !drives); // paro y colisión son mensajes de paro del sistema
         case "$MODE_OP": return ext ? "#EX" : "#AUT";
         case "$OUT[1]": return krlText(pinza);
         case "$OUT[2]": return krlText(fin);
@@ -528,6 +575,7 @@ export const kukaKr60 = {
           toma: [toma.x, toma.y, toma.z], salida: [salida.x, salida.y, salida.z], pallet: [pal.x, pal.y, pal.z],
           slots: Array.from({ length: nf * nc * nl }, (_, i) => { const s = slot(i); return [s.x, s.y, s.z]; }),
           caja: box,
+          zonas: zonas.map((z) => [z.x0, z.x1, z.y0, z.y1, z.z0, z.z1]),
           ...Object.fromEntries(OUT_EXT.map((k) => [`q_${k}`, extOut[k]])),
         },
       };
@@ -553,6 +601,14 @@ export const kukaKr60 = {
         if (inp.actions.pallet && !prevIn.__pallet) enPallet = 0;
         prevIn.__pallet = !!inp.actions.pallet;
 
+        // Detección de colisión: la pinza (o la caja) entró en un obstáculo durante el tramo.
+        if (move && zonas.length) {
+          const desde = chk > move.t0 ? chk : move.t0;
+          const hasta = t < move.t1 ? t : move.t1;
+          const tc = choque(desde, hasta);
+          chk = hasta;
+          if (tc !== null) fault(tc, 7);
+        }
         // Paro de emergencia (smartPAD): detiene en seco y apaga los accionamientos.
         if (inp.actions.emergencia) {
           if (falla !== 4) fault(t, 4);

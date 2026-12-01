@@ -4,7 +4,7 @@
 // escena, programas de JW_CELDA y Automático externo por E/S.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HOME, forward, inverse, kvpAnswer } from "../devices/robot.mjs";
+import { HOME, forward, inverse, kvpAnswer, parseZonas, toolBoxes } from "../devices/robot.mjs";
 import { VirtualNet } from "../network.mjs";
 import { ms, scene } from "./helpers.mjs";
 
@@ -190,6 +190,47 @@ test("Paro de emergencia del smartPAD: se detiene en seco, falla 4, y vuelve con
   c.s.advanceTo(ms(3400));
   assert.equal(c.s.output("R1", "falla"), 0);
   assert.equal(c.s.output("R1", "accionamientos"), true);
+});
+
+test("Colisión: la pinza que entra en un obstáculo frena el robot en seco con falla 7 hasta acusar", () => {
+  // Una caja de 200 mm justo bajo el destino: las mordazas (160 mm bajo el TCP) la tocan al llegar.
+  const c = cell({ obstaculos: "1100 1300 200 400 300 520" });
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  c.io("JW_DESTINO", "{X 1200, Y 300, Z 600, A 0}", ms(11));
+  c.io("JW_MOVER", "TRUE", ms(12));
+  c.s.advanceTo(ms(6000));
+  assert.equal(c.s.output("R1", "falla"), 7);
+  assert.equal(c.s.output("R1", "fallaTxt"), "colisión");
+  assert.equal(c.io("JW_FALLA", undefined, ms(6000)).value, "7");
+  assert.equal(c.io("JW_EN_POS", undefined, ms(6001)).value, "FALSE", "no llegó: frenó al tocar");
+  const z = Number(c.s.output("R1", "z")?.value ?? c.s.output("R1", "z"));
+  assert.ok(z > 600 + 1, `quedó encima del destino (z ${z})`);
+  const a1 = c.s.output("R1", "a1").value;
+  c.s.advanceTo(ms(8000));
+  assert.equal(c.s.output("R1", "a1").value, a1, "quieto en falla");
+  assert.equal(c.io("$STOPMESS", undefined, ms(8000)).value, "TRUE");
+  c.s.act("R1", "acusar", true, ms(8100));
+  c.s.act("R1", "acusar", false, ms(8200));
+  c.s.advanceTo(ms(8300));
+  assert.equal(c.s.output("R1", "falla"), 0, "Acusar la borra");
+  // Sin obstáculos, el mismo movimiento llega.
+  const libre = cell();
+  libre.s.advanceTo(ms(10));
+  libre.connect(ms(10));
+  libre.io("JW_DESTINO", "{X 1200, Y 300, Z 600, A 0}", ms(11));
+  libre.io("JW_MOVER", "TRUE", ms(12));
+  libre.s.advanceTo(ms(6000));
+  assert.equal(libre.s.output("R1", "falla"), 0);
+});
+
+test("Colisión: en la toma contra el tope, con giro 90 las mordazas no lo tocan y con giro 0 sí", () => {
+  // Tope de la celda 05 (cinta de 0,6 m; 40 mm de espesor; de la banda a 140 mm sobre ella).
+  const [tope] = parseZonas("-330 330 -1350 -1310 250 390");
+  const hit = (a, pinza) => toolBoxes({ x: 0, y: -1500, z: 450, a }, { pinza, conCaja: false, caja: 200 }).some((b) => b.x0 < tope.x1 && tope.x0 < b.x1 && b.y0 < tope.y1 && tope.y0 < b.y1 && b.z0 < tope.z1 && tope.z0 < b.z1);
+  assert.equal(hit(90, false), false, "giro 90, abierta: mordazas por los costados");
+  assert.equal(hit(0, false), true, "giro 0, abierta: la mordaza delantera entra en el tope");
+  assert.deepEqual(parseZonas("1 2 3; x"), [], "zonas mal escritas se ignoran");
 });
 
 test("Cable de red suelto: el KR C4 no responde (timeout)", () => {

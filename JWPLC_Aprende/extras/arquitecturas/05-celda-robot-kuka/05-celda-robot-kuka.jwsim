@@ -154,7 +154,8 @@
         "params": {
           "sensor": "C1.sensorB",
           "pieza": 200,
-          "tomaZ": 450
+          "tomaZ": 450,
+          "obstaculos": "-330 330 -1350 -1310 250 390"
         },
         "x": 1040,
         "y": 900
