@@ -226,6 +226,7 @@ export const kukaKr60 = {
     { id: "desde", label: "Recibe de", type: "string", default: "", hint: "cinta cuyo final cae en la toma (p. ej. C1)" },
     { id: "sensor", label: "Sensor de caja en la toma", type: "string", default: "", hint: "con la toma sobre la cinta (tope): fotocelda que ve la caja, p. ej. C1.sensorB; la cinta la retira con «Retira» = R1.tomadas" },
     { id: "pieza", label: "Alto de la caja", type: "number", default: 240, unit: "mm" },
+    { id: "giro", label: "Giro de la pinza (A)", type: "number", default: 90, unit: "°", hint: "en la toma, el pallet y la salida; 90 = mordazas cruzadas a la cinta" },
     { id: "tomaX", label: "Toma X", type: "number", default: 0, unit: "mm", group: "Puntos" },
     { id: "tomaY", label: "Toma Y", type: "number", default: -1500, unit: "mm", group: "Puntos" },
     { id: "tomaZ", label: "Toma Z (cara de la caja)", type: "number", default: 480, unit: "mm", group: "Puntos" },
@@ -267,8 +268,12 @@ export const kukaKr60 = {
     const P = ctx.params;
     const ext = P.interfaz === EXT;
     const box = Math.max(50, num(P.pieza, 240));
-    const toma = { x: num(P.tomaX, 0), y: num(P.tomaY, -1500), z: num(P.tomaZ, 480), a: 0 };
-    const salida = { x: num(P.salidaX, 1500), y: num(P.salidaY, 0), z: num(P.salidaZ, 480), a: 0 };
+    // Giro de la pinza (A, °) en la toma, el pallet y la salida: con 90 las
+    // mordazas toman la caja por sus caras largas, cruzadas a la cinta, y no
+    // tocan el tope que hay delante de la caja.
+    const giro = num(P.giro, 90);
+    const toma = { x: num(P.tomaX, 0), y: num(P.tomaY, -1500), z: num(P.tomaZ, 480), a: giro };
+    const salida = { x: num(P.salidaX, 1500), y: num(P.salidaY, 0), z: num(P.salidaZ, 480), a: giro };
     const pal = { x: num(P.palletX, 0), y: num(P.palletY, 1500), z: num(P.palletZ, -350) };
     const nf = Math.max(1, Math.round(num(P.filas, 2)));
     const nc = Math.max(1, Math.round(num(P.columnas, 3)));
@@ -279,7 +284,7 @@ export const kukaKr60 = {
       const capa = Math.floor(n / (nf * nc));
       const k = n % (nf * nc);
       const f = Math.floor(k / nc), c = k % nc;
-      return { x: pal.x + (f - (nf - 1) / 2) * pitch, y: pal.y + (c - (nc - 1) / 2) * pitch, z: pal.z + (capa + 1) * box, a: 0 };
+      return { x: pal.x + (f - (nf - 1) / 2) * pitch, y: pal.y + (c - (nc - 1) / 2) * pitch, z: pal.z + (capa + 1) * box, a: giro };
     };
     const up = (p, dz = 300) => ({ ...p, z: p.z + dz });
 

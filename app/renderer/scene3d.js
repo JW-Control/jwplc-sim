@@ -461,6 +461,8 @@ function buildFeederPusher(p, spec) {
   };
   // Estado de la animación.
   let delivered = false;
+  let lastSal = null;
+  let lastPos = null;
   let drop = 0; // caída pendiente de la pila (m)
   let vDrop = 0;
   let lastT = performance.now();
@@ -480,8 +482,15 @@ function buildFeederPusher(p, spec) {
       setRod(pos);
       const q = Number(o.quedan ?? -1);
       const n = q < 0 ? NMAX : Math.min(NMAX, q);
-      // Empuje: la caja de abajo sale con la placa; al llegar ya es de la cinta.
-      if (pos >= 0.995) delivered = true;
+      // Empuje: la caja de abajo sale con la placa; al llegar ya es de la
+      // cinta. Se da por entregada al contar el alimentador una pieza más o
+      // en cuanto el vástago empieza a volver (una instantánea puede no
+      // mostrar el vástago justo afuera).
+      const sal = Number(o.salidas ?? 0);
+      if (lastSal !== null && sal > lastSal) delivered = true;
+      lastSal = sal;
+      if (pos >= 0.995 || (lastPos !== null && pos < lastPos - 1e-4 && lastPos > 0.05)) delivered = true;
+      lastPos = pos;
       if (pos <= 0.01 && delivered) {
         delivered = false;
         drop = H + 0.002; // la pila baja una caja (cae por gravedad)
@@ -2208,7 +2217,7 @@ function buildKukaKr60(p) {
   // brida, guía transversal y dos mordazas que bajan por los costados de la
   // caja (la caja cuelga con su cara superior en el TCP).
   j6.add(at(box(0.12, 0.16, 0.14, grey), 0.06, 0, 0));
-  j6.add(at(box(0.05, 0.52, 0.09, grey), 0.145, 0, 0));
+  j6.add(at(box(0.05, 0.42, 0.09, grey), 0.145, 0, 0));
   const fingers = [-1, 1].map(() => {
     const f = new THREE.Group();
     f.add(at(box(0.05, 0.06, 0.11, dark), 0.175, 0, 0)); // carro sobre la guía
@@ -2278,7 +2287,14 @@ function buildKukaKr60(p) {
     const dw = Math.min(0.25, (w - wall0) / 1000);
     wall0 = w;
     if (clk === null || !running || Math.abs(target - clk) > 1.0) clk = target;
-    else clk += Math.max(0, dw * (V.simRate || 1) + (target - clk) * Math.min(1, dw * 2));
+    else {
+      // El reloj del robot sigue al de la simulación sin saltos: la corrección
+      // por cuadro se limita a ±25 % del avance normal (las instantáneas llegan
+      // a rachas y una corrección grande se vería como un brinco del brazo).
+      const base = dw * (V.simRate || 1);
+      const fix = Math.max(-0.25 * base, Math.min(0.25 * base, (target - clk) * Math.min(1, dw * 2)));
+      clk += Math.max(0, base + fix);
+    }
     return clk;
   };
   const RAMPA = 0.2;
@@ -2360,7 +2376,6 @@ function buildKukaKr60(p) {
       record(o, tSnap);
       const now = clockAt(simNow, running);
       const rT = running ? Math.max(rPrev, now - RETRASO) : tSnap;
-      if (window.__robotDbg) window.__robotDbg.push([+performance.now().toFixed(0), +simNow.toFixed(3), +now.toFixed(3), +rT.toFixed(3), +tSnap.toFixed(3), hist.length, o.tramo ? 1 : 0]);
       rPrev = rT;
       J = running ? poseAt(rT) : null;
       rTs = running ? rT : null;
@@ -2391,8 +2406,9 @@ function buildKukaKr60(p) {
       held.rotation.y = toolYaw() - yaw0;
     } else yaw0 = null;
     held.visible = !!o.conCaja;
-    // Abierta: 200 mm por lado; cerrada: aprieta la caja (150 mm + mordaza) o, sin caja, se cierra del todo.
-    const half = o.pinza ? (o.conCaja ? 0.15 + 0.011 : 0.05) : 0.2;
+    // Toma la caja por sus caras largas (giro 90): abierta 160 mm por lado;
+    // cerrada aprieta la caja (medio ancho + mordaza) o, sin caja, se cierra del todo.
+    const half = o.pinza ? (o.conCaja ? heldH / 2 + 0.011 : 0.04) : 0.16;
     // Las mordazas se mueven en ~0,2 s (cilindro de la pinza), no de golpe.
     for (const [i, f] of fingers.entries()) {
       const goal = (i ? 1 : -1) * half;

@@ -107,12 +107,39 @@ try {
     await win.screenshot({ path: join(OUT, "02b-empujador.png") });
     await win.click("#btn-pause");
   }
+  // De cerca, en la toma: la cámara ya mira el tope y la página misma pausa
+  // en el cuadro en que el TCP llega abajo con la pinza cerrada (sin la
+  // demora de ida y vuelta del sondeo): mordazas por los costados de la caja.
+  await t(([c]) => window.Jwsim3D.camera([c[0] + 3.3, 1.7, c[2] + 1.3], [c[0] + 2.65, 1.0, c[2]]), [lay.c]);
+  const enToma = await t(
+    () =>
+      new Promise((res) => {
+        const end = performance.now() + 60000;
+        const f = () => {
+          const o = window.jwsimTest.scene.snapshot()?.devices.find((d) => d.id === "R1")?.outputs ?? {};
+          const v = (k) => Number(o[k]?.value ?? o[k]);
+          if (o.pinza && Math.abs(v("y") + 1500) < 30 && Math.abs(v("x")) < 30 && v("z") <= 470) {
+            document.getElementById("btn-pause").click();
+            return res({ ok: true, x: v("x"), y: v("y"), z: v("z") });
+          }
+          if (performance.now() > end) return res({ ok: false });
+          requestAnimationFrame(f);
+        };
+        f();
+      }),
+  );
+  if (enToma.ok) {
+    await win.waitForTimeout(900);
+    await win.screenshot({ path: join(OUT, "03b-pinza-toma.png") });
+    await win.click("#btn-pause");
+  }
+  log(`en la toma: ${JSON.stringify(enToma)}`);
   const a1s = new Set();
   let shot = 0;
   criteria.PALLET = await waitFor(async () => {
     const o = await out("R1");
     a1s.add(Math.round(Number(o.a1?.value ?? o.a1 ?? 0)));
-    if (o.conCaja && shot < 1) {
+    if (o.conCaja && o.z <= 460 && shot < 1) {
       await win.click("#btn-pause");
       await cam(-1.2, 2.4, 3.6, 1.0, 1.1, 0);
       await win.waitForTimeout(600);
@@ -132,7 +159,6 @@ try {
   // arranques y paradas). Un brinco es un paso mucho mayor que los de sus
   // dos vecinos (el perfil cambia de a poco entre cuadros).
   await waitFor(async () => ({ ok: !!(await out("R1")).tramo }), 30000);
-  await t(() => (window.__robotDbg = []));
   const steps = await win.evaluate(
     () =>
       new Promise((res) => {
@@ -147,15 +173,15 @@ try {
   );
   // Velocidad de cada cuadro (m/s de pantalla): no depende de cuánto tardó el cuadro.
   const v = steps.map((q) => q.d / Math.max(1e-3, q.dt));
+  // Un cuadro que el navegador tardó mucho más que lo normal (GC, captura; en la
+  // nube con GL por software) ya es un tirón de la página, no del robot: no se juzga.
+  const dts = steps.map((q) => q.dt).sort((a, b) => a - b);
+  const dtMed = dts[Math.floor(dts.length / 2)];
   const spikes = [];
   v.forEach((x, i) => {
-    if (i > 0 && i < v.length - 1 && steps[i].d > 0.03 && x > 2.5 * Math.max(v[i - 1], v[i + 1])) spikes.push({ i, v: +x.toFixed(2), antes: +v[i - 1].toFixed(2), despues: +v[i + 1].toFixed(2), dt: +steps[i].dt.toFixed(3), snap: steps[i].snap });
+    if (i > 0 && i < v.length - 1 && steps[i].dt <= 3 * dtMed && steps[i].d > 0.03 && x > 2.5 * Math.max(v[i - 1], v[i + 1])) spikes.push({ i, v: +x.toFixed(2), antes: +v[i - 1].toFixed(2), despues: +v[i + 1].toFixed(2), dt: +steps[i].dt.toFixed(3), snap: steps[i].snap });
   });
   const moving = steps.filter((q) => q.d > 1e-4);
-  if (spikes.length) {
-    const dbg = await t(() => window.__robotDbg);
-    writeFileSync(join(OUT, "smooth-debug.json"), JSON.stringify({ spikes, dbg }, null, 0));
-  }
   criteria.SMOOTH = { ok: moving.length > 40 && spikes.length === 0, brincos: spikes, enMovimiento: moving.length, cuadros: steps.length, vMax: +Math.max(...v).toFixed(2) };
   log(`SMOOTH ${JSON.stringify(criteria.SMOOTH)}`);
   await cam(-2.2, 2.2, 4.4, 1.2, 1.0, -0.2);
