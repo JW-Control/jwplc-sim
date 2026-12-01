@@ -63,6 +63,17 @@ try {
   await until(() => t(() => !!window.Jwsim3D?.panelAt?.()), 8000);
   await until(() => t(() => document.getElementById("view3d-walk")?.hidden === false), 4000);
   const conBoton = await t(() => document.getElementById("view3d-walk")?.hidden === false);
+  // Botones de la barra de la Planta 3D: ninguno encima de otro.
+  const solapes = await t(() => {
+    const bs = [...document.querySelectorAll("#view3d button")].filter((b) => b.offsetParent && getComputedStyle(b).position === "absolute");
+    const out = [];
+    const r = bs.map((b) => b.getBoundingClientRect());
+    for (let i = 0; i < bs.length; i++)
+      for (let j = i + 1; j < bs.length; j++)
+        if (r[i].left < r[j].right - 1 && r[j].left < r[i].right - 1 && r[i].top < r[j].bottom - 1 && r[j].top < r[i].bottom - 1) out.push(`${bs[i].textContent.trim()} / ${bs[j].textContent.trim()}`);
+    return out;
+  });
+  criteria.SIN_TRASLAPE = { pass: solapes.length === 0, detail: solapes.length ? solapes.join(", ") : "botones sin traslape" };
   criteria.BOTON = { pass: sinBoton && conBoton, detail: `montacargas ${sinBoton ? "sin" : "con"} botón · bombeo ${conBoton ? "con" : "sin"} botón` };
   await shot("00-orbita");
   const orbita = await t(() => window.Jwsim3D.cameraPos?.() ?? null);
@@ -135,6 +146,21 @@ try {
     const turned = await until(async () => Number(await t(() => window.jwsimTest.scene.snapshot()?.devices.find((d) => d.id === "S1")?.actions?.position ?? 0)) !== Number(before), 4000);
     await sleep(600);
     await shot("08-azotea-mando-s1");
+    // La puerta del tablero se abre o cierra con la mira puesta en ella (no hay botón aparte).
+    await t(() => window.Jwsim3D.door(true));
+    await sleep(1500);
+    const enPuerta = await t(() => window.Jwsim3D.walk.apuntar("Tablero"));
+    await t(() => window.Jwsim3D.walk.clicMira());
+    await sleep(1600);
+    const cerrada = await t(() => window.Jwsim3D.door());
+    await shot("09-puerta-cerrada");
+    // Cerrada, la hoja quedó en otro lugar: se vuelve a poner en la mira.
+    const enCerrada = await t(() => window.Jwsim3D.walk.apuntar("Tablero"));
+    await t(() => window.Jwsim3D.walk.clicMira());
+    await sleep(1600);
+    const abierta = await t(() => window.Jwsim3D.door());
+    const sinBotonPuerta = await t(() => !document.getElementById("view3d-door"));
+    criteria.PUERTA = { pass: enPuerta === "Tablero" && enCerrada === "Tablero" && cerrada === 0 && abierta < -1.5 && sinBotonPuerta, detail: `mira en ${enPuerta ?? "nada"} · clic → ${cerrada} · clic → ${abierta} · ${sinBotonPuerta ? "sin" : "con"} botón aparte` };
     criteria.MANDO = { pass: apunto === "S1" && turned, detail: `mira en ${apunto ?? "nada"} · S1 ${before} → ${turned ? "cambió" : "sin cambio"}` };
   }
 } catch (e) {

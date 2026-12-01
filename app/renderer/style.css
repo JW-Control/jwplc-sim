@@ -6755,20 +6755,6 @@ body[data-schem="iec"] .scene-float {
   opacity: 0.7;
 }
 /* Modo Diagnóstico en la Planta 3D: botón, tarjeta flotante y folio de planos. */
-.view3d-door {
-  position: absolute;
-  left: 272px;
-  top: 12px;
-  padding: 4px 12px;
-  font-size: 12px;
-  border-radius: 6px;
-  background: var(--surface-input);
-  color: var(--text);
-  border: 1px solid var(--border);
-}
-.view3d-door[hidden] {
-  display: none;
-}
 .view3d-diag-btn {
   position: absolute;
   left: 168px;

@@ -1324,7 +1324,6 @@ function init() {
     V.labelsOn = true;
   }
   document.getElementById("view3d-labels")?.addEventListener("click", () => setLabels(!V.labelsOn));
-  document.getElementById("view3d-door")?.addEventListener("click", () => setDoor(!V.doorOpen));
   setLabels(V.labelsOn);
   new ResizeObserver(resize).observe(canvas.parentElement);
   setupPicking(canvas);
@@ -1380,7 +1379,8 @@ function setupPicking(canvas) {
       t.mesh.material = hoverMat;
       V.hoverTerm = t.mesh;
     }
-    canvas.style.cursor = folioHit(e) || t || (window.JwsimScene?.running?.() && pick(e)) ? "pointer" : "";
+    const ph = pick(e);
+    canvas.style.cursor = folioHit(e) || t || ph?.door || (window.JwsimScene?.running?.() && ph) ? "pointer" : "";
   });
   canvas.addEventListener(
     "pointerdown",
@@ -1398,8 +1398,19 @@ function setupPicking(canvas) {
         probeTerm(t.end);
         return;
       }
-      if (!Sc?.running?.()) return;
       const h = pick(e);
+      if (h?.door) {
+        // Clic (sin arrastrar) en la puerta: abre o cierra; arrastrando sigue girando la vista.
+        const x0 = e.clientX, y0 = e.clientY;
+        const up = (u) => {
+          window.removeEventListener("pointerup", up);
+          if (e.__walk || Math.hypot(u.clientX - x0, u.clientY - y0) < 6) setDoor(!V.doorOpen);
+        };
+        window.addEventListener("pointerup", up);
+        if (e.__walk) up(e);
+        return;
+      }
+      if (!Sc?.running?.()) return;
       if (!h) return;
       if (h.key) {
         // Tecla del JWPLC Basic: apretada mientras se mantiene el clic.
@@ -2278,7 +2289,7 @@ function buildKukaKr60(p) {
   // hacia el tiempo de las instantáneas. El robot se dibuja RETRASO segundos
   // atrás con el historial de tramos: así un tramo que llega tarde ya está en
   // la lista cuando se dibuja su comienzo y la pose nunca brinca.
-  const RETRASO = 0.3;
+  const RETRASO = 0.5;
   let clk = null;
   let wall0 = 0;
   let rPrev = -Infinity;
@@ -4249,6 +4260,7 @@ function buildPanel(spec, { bench = false } = {}) {
   pocket.position.set(W / 2, 0.26, -0.02);
   const docs = box(W * 0.44, 0.06, 0.008, mat(0xf4f1e6));
   docs.position.set(W / 2, 0.37, -0.018);
+  let handle = null;
   if (!bench) {
     hinge.add(leaf, pocket, docs);
     for (const y of [0.15, H - 0.15]) {
@@ -4256,7 +4268,7 @@ function buildPanel(spec, { bench = false } = {}) {
       hg.position.set(0, y, 0);
       hinge.add(hg);
     }
-    const handle = box(0.025, 0.12, 0.03, PM.black);
+    handle = box(0.025, 0.12, 0.03, PM.black);
     handle.position.set(W - 0.06, H / 2, 0.025);
     hinge.add(handle);
   }
@@ -4264,6 +4276,9 @@ function buildPanel(spec, { bench = false } = {}) {
   const doorAt = new Map();
   const doorGroups = [];
   const hits = [...railHits];
+  // La puerta se abre o cierra con un clic en la hoja o la manija (frente al
+  // tablero, o con la mira al caminar), no con un botón aparte.
+  if (!bench) for (const m of [leaf, handle]) hits.push({ mesh: m, id: "Tablero", door: true });
   const controls = [];
   if (bench && door.length) {
     const top = yLow - y0 - 0.14 + 0.065;
@@ -5757,16 +5772,9 @@ V.doorOpen = true;
 V.doorAngle = null;
 function setDoor(open) {
   V.doorOpen = !!open;
-  const b = document.getElementById("view3d-door");
-  if (b) {
-    b.textContent = V.doorOpen ? "Cerrar tablero" : "Abrir tablero";
-    b.setAttribute("aria-pressed", String(V.doorOpen));
-  }
 }
 function doorFrame() {
   const dr = V.panel?.group?.userData?.door;
-  const b = document.getElementById("view3d-door");
-  if (b) b.hidden = !dr;
   if (!dr?.set) return;
   const target = V.doorOpen ? dr.OPEN : 0;
   if (V.doorAngle === null || dr !== V.doorRef) {

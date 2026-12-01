@@ -279,7 +279,8 @@ export function setupCaminar({ V, host, canvas }) {
     const h = locked() ? aimed() : null;
     const tg = $("vw-target");
     tg.hidden = !h;
-    if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
+    if (h?.door) tg.textContent = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
+    else if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
     $("vw-where").textContent = where(model);
     return true;
   }
