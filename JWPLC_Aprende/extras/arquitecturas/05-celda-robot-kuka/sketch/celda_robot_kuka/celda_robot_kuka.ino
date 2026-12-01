@@ -19,6 +19,7 @@
 // lleva las cajas hasta el tope y se detiene cuando B2 ve una en la toma.
 // Tampoco se mueve mientras la pinza está en la toma (JW_TOMA_LIBRE en
 // FALSE): la caja siguiente chocaría con la que el robot está levantando.
+// Por seguridad, además espera 2 s desde que la caja dejó la toma.
 // Entonces el JWPLC escribe JW_PROG = 1 (tomar y paletizar) y JW_START; el
 // robot responde JW_OCUPADO y al terminar JW_FIN. Con el pallet lleno el
 // robot da JW_FALLA = 2: se cambia el pallet (en el robot) y S1 acusa y sigue.
@@ -59,6 +60,8 @@ long falla = 0, enPallet = 0;
 bool ciclo = false;
 bool pedido = false;   // se mandó JW_START y aún no terminó
 bool cajaEnToma = false;  // B2
+unsigned long tSalida = 0;          // cuándo la última caja dejó la toma (B2 se apagó)
+const unsigned long ESPERA_MS = 2000;  // margen antes de mover la cinta
 bool empujando = false;   // Y1 afuera (hasta que B4 lo confirma)
 int enCinta = 0;          // cajas entre el cargador y la toma
 const int MAX_EN_CINTA = 3;
@@ -211,8 +214,12 @@ void loop()
     bool puntoAPunto = digitalRead(MODO_PAP);
     cajaEnToma = digitalRead(B_TOMA);
     // El robot levantó la caja de la toma: una menos en la cinta.
-    if (flanco(1, !cajaEnToma) && enCinta > 0)
-        enCinta--;
+    if (flanco(1, !cajaEnToma))
+    {
+        tSalida = millis();
+        if (enCinta > 0)
+            enCinta--;
+    }
 
     if (millis() - ultimaLectura >= 100)
     {
@@ -232,7 +239,8 @@ void loop()
         ciclo = false;
 
     // Cargador: una caja por empuje, con el vástago adentro y la entrada libre.
-    bool cintaEnMarcha = ciclo && !cajaEnToma && !falla && tomaLibre;
+    bool cintaEnMarcha = ciclo && !cajaEnToma && !falla && tomaLibre &&
+                         millis() - tSalida >= ESPERA_MS;
     if (!empujando && cintaEnMarcha && enCinta < MAX_EN_CINTA &&
         digitalRead(B_ADENTRO) && !digitalRead(B_ENTRADA))
         empujando = true;
