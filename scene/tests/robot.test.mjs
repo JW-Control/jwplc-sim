@@ -280,7 +280,7 @@ test("Dos pallets: lleno el 1, sigue en el 2; con los dos llenos falla 2 y «Cam
   };
   const pals = c.s.output("R1", "pallets");
   assert.equal(pals.length, 2, "dos pallets");
-  assert.deepEqual(pals[1].centro, [-1500, 0, -350], "el 2 frente a la salida");
+  assert.deepEqual(pals[1].centro, [-1000, -1000, -350], "el 2 atrás, del lado de la toma");
   ciclo();
   assert.deepEqual(c.s.output("R1", "cargas"), [1, 0]);
   assert.equal(c.s.output("R1", "palletActual"), 2, "lleno el 1: pasa al 2");
@@ -300,6 +300,50 @@ test("Dos pallets: lleno el 1, sigue en el 2; con los dos llenos falla 2 y «Cam
   const uno = cell();
   uno.s.advanceTo(ms(10));
   assert.equal(uno.s.output("R1", "pallets").length, 1);
+});
+
+test("Sin colisión: el agarre va siempre a lo ancho; un «giro» 0 de escenas viejas se ignora y el tope no se toca", () => {
+  // Celda 05: tope como zona de obstáculo, caja de 200 mm y toma a 450 mm.
+  const c = cell({ giro: 0, pieza: 200, tomaZ: 450, obstaculos: "-330 330 -1350 -1310 250 390" });
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  c.s.act("R1", "pieza", true, ms(20));
+  c.s.act("R1", "pieza", false, ms(30));
+  c.s.advanceTo(ms(40));
+  c.io("JW_PROG", "1", ms(41));
+  c.io("JW_START", "TRUE", ms(42));
+  c.s.advanceTo(ms(25000));
+  assert.equal(c.s.output("R1", "falla"), 0, "sin colisión");
+  assert.equal(c.s.output("R1", "enPallet"), 1, "la caja llegó al pallet");
+});
+
+test("Pallet lleno: tras la última caja el robot queda en HOME y el siguiente pedido da JW_FALLA 2 sin moverse", () => {
+  const c = cell({ filas: 1, columnas: 1, capas: 1 });
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  c.s.act("R1", "pieza", true, ms(20));
+  c.s.act("R1", "pieza", false, ms(30));
+  c.s.advanceTo(ms(40));
+  c.io("JW_PROG", "1", ms(41));
+  c.io("JW_START", "TRUE", ms(42));
+  c.s.advanceTo(ms(25000));
+  assert.equal(c.s.output("R1", "enPallet"), 1);
+  assert.equal(c.s.output("R1", "palletLleno"), true);
+  assert.equal(c.io("$IN_HOME", undefined, ms(25000)).value, "TRUE", "lleno: vuelve a HOME");
+  c.io("JW_FIN", "FALSE", ms(25001));
+  c.io("JW_PROG", "1", ms(25002));
+  c.io("JW_START", "TRUE", ms(25003));
+  c.s.advanceTo(ms(26000));
+  assert.equal(c.io("JW_FALLA", undefined, ms(26000)).value, "2", "Cambiar pallet");
+  assert.equal(c.io("$IN_HOME", undefined, ms(26001)).value, "TRUE", "sigue en HOME");
+  assert.equal(c.io("JW_OCUPADO", undefined, ms(26002)).value, "FALSE");
+  // Cambiar pallet y acusar: vuelve a trabajar.
+  c.s.act("R1", "pallet", true, ms(26100));
+  c.s.act("R1", "pallet", false, ms(26200));
+  c.io("JW_ACUSAR", "TRUE", ms(26300));
+  c.s.advanceTo(ms(26400));
+  assert.equal(c.s.output("R1", "enPallet"), 0);
+  assert.equal(c.s.output("R1", "falla"), 0);
 });
 
 test("Cable de red suelto: el KR C4 no responde (timeout)", () => {

@@ -155,7 +155,6 @@
           "sensor": "C1.sensorB",
           "pieza": 200,
           "tomaZ": 450,
-          "pallets": 2,
           "obstaculos": "-330 330 -1350 -1310 250 390"
         },
         "x": 1040,

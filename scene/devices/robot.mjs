@@ -260,7 +260,6 @@ export const kukaKr60 = {
     { id: "desde", label: "Recibe de", type: "string", default: "", hint: "cinta cuyo final cae en la toma (p. ej. C1)" },
     { id: "sensor", label: "Sensor de caja en la toma", type: "string", default: "", hint: "con la toma sobre la cinta (tope): fotocelda que ve la caja, p. ej. C1.sensorB; la cinta la retira con «Retira» = R1.tomadas" },
     { id: "pieza", label: "Alto de la caja", type: "number", default: 240, unit: "mm" },
-    { id: "giro", label: "Giro de la pinza (A)", type: "number", default: 90, unit: "°", hint: "en la toma, el pallet y la salida; 90 = mordazas cruzadas a la cinta" },
     { id: "obstaculos", label: "Obstáculos (detección de colisión)", type: "string", default: "", hint: "cajas «x0 x1 y0 y1 z0 z1» en mm desde la base del robot, separadas por «;». Si la pinza o la caja entra en una, el robot frena en seco y queda en falla 7 (colisión) hasta Acusar, como la detección de colisión del KR C4" },
     { id: "tomaX", label: "Toma X", type: "number", default: 0, unit: "mm", group: "Puntos" },
     { id: "tomaY", label: "Toma Y", type: "number", default: -1500, unit: "mm", group: "Puntos" },
@@ -272,8 +271,10 @@ export const kukaKr60 = {
     { id: "columnas", label: "Pallet: columnas", type: "number", default: 3, group: "Puntos" },
     { id: "capas", label: "Pallet: capas", type: "number", default: 2, group: "Puntos" },
     { id: "pallets", label: "Número de pallets", type: "number", default: 1, group: "Puntos", hint: "1 o 2. Con 2, al llenarse uno el robot sigue en el otro sin parar; solo pide «Cambiar pallet» cuando los dos están llenos" },
-    { id: "pallet2X", label: "Pallet 2 X (centro)", type: "number", default: -1500, unit: "mm", group: "Puntos" },
-    { id: "pallet2Y", label: "Pallet 2 Y (centro)", type: "number", default: 0, unit: "mm", group: "Puntos" },
+    // Pallet 2 atrás, del lado de la toma: todos sus lugares quedan con A1 entre 120° y 155°,
+    // sin cruzar el tope de A1 (±185°), así el robot no da la vuelta larga.
+    { id: "pallet2X", label: "Pallet 2 X (centro)", type: "number", default: -1000, unit: "mm", group: "Puntos" },
+    { id: "pallet2Y", label: "Pallet 2 Y (centro)", type: "number", default: -1000, unit: "mm", group: "Puntos" },
     { id: "salidaX", label: "Salida X", type: "number", default: 1500, unit: "mm", group: "Puntos" },
     { id: "salidaY", label: "Salida Y", type: "number", default: 0, unit: "mm", group: "Puntos" },
     { id: "salidaZ", label: "Salida Z", type: "number", default: 480, unit: "mm", group: "Puntos" },
@@ -306,15 +307,17 @@ export const kukaKr60 = {
     const P = ctx.params;
     const ext = P.interfaz === EXT;
     const box = Math.max(50, num(P.pieza, 240));
-    // Giro de la pinza (A, °) en la toma, el pallet y la salida: con 90 las
-    // mordazas toman la caja por sus caras largas, cruzadas a la cinta, y no
-    // tocan el tope que hay delante de la caja.
-    const giro = num(P.giro, 90);
+    // Giro de la pinza (A, °) en la toma, el pallet y la salida: fijo en 90.
+    // Las mordazas toman la caja a lo ancho, por sus caras largas y cruzadas
+    // a la cinta, y no tocan el tope que hay delante de la caja. A lo largo
+    // no se puede agarrar (la mordaza bajaría sobre el tope), por eso no es
+    // un parámetro.
+    const giro = 90;
     const toma = { x: num(P.tomaX, 0), y: num(P.tomaY, -1500), z: num(P.tomaZ, 480), a: giro };
     const salida = { x: num(P.salidaX, 1500), y: num(P.salidaY, 0), z: num(P.salidaZ, 480), a: giro };
     const pal = { x: num(P.palletX, 0), y: num(P.palletY, 1500), z: num(P.palletZ, -350) };
     // Pallets: el 1 en «Pallet X/Y/Z»; el 2 (opcional) en «Pallet 2 X/Y», a la misma altura.
-    const pals = [pal, ...(Math.round(num(P.pallets, 1)) >= 2 ? [{ x: num(P.pallet2X, -1500), y: num(P.pallet2Y, 0), z: pal.z }] : [])];
+    const pals = [pal, ...(Math.round(num(P.pallets, 1)) >= 2 ? [{ x: num(P.pallet2X, -1000), y: num(P.pallet2Y, -1000), z: pal.z }] : [])];
     const nf = Math.max(1, Math.round(num(P.filas, 2)));
     const nc = Math.max(1, Math.round(num(P.columnas, 3)));
     const nl = Math.max(1, Math.round(num(P.capas, 2)));

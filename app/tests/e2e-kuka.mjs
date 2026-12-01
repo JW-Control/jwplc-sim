@@ -5,8 +5,8 @@
 //   ONLINE       compila y corre: el JWPLC se conecta al KR C4 (KUKAVARPROXY) y enciende H1
 //   PALLET       con S1 el robot toma cajas de la cinta y las deja en el pallet
 //   MOVES_3D     la Planta 3D muestra el robot y sus ejes cambian mientras trabaja
-//   COLISION     con giro 0 la pinza baja sobre el tope: falla 7; Acusar la borra y el robot
-//                sube y vuelve a reposo solo
+//   LLENO_HOME   con un pallet de 2 cajas, al llenarse el robot queda en HOME y pide
+//                «Cambiar pallet» (falla 2), sin colisión en todo el recorrido
 //   POINT        en punto a punto (SA1 = 1), S1 recorre el cuadrado y termina en X 900, Y -300
 //   SYMBOL       el esquema dibuja el robot con su símbolo propio
 //   FEED         el cargador con empujador está pegado al inicio de la cinta y el robot
@@ -29,7 +29,7 @@ const OUT = join(ROOT, "build", "gates", "kuka");
 mkdirSync(OUT, { recursive: true });
 const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
 const criteria = {};
-const EXPECTED = ["ARCH_OPEN", "SYMBOL", "ONLINE", "MINI_DEV", "PALLET", "FEED", "SMOOTH", "MOVES_3D", "POINT", "TCP_3D", "DOOR", "COLISION"];
+const EXPECTED = ["ARCH_OPEN", "SYMBOL", "ONLINE", "MINI_DEV", "PALLET", "FEED", "SMOOTH", "MOVES_3D", "POINT", "TCP_3D", "DOOR", "LLENO_HOME"];
 const log = (m) => console.log(`[e2e] ${m}`);
 
 createRequire(import.meta.url)("electron");
@@ -226,12 +226,17 @@ try {
   const reopened = await t(() => window.Jwsim3D.door());
   criteria.DOOR = { ok: p0 < -1.6 && mid < -0.05 && mid > -1.65 && Math.abs(closed) < 1e-6 && reopened < -1.6, desde: p0, medio: mid, cerrada: closed, abierta: reopened };
   log(`DOOR ${JSON.stringify(criteria.DOOR)}`);
-  // Colisión: con la pinza en giro 0 la mordaza delantera baja sobre el tope
-  // (zona de obstáculo del R1): el robot frena con falla 7, la zona se ve en
-  // rojo y Acusar en el KR C4 la borra.
+  // Pallet lleno: con un pallet de 2 cajas, tras la segunda el robot queda en
+  // HOME y el siguiente pedido da JW_FALLA 2 («Cambiar pallet»). En todo el
+  // recorrido no hay colisión (el tope es zona de obstáculo del R1).
   await win.click("#btn-stop");
   await waitFor(async () => ({ ok: (await t(() => window.jwsimTest.status())) !== "running" }), 20000);
-  await t(() => window.jwsimTest.scene.setParam("R1", "giro", 0));
+  await t(() => {
+    const s = window.jwsimTest.scene;
+    s.setParam("R1", "filas", 1);
+    s.setParam("R1", "columnas", 2);
+    s.setParam("R1", "capas", 1);
+  });
   await win.click("#btn-run");
   await waitFor(async () => ({ ok: (await t(() => window.jwsimTest.status())) === "running" }), 300000);
   await t(() => window.jwsimTest.scene.view("3d"));
@@ -240,28 +245,19 @@ try {
   await t(() => window.jwsimTest.scene.act("SA1", "position", 0));
   await win.waitForTimeout(500);
   await press("S1");
-  const golpe = await waitFor(async () => {
+  let choco = false;
+  const lleno = await waitFor(async () => {
     const o = await out("R1");
-    return { ok: Number(o.falla) === 7, falla: o.falla, fallaTxt: o.fallaTxt, zona: o.zonaChoque, x: o.x, y: o.y, z: o.z, ciclos: o.ciclos, tomadas: o.tomadas, cargas: o.cargas, prog: o.programa, celda: o.celda };
-  }, 120000);
-  if (golpe?.ok) {
-    await t(([c]) => window.Jwsim3D.camera([c[0] + 3.3, 1.7, c[2] + 1.3], [c[0] + 2.65, 1.0, c[2]]), [lay.c]);
+    if (Number(o.falla) === 7) choco = true;
+    return { ok: Number(o.falla) === 2 && !!o.enReposo && !o.ocupado, falla: o.falla, fallaTxt: o.fallaTxt, enPallet: o.enPallet, reposo: o.enReposo, x: o.x, y: o.y, z: o.z };
+  }, 150000);
+  if (lleno?.ok) {
+    await cam(-2.2, 2.2, 4.4, 1.2, 1.0, -0.2);
     await win.waitForTimeout(1200);
-    await win.screenshot({ path: join(OUT, "07-colision.png") });
+    await win.screenshot({ path: join(OUT, "07-pallet-lleno.png") });
   }
-  // S2 (paro del ciclo): el PLC no manda otro programa mientras se comprueba la recuperación.
-  await press("S2");
-  await t(() => window.jwsimTest.scene.act("R1", "acusar", true));
-  await win.waitForTimeout(400);
-  await t(() => window.jwsimTest.scene.act("R1", "acusar", false));
-  const acusada = await waitFor(async () => ({ ok: Number((await out("R1")).falla) === 0 }), 10000);
-  // Al acusar sube y vuelve a reposo solo (sin volver a chocar mientras se retira).
-  const reposo = await waitFor(async () => {
-    const o = await out("R1");
-    return { ok: !!o.enReposo && Number(o.falla) !== 7 && !o.ocupado };
-  }, 40000);
-  criteria.COLISION = { ok: !!golpe?.ok && golpe.fallaTxt === "colisión" && golpe.zona === 0 && !!acusada?.ok && !!reposo?.ok, ...golpe, acusada: !!acusada?.ok, reposo: !!reposo?.ok };
-  log(`COLISION ${JSON.stringify(criteria.COLISION)}`);
+  criteria.LLENO_HOME = { ok: !!lleno?.ok && lleno.enPallet === 2 && !choco, ...lleno, choco };
+  log(`LLENO_HOME ${JSON.stringify(criteria.LLENO_HOME)}`);
   await win.click("#btn-stop");
 } catch (err) {
   console.error(`[e2e] ERROR: ${err?.stack ?? err}`);
