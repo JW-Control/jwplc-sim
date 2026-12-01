@@ -1281,7 +1281,10 @@ function init() {
   V.controls.target.set(3, 0.6, 0);
   V.controls.maxPolarAngle = Math.PI / 2 - 0.05;
   // Si el usuario giró o acercó, el encuadre automático ya no lo pisa.
-  V.controls.addEventListener("start", () => (V.userMoved = true));
+  V.controls.addEventListener("start", () => {
+    V.userMoved = true;
+    V.afterDoor = null;
+  });
   const hemi = new THREE.HemisphereLight(0xe8f0fa, 0x3a3f46, c0.hemi);
   V.scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e2, c0.sun);
@@ -1517,6 +1520,7 @@ function setupPicking(canvas) {
     }
     V.focusMeshes = [];
   };
+  V.clearFocusHi = clearFocusHi;
   V.focusFlash = (obj) => {
     clearFocusHi();
     if (!obj) return;
@@ -6103,6 +6107,12 @@ function doorFrame() {
   V.doorAngle = u >= 1 ? to : from + (to - from) * k;
   if (u >= 1) V.doorAnim = null;
   dr.set(V.doorAngle);
+  if (u >= 1) {
+    V.panel?.group?.updateMatrixWorld(true);
+    const cb = V.afterDoor;
+    V.afterDoor = null;
+    cb?.();
+  }
 }
 
 // Hojas del portaplanos: salen y se abanican al abrir los planos, y vuelven al cerrar.
@@ -6516,6 +6526,7 @@ window.Jwsim3D = {
   /** Enfoca y resalta un equipo o pieza en la vista 3D; opcionalmente abre Armar para editarlo. */
   focusComponent(kind, id, { edit = false } = {}) {
     if (!V.ready || !V.controls || !V.camera) return false;
+    V.afterDoor = null;
     let obj = V.armIndex?.get(`${kind}:${id}`) ?? (kind === "dev" ? V.objects?.get(id)?.model?.group : null);
     let inBoard = false;
     let inDoor = false;
@@ -6528,9 +6539,10 @@ window.Jwsim3D = {
         }
       });
     }
+    const doorOpenNow = V.doorOpen || Math.abs(V.doorAngle ?? 0) > 1e-4;
     if (inBoard && !inDoor && !V.doorOpen) setDoor(true);
-    else if (inDoor && (V.doorOpen || Math.abs(V.doorAngle ?? 0) > 1e-4)) setDoor(false, true);
     if (edit && !window.JwsimScene?.isRunning?.()) {
+      if (inDoor && doorOpenNow) setDoor(false, true);
       if (!V.armarUi?.state()?.on) V.armarUi?.setOn(true);
       if (V.armIndex?.has(`${kind}:${id}`)) {
         V.armarUi?.select({ kind, id });
@@ -6539,24 +6551,46 @@ window.Jwsim3D = {
       }
     }
     if (!obj) return false;
-    obj.updateWorldMatrix(true, true);
-    V.focusFlash?.(obj);
-    if (V.walking) return true;
-    const bb = new THREE.Box3().setFromObject(obj);
-    if (bb.isEmpty()) return false;
-    const c = bb.getCenter(new THREE.Vector3());
-    const sz = bb.getSize(new THREE.Vector3());
-    const dist = Math.max(1.1, Math.min(8, Math.max(sz.x, sz.y, sz.z) * 2.1 + 0.8));
-    if (inBoard) {
-      const n = new THREE.Vector3(0, 0, 1).applyQuaternion(V.panel.group.getWorldQuaternion(new THREE.Quaternion()));
-      V.camera.position.copy(c).addScaledVector(n, Math.max(1.0, dist * 0.7));
-    } else {
-      V.camera.position.set(c.x + dist * 0.65, Math.max(0.6, c.y + dist * 0.55), c.z + dist * 0.85);
+    const frameObj = () => {
+      obj.updateWorldMatrix(true, true);
+      V.focusFlash?.(obj);
+      if (V.walking) return true;
+      const bb = new THREE.Box3().setFromObject(obj);
+      if (bb.isEmpty()) return false;
+      const c = bb.getCenter(new THREE.Vector3());
+      const sz = bb.getSize(new THREE.Vector3());
+      const dist = Math.max(1.1, Math.min(8, Math.max(sz.x, sz.y, sz.z) * 2.1 + 0.8));
+      if (inBoard) {
+        const n = new THREE.Vector3(0, 0, 1).applyQuaternion(V.panel.group.getWorldQuaternion(new THREE.Quaternion()));
+        V.camera.position.copy(c).addScaledVector(n, Math.max(1.0, dist * 0.7));
+      } else {
+        V.camera.position.set(c.x + dist * 0.65, Math.max(0.6, c.y + dist * 0.55), c.z + dist * 0.85);
+      }
+      V.controls.target.copy(c);
+      V.controls.update();
+      V.userMoved = true;
+      return true;
+    };
+    if (inDoor && !edit && doorOpenNow) {
+      V.clearFocusHi?.();
+      const plate = V.panel?.group?.userData?.plate;
+      if (!V.walking && plate) {
+        V.panel.group.updateMatrixWorld(true);
+        const cCab = V.panel.group.localToWorld(new THREE.Vector3(-plate.w * 0.15, plate.bottom + plate.h / 2, plate.z));
+        const n = new THREE.Vector3(0, 0, 1).applyQuaternion(V.panel.group.getWorldQuaternion(new THREE.Quaternion()));
+        V.camera.position.copy(cCab).addScaledVector(n, Math.max(plate.w, plate.h) * 1.45 + 0.55);
+        V.controls.target.copy(cCab);
+        V.controls.update();
+        V.userMoved = true;
+      }
+      V.afterDoor = () => {
+        if (!V.ready || !V.controls || !V.camera) return;
+        frameObj();
+      };
+      setDoor(false);
+      return true;
     }
-    V.controls.target.copy(c);
-    V.controls.update();
-    V.userMoved = true;
-    return true;
+    return frameObj();
   },
   /** Para pruebas: lugar de un equipo en la placa del tablero (m, esquina inferior izquierda) y su punto de pantalla. */
   boardDev(id) {
