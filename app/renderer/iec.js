@@ -8,7 +8,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  const S = { colors: "iec", shown: false, model: null, key: "", sheet: 0, snap: null, vb: null, drag: null, loading: null, flash: null, forceDev: new Map(), press: null, force: null };
+  const S = { colors: "iec", shown: false, model: null, key: "", sheet: 0, doc: null, docZoom: 1, snap: null, vb: null, drag: null, loading: null, flash: null, flashDevs: null, forceDev: new Map(), press: null, force: null };
   const SYM = 18;
 
   const spec = () => window.JwsimScene?.specForSave?.() ?? { devices: [], wiring: [] };
@@ -145,8 +145,9 @@
   const goA = (ref, pt) => ` data-goto="${ref}"${pt ? ` data-pt="${pt}"` : ""}`;
   const gotoT = (x, y, ref, anchor = "start", pt) => (ref ? T(x, y, ref, "iec-ref iec-xref", anchor, goA(ref, pt)) : "");
   const hitOf = (e) => `<rect class="iec-hitbox" x="${e.x - 26}" y="${e.y - SYM - 4}" width="52" height="${2 * SYM + 8}"/>`;
+  const isFlashing = (dev) => !!S.flash && (S.flash.dev === dev || S.flashDevs?.has(dev));
   const wrapEl = (sh, e, inner) => {
-    const flash = S.flash && S.flash.dev === e.dev ? " flash" : "";
+    const flash = isFlashing(e.dev) ? " flash" : "";
     const sel = S.edit?.key === e.key && S.edit?.sheet === sh.n ? " sel" : "";
     const fz = forcedOf(sh, e);
     return `<g class="iec-el${flash}${sel}${fz ? " iec-forced" : ""}" data-dev="${esc(e.dev)}" data-cid="${esc(e.cid)}" data-key="${esc(e.key)}">${hitOf(e)}${inner}${forceTag(e, fz)}</g>`;
@@ -192,7 +193,7 @@
     if (e.ref) lab += T(lx, e.y + 11, `/${e.ref}`, "iec-ref", "end", goA(e.ref, e.refPt));
     // Bornes.
     const tt = T(e.x + 5, e.y - SYM + 7, e.tTop, "iec-term", "start") + T(e.x + 5, e.y + SYM - 1, e.tBot, "iec-term", "start");
-    const flash = S.flash && S.flash.dev === e.dev ? " flash" : "";
+    const flash = isFlashing(e.dev) ? " flash" : "";
     const sel = S.edit?.key === e.key && S.edit?.sheet === sh.n ? " sel" : "";
     const hit = `<rect class="iec-hitbox" x="${e.x - 26}" y="${e.y - SYM - 4}" width="52" height="${2 * SYM + 8}"/>`;
     const fz = forcedOf(sh, e);
@@ -256,7 +257,7 @@
     const lx = x0 - 16;
     let lab = T(lx, y + b.h / 2 - 2, b.label, "iec-desig", "end");
     if (b.ref) lab += T(lx, y + b.h / 2 + 11, `/${b.ref}`, "iec-ref", "end", goA(b.ref, b.refPt));
-    const flash = S.flash && S.flash.dev === b.dev ? " flash" : "";
+    const flash = isFlashing(b.dev) ? " flash" : "";
     return `<g class="iec-el iec-block ${on ? "on" : ""}${flash}" data-dev="${esc(b.dev)}">${s}${lab}</g>`;
   }
 
@@ -281,15 +282,17 @@
       const x = g.x0 + c * g.colW;
       if (c) s += L(x, 10, x, 30, "iec-thin");
       s += T(x + g.colW / 2, 24, String(c + 1), "iec-colnum");
-      if (S.flash && S.flash.sheet === sh.n && S.flash.col === c + 1) {
-        const r = S.flash.row;
-        s += `<rect class="iec-colflash${S.flash.pt ? " soft" : ""}" x="${x}" y="${r ? g.y0 + (r - 1) * g.rowH : 30}" width="${g.colW}" height="${r ? g.rowH : yB - 30}"/>`;
+      if (S.flash && !S.flash.pt && S.flash.sheet === sh.n && S.flash.col === c + 1) {
+        s += `<rect class="iec-colflash" x="${x}" y="10" width="${g.colW}" height="20"/>`;
       }
     }
     for (let r = 0; r < g.rows; r++) {
       const y = g.y0 + r * g.rowH;
       if (r) s += L(10, y, g.x0, y, "iec-thin");
       s += T(22, y + g.rowH / 2 + 4, String.fromCharCode(65 + r), "iec-colnum");
+      if (S.flash && !S.flash.pt && S.flash.sheet === sh.n && S.flash.row === r + 1) {
+        s += `<rect class="iec-colflash" x="10" y="${y}" width="${g.x0 - 10}" height="${g.rowH}"/>`;
+      }
     }
     // Texto de función de cada columna del circuito, en la franja de arriba.
     for (let c = 0; c < (sh.cols ?? 0); c++) {
@@ -403,7 +406,76 @@
     return s;
   }
 
+  function flashPtMatch(sh) {
+    if (!S.flash?.pt || S.flash.sheet !== sh.n) return { wires: new Set(), leads: [], devs: new Set() };
+    const [px, py] = S.flash.pt;
+    const distSeg = (x, y, [x1, y1], [x2, y2]) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / l2)) : 0;
+      return Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy));
+    };
+    const isBusWire = (w) =>
+      (sh.bus && sh.bus.some((b) => b.rep === w.rep && w.pts[0][1] === b.y && w.pts[1]?.[1] === b.y)) ||
+      (sh.rails && w.pts.every((p) => p[1] === sh.rails.top.y || p[1] === sh.rails.bot.y));
+    const hitsAt = (x, y, tol = 6) => {
+      const out = [];
+      for (const w of sh.wires) {
+        if (isBusWire(w)) continue;
+        for (let i = 0; i + 1 < w.pts.length; i++) {
+          if (distSeg(x, y, w.pts[i], w.pts[i + 1]) <= tol) {
+            out.push(w);
+            break;
+          }
+        }
+      }
+      return out;
+    };
+    const wires = new Set(hitsAt(px, py));
+    const leads = [];
+    const devs = new Set();
+    for (const e of sh.elems) {
+      const hitCenter = Math.hypot(e.x - px, e.y - py) <= 8;
+      const hitTop = Math.hypot(e.x - px, e.y - SYM - py) <= 6;
+      const hitBot = Math.hypot(e.x - px, e.y + SYM - py) <= 6;
+      if (!hitCenter && !hitTop && !hitBot) continue;
+      if (e.kind === "plcin" && e.arrow) {
+        for (const w of hitsAt(e.x, e.y - SYM)) wires.add(w);
+        leads.push([[e.x, e.y - SYM], [e.x, e.y - 6]]);
+      } else if (e.kind === "contact" && e.act === "plc") {
+        if (hitTop || hitCenter) {
+          for (const w of hitsAt(e.x, e.y - SYM)) wires.add(w);
+          leads.push([[e.x, e.y - SYM], [e.x, e.y - 14]]);
+        }
+        if (hitBot || hitCenter) {
+          for (const w of hitsAt(e.x, e.y + SYM)) wires.add(w);
+          leads.push([[e.x, e.y + 12], [e.x, e.y + SYM]]);
+        }
+      } else if (hitCenter) {
+        devs.add(e.dev);
+        for (const w of hitsAt(e.x, e.y - SYM)) wires.add(w);
+        for (const w of hitsAt(e.x, e.y + SYM)) wires.add(w);
+      }
+    }
+    for (const b of sh.blocks) {
+      const hitB = px >= b.x - 4 && px <= b.x + b.w + 4 && py >= b.y - 4 && py <= b.y + b.h + 4;
+      if (!hitB) continue;
+      devs.add(b.dev);
+      for (const p of b.poles ?? []) {
+        if (Math.abs(p.x - px) <= 12 || hitB) {
+          for (const w of hitsAt(p.x, b.y)) wires.add(w);
+          for (const w of hitsAt(p.x, b.y + b.h)) wires.add(w);
+        }
+      }
+    }
+    return { wires, leads, devs };
+  }
+
   function drawSheet(sh) {
+    const hi = flashPtMatch(sh);
+    if (S.flash) S.flashDevs = hi.devs;
+    else S.flashDevs = null;
     let s = frame(sh);
     // Barras / rieles.
     if (sh.rails) {
@@ -422,6 +494,9 @@
       s += T(sh.x0 - 4, b.y + 4, b.label, "iec-railt", "end");
     }
     if (sh.bus?.length) s += T(sh.w - 40, sh.bus[0].y - 8, sh.bus[0].desig ?? "", "iec-tiny", "end");
+    // Sombreado suave sobre la línea de destino al seguir una referencia cruzada.
+    for (const w of hi.wires) s += `<polyline class="iec-wire-hi" points="${w.pts.map((p) => p.join(",")).join(" ")}"/>`;
+    for (const pts of hi.leads) s += `<polyline class="iec-wire-hi" points="${pts.map((p) => p.join(",")).join(" ")}"/>`;
     for (const w of sh.wires) s += `<polyline class="iec-w${wireCls(sh, w.rep)}${live(sh, w.rep) ? " on" : ""}${sh.bus && sh.bus.some((b) => b.rep === w.rep && w.pts[0][1] === b.y && w.pts[1][1] === b.y) ? " iec-rail" : ""}" points="${w.pts.map((p) => p.join(",")).join(" ")}"/>`;
     for (const d of sh.dots) s += `<circle class="iec-dot${wireCls(sh, d.rep)}${live(sh, d.rep) ? " on" : ""}" cx="${d.x}" cy="${d.y}" r="2.6"/>`;
     for (const t of sh.tables ?? []) s += table(t);
@@ -429,13 +504,6 @@
     for (const b of sh.blocks) s += block(sh, b);
     for (const e of sh.elems) s += elem(sh, e);
     if (sh.rails) for (const e of sh.elems) if (/^coil/.test(e.kind)) s += xrefTable(e, sh.rails.bot.y + 14);
-    // Destino exacto de la referencia seguida: anillo y mira sobre el
-    // elemento (en zonas apretadas, como los bornes del PLC, la celda sola
-    // no dice cuál es).
-    if (S.flash?.pt && S.flash.sheet === sh.n) {
-      const [x, y] = S.flash.pt;
-      s += `<g class="iec-target"><circle cx="${x}" cy="${y}" r="13"/>${L(x - 21, y, x - 15, y)}${L(x + 15, y, x + 21, y)}${L(x, y - 21, x, y - 15)}${L(x, y + 15, x, y + 21)}</g>`;
-    }
     return s;
   }
 
@@ -512,27 +580,308 @@
     box.style.top = `${Math.max(48, y)}px`;
   }
 
+  function datasheetHtml() {
+    return `<article class="iec-ds">
+      <header class="iec-ds-head">
+        <div>
+          <span class="iec-ds-kicker">Ficha técnica · JWPLC-BASIC-R2</span>
+          <h2>JWPLC Basic</h2>
+          <p>Controlador compacto para riel DIN, 24 V DC, con 8 entradas digitales y 8 salidas a relé. Comunicación industrial por Modbus RTU (RS-485) y, en el formato Basic, Modbus TCP sobre Ethernet 10/100; además Wi-Fi 2.4 GHz y Bluetooth. Memoria FRAM, microSD y reloj de tiempo real; pantalla TFT a color con botonera de 6 teclas y buzzer. Se programa en Arduino IDE con el package <strong>JW Control ESP32 Boards</strong>, o en lenguajes IEC 61131-3 con <strong>OpenPLC Editor JWPLC Edition</strong>.</p>
+        </div>
+        <div class="iec-ds-hero">
+          <img src="assets/jwplc-basic.svg" alt="JWPLC Basic, vista frontal" draggable="false"/>
+          <span class="iec-ds-meta">Rev. 2.0 · 2026-10 · © JW Control 2026</span>
+        </div>
+      </header>
+      <section>
+        <h3>Resumen</h3>
+        <div class="iec-ds-grid">
+          <table><tbody>
+            <tr><th>Alimentación</th><td>24 V DC (16.8–28 V)</td></tr>
+            <tr><th>Consumo típico</th><td>96 mA (4 relés ON)</td></tr>
+            <tr><th>Procesador</th><td>ESP32, 2 × 240 MHz</td></tr>
+            <tr><th>Flash / SRAM</th><td>4 MB / 520 KB</td></tr>
+            <tr><th>FRAM / microSD</th><td>8 KB / hasta 32 GB *</td></tr>
+            <tr><th>Reloj</th><td>DS3232M, ±5 ppm</td></tr>
+            <tr><th>Montaje</th><td>Riel DIN 35 mm, IP20</td></tr>
+          </tbody></table>
+          <table><tbody>
+            <tr><th>Entradas digitales</th><td>8 × 24 V DC, sinking</td></tr>
+            <tr><th>Salidas</th><td>8 relés SPST-NO, 5 A</td></tr>
+            <tr><th>RS-485</th><td>Modbus RTU maestro/esclavo</td></tr>
+            <tr><th>Ethernet</th><td>10/100, Modbus TCP *</td></tr>
+            <tr><th>Inalámbrico</th><td>Wi-Fi 2.4 GHz y Bluetooth</td></tr>
+            <tr><th>Interfaz</th><td>TFT 1.9" y 6 teclas **</td></tr>
+            <tr><th>Medidas</th><td>110 × 132 × 70 mm</td></tr>
+          </tbody></table>
+        </div>
+        <p class="iec-ds-note">* Solo en el formato JWPLC Basic. ** No incluido en el formato JWPLC I/O.</p>
+        <h4>Hardware principal</h4>
+        <ul class="iec-ds-bullets">
+          <li><strong>SoC:</strong> ESP32-WROOM-32E, dos núcleos Xtensa LX6 a 240 MHz.</li>
+          <li><strong>Ethernet:</strong> WIZnet W5500, 10/100BASE-T.</li>
+          <li><strong>RTC:</strong> DS3232M, MEMS compensado por temperatura, ±5 ppm.</li>
+          <li><strong>Expansor de E/S:</strong> TCA6424A por I²C.</li>
+          <li><strong>Pantalla:</strong> ST7789, TFT IPS de 1.9", 320 × 170 px.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>1. Información general</h3>
+        <table><tbody>
+          <tr><th>Nombre del producto</th><td>JWPLC Basic, JWPLC Core y JWPLC I/O (tres formatos de la misma base)</td></tr>
+          <tr><th>Número de parte</th><td>JWPLC-BASIC-R2 (Basic) · JWPLC-CORE-R2 (Core) · JWPLC-IO-R2 (I/O)</td></tr>
+          <tr><th>Revisión de hardware</th><td>v2.0.0</td></tr>
+          <tr><th>Package para Arduino</th><td>JW Control ESP32 Boards: estable v2.0.0 · desarrollo v2.1.0-alpha.14</td></tr>
+          <tr><th>Entorno de programación</th><td>Arduino IDE 2.3.10 o superior (recomendado), Arduino CLI</td></tr>
+          <tr><th>Programación IEC 61131-3</th><td>OpenPLC Editor JWPLC Edition (instalador aparte)</td></tr>
+          <tr><th>Diseño de pantallas</th><td>JWPLC HMI Designer para Windows, gratuito</td></tr>
+          <tr><th>Licencia del package</th><td>GPL-3.0</td></tr>
+          <tr><th>Estado de certificación</th><td>Sin certificar</td></tr>
+          <tr><th>Fabricante</th><td>JW Control, Lima, Perú</td></tr>
+        </tbody></table>
+      </section>
+      <section>
+        <h3>2. Formatos</h3>
+        <p class="iec-ds-note">La misma base de hardware se ofrece en tres formatos.</p>
+        <table>
+          <thead><tr><th>Incluye</th><th>Basic</th><th>Core</th><th>I/O</th></tr></thead>
+          <tbody>
+            <tr><td>8 entradas digitales y 8 relés</td><td>Sí</td><td>Sí</td><td>Sí</td></tr>
+            <tr><td>RS-485 con Modbus RTU</td><td>Sí</td><td>Sí</td><td>Sí</td></tr>
+            <tr><td>Wi-Fi y Bluetooth</td><td>Sí</td><td>Sí</td><td>Sí</td></tr>
+            <tr><td>Reloj de tiempo real (RTC)</td><td>Sí</td><td>Sí</td><td>Sí</td></tr>
+            <tr><td>Pantalla TFT, botonera y buzzer</td><td>Sí</td><td>Sí</td><td>—</td></tr>
+            <tr><td>Ethernet con Modbus TCP</td><td>Sí</td><td>—</td><td>—</td></tr>
+            <tr><td>FRAM de 8 KB</td><td>Sí</td><td>—</td><td>—</td></tr>
+            <tr><td>microSD</td><td>Sí</td><td>—</td><td>—</td></tr>
+            <tr><td>Placa en Arduino IDE</td><td>JWPLC Basic</td><td>JWPLC Basic Core</td><td>JWPLC Basic Core</td></tr>
+          </tbody>
+        </table>
+        <div class="iec-ds-callout">En el package v2.1.0-alpha.14, la placa JWPLC Basic Core se compila sin Ethernet, sin FRAM y sin microSD, y con reloj de tiempo real. La usan el JWPLC Core y el JWPLC I/O, que es un Core sin pantalla ni botonera.</div>
+      </section>
+      <section>
+        <h3>3. Entradas digitales</h3>
+        <table>
+          <thead><tr><th>Parámetro</th><th>Mín.</th><th>Típ.</th><th>Máx.</th><th>Unidad / notas</th></tr></thead>
+          <tbody>
+            <tr><td>Cantidad de entradas</td><td>—</td><td>8</td><td>—</td><td>I0_0 … I0_7</td></tr>
+            <tr><td>Tensión nominal</td><td>—</td><td>24</td><td>—</td><td>V DC</td></tr>
+            <tr><td>Rango de tensión</td><td>0</td><td>24</td><td>28</td><td>V DC</td></tr>
+            <tr><td>Tensión que garantiza L=0</td><td>0</td><td>—</td><td>2.5</td><td>V DC (<code>digitalRead() = LOW</code>)</td></tr>
+            <tr><td>Tensión que garantiza L=1</td><td>4.0</td><td>24</td><td>27</td><td>V DC (<code>digitalRead() = HIGH</code>)</td></tr>
+            <tr><td>Corriente de entrada a 24 V</td><td>—</td><td>4.06</td><td>—</td><td>mA por canal</td></tr>
+            <tr><td>Impedancia de entrada</td><td>—</td><td>5.6</td><td>—</td><td>kΩ</td></tr>
+            <tr><td>Retardo de hardware 0→1</td><td>—</td><td>0.28</td><td>—</td><td>ms (RC + optoacoplador)</td></tr>
+            <tr><td>Retardo total con debounce</td><td>0.38</td><td>5.68</td><td>—</td><td>ms (debounce típico de 5 ms)</td></tr>
+            <tr><td>Tipo de entrada</td><td colspan="4">Sinking, para sensores PNP/sourcing; común 1M a GND</td></tr>
+            <tr><td>Longitud de cable</td><td colspan="4">≤ 100 m con cable apantallado de 24 AWG</td></tr>
+            <tr><td>Protección</td><td colspan="4">Optoacoplador (aislamiento galvánico de la lógica)</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section>
+        <h3>4. Salidas digitales (relé)</h3>
+        <table>
+          <thead><tr><th>Parámetro</th><th>Mín.</th><th>Típ.</th><th>Máx.</th><th>Notas</th></tr></thead>
+          <tbody>
+            <tr><td>Cantidad de salidas</td><td>—</td><td>8</td><td>—</td><td>Q0_0 … Q0_7</td></tr>
+            <tr><td>Tipo de contacto</td><td>—</td><td>—</td><td>—</td><td>1 Form A (SPST-NO), contacto seco</td></tr>
+            <tr><td>Tensión máxima (AC)</td><td>—</td><td>—</td><td>250</td><td>V AC</td></tr>
+            <tr><td>Tensión máxima (DC)</td><td>—</td><td>—</td><td>30</td><td>V DC</td></tr>
+            <tr><td>Corriente resistiva</td><td>—</td><td>—</td><td>5</td><td>A por canal (AC o DC)</td></tr>
+            <tr><td>Corriente total simultánea</td><td>—</td><td>—</td><td>10</td><td>A (8 salidas, límite térmico de la PCB)</td></tr>
+            <tr><td>Corriente inductiva (AC-15)</td><td>—</td><td>—</td><td>2</td><td>A con cos φ = 0.4</td></tr>
+            <tr><td>Vida mecánica</td><td colspan="4">20 × 10⁶ operaciones sin carga</td></tr>
+            <tr><td>Vida eléctrica</td><td colspan="4">100 000 operaciones a 5 A / 250 V AC resistiva</td></tr>
+            <tr><td>Tiempo de actuación (ON)</td><td>—</td><td>5</td><td>10</td><td>ms</td></tr>
+            <tr><td>Tiempo de liberación (OFF)</td><td>—</td><td>8</td><td>12</td><td>ms</td></tr>
+            <tr><td>Frecuencia recomendada</td><td colspan="4">0.33 Hz resistiva · 0.1 Hz inductiva</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section>
+        <h3>5. Alimentación</h3>
+        <table>
+          <thead><tr><th>Parámetro</th><th>Mín.</th><th>Típ.</th><th>Máx.</th><th>Unidad / notas</th></tr></thead>
+          <tbody>
+            <tr><td>Tensión nominal</td><td>—</td><td>24</td><td>—</td><td>V DC</td></tr>
+            <tr><td>Rango admisible</td><td>16.8</td><td>—</td><td>28</td><td>V DC</td></tr>
+            <tr><td>Ondulación máxima</td><td>—</td><td>—</td><td>1.2</td><td>Vpp (≤ 5 %)</td></tr>
+            <tr><td>Consumo en reposo</td><td>—</td><td>59</td><td>—</td><td>mA (Wi-Fi apagado, sin carga)</td></tr>
+            <tr><td>Consumo típico</td><td>—</td><td>96</td><td>—</td><td>mA (4 relés ON, Modbus RTU)</td></tr>
+            <tr><td>Consumo máximo</td><td>—</td><td>141</td><td>—</td><td>mA (8 relés, Ethernet y Wi-Fi)</td></tr>
+            <tr><td>Potencia disipada</td><td>—</td><td>—</td><td>3.4</td><td>W</td></tr>
+            <tr><td>Protección de polaridad</td><td colspan="4">Sí, diodo en serie</td></tr>
+            <tr><td>Protección de sobretensión</td><td colspan="4">Sí, varistor y fusible reseteable</td></tr>
+            <tr><td>Fusible externo</td><td colspan="4">1–2 A de acción rápida (tipo F) en L+</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section>
+        <h3>6. Comunicaciones e interfaces</h3>
+        <table>
+          <thead><tr><th>Interfaz</th><th>Componente</th><th>Características</th></tr></thead>
+          <tbody>
+            <tr><td>Ethernet *</td><td>WIZnet W5500</td><td>10/100BASE-T, RJ-45, DHCP o IP fija, TCP y UDP; 8 sockets por hardware</td></tr>
+            <tr><td>RS-485</td><td>MAX13487</td><td>Half-duplex con dirección automática, polarización en la PCB, terminación de 120 Ω integrada</td></tr>
+            <tr><td>Modbus RTU</td><td>JWPLC_ModbusRTU</td><td>Maestro y esclavo; FC01–FC06, FC15 y FC16; hasta 115.2 kbps; atención asíncrona</td></tr>
+            <tr><td>Modbus TCP *</td><td>JWPLC_ModbusTCP</td><td>Servidor y cliente sobre Ethernet</td></tr>
+            <tr><td>Wi-Fi</td><td>ESP32</td><td>802.11 b/g/n 2.4 GHz, hasta +20 dBm con antena exterior, DHCP o IP fija</td></tr>
+            <tr><td>Bluetooth</td><td>ESP32</td><td>Bluetooth Classic 4.2 y BLE</td></tr>
+            <tr><td>USB</td><td>CH340C</td><td>USB-C para programación y monitor serie</td></tr>
+          </tbody>
+        </table>
+        <p class="iec-ds-note">* Solo en el formato JWPLC Basic.</p>
+      </section>
+      <section>
+        <h3>7. Memoria, almacenamiento y periféricos</h3>
+        <table>
+          <thead><tr><th>Parámetro</th><th>Valor</th></tr></thead>
+          <tbody>
+            <tr><td>Flash interna</td><td>4 MB (módulo ESP32-WROOM-32E)</td></tr>
+            <tr><td>SRAM interna</td><td>520 KB</td></tr>
+            <tr><td>FRAM externa *</td><td>8 KB, 10¹⁴ ciclos, retención de 151 años a 65 °C</td></tr>
+            <tr><td>microSD *</td><td>FAT32, validada hasta 32 GB</td></tr>
+            <tr><td>Reloj de tiempo real</td><td>DS3232M, ±5 ppm (−40 a +85 °C), pila CR2032 con autonomía estimada &gt; 8 años</td></tr>
+            <tr><td>Pantalla **</td><td>TFT IPS ST7789, 320 × 170 px, 1.9", SPI</td></tr>
+            <tr><td>Botonera **</td><td>6 teclas: 4 de navegación, OK y ESC</td></tr>
+            <tr><td>Buzzer **</td><td>Pitidos y melodías sin detener el programa (<code>JWPLC_Buzzer</code>)</td></tr>
+            <tr><td>LED indicadores</td><td>RUN (verde), ERR (rojo), BUS y ETH</td></tr>
+          </tbody>
+        </table>
+        <p class="iec-ds-note">* Solo en el formato JWPLC Basic. ** No incluido en el formato JWPLC I/O.</p>
+      </section>
+      <section>
+        <h3>8. Condiciones ambientales y mecánicas</h3>
+        <table>
+          <thead><tr><th>Parámetro</th><th>Mín.</th><th>Típ.</th><th>Máx.</th><th>Notas</th></tr></thead>
+          <tbody>
+            <tr><td>Temperatura de operación</td><td>0</td><td>25</td><td>55</td><td>°C (pruebas internas; no certificado)</td></tr>
+            <tr><td>Temperatura de almacenamiento</td><td>−20</td><td>—</td><td>+70</td><td>°C (estimado)</td></tr>
+            <tr><td>Humedad relativa</td><td>10</td><td>—</td><td>90</td><td>%RH sin condensación</td></tr>
+            <tr><td>Grado de protección</td><td colspan="4">IP20, para el interior de un tablero eléctrico</td></tr>
+            <tr><td>Grado de contaminación</td><td colspan="4">2 (IEC 60664-1), objetivo de diseño</td></tr>
+            <tr><td>Montaje</td><td colspan="4">Riel DIN de 35 mm, en posición horizontal</td></tr>
+            <tr><td>Medidas (an × al × p)</td><td colspan="4">110 × 132 × 70 mm (127 mm de ancho con antena)</td></tr>
+            <tr><td>Peso</td><td colspan="4">≈ 400 g sin cableado</td></tr>
+            <tr><td>Espacio libre</td><td colspan="4">50 mm arriba y abajo</td></tr>
+            <tr><td>Sección de conductor</td><td colspan="4">0.2–2.5 mm² (28–12 AWG), borneras enchufables</td></tr>
+          </tbody>
+        </table>
+        <div class="iec-ds-callout">El rango de 0 a 55 °C sale de pruebas internas sobre prototipo y no es una especificación garantizada. Las certificaciones CE, FCC e IEC 61131-2 están en la hoja de ruta del producto. El módulo ESP32-WROOM-32E cuenta con precertificación de Espressif (FCC ID 2AC7Z-ESPWROOM32), aplicable solo al módulo de radio.</div>
+      </section>
+      <section>
+        <h3>9. Asignación de bornes</h3>
+        <table>
+          <thead><tr><th>Bloque</th><th>Pin</th><th>Etiqueta</th><th>Función</th></tr></thead>
+          <tbody>
+            <tr><td>Alimentación</td><td>1</td><td>L+</td><td>24 V DC positivo</td></tr>
+            <tr><td>Alimentación</td><td>2</td><td>M</td><td>0 V DC (masa)</td></tr>
+            <tr><td>RS-485</td><td>1</td><td>GND</td><td>Masa de referencia</td></tr>
+            <tr><td>RS-485</td><td>2</td><td>A (D+)</td><td>Línea diferencial positiva</td></tr>
+            <tr><td>RS-485</td><td>3</td><td>B (D−)</td><td>Línea diferencial negativa</td></tr>
+            <tr><td>RS-485</td><td>4</td><td>SHIELD</td><td>Blindaje del cable</td></tr>
+            <tr><td>Entradas</td><td>1</td><td>1M</td><td>Común de sensores (GND)</td></tr>
+            <tr><td>Entradas</td><td>2–9</td><td>I0.0–I0.7</td><td>Entradas de 24 V DC</td></tr>
+          </tbody>
+        </table>
+        <p class="iec-ds-note">Salidas a relé: 16 terminales (COM y NO por canal), de Q0.0 COM / Q0.0 NO a Q0.7 COM / Q0.7 NO. Contacto seco independiente por canal; la fuente de la carga es externa.</p>
+      </section>
+      <section>
+        <h3>10. Información de pedido</h3>
+        <table>
+          <thead><tr><th>Número de parte</th><th>Descripción</th><th>Contenido del paquete</th></tr></thead>
+          <tbody>
+            <tr><td>JWPLC-BASIC-R2</td><td>JWPLC Basic, formato completo</td><td>Equipo, borneras enchufables, antena Wi-Fi exterior, guía rápida impresa</td></tr>
+            <tr><td>JWPLC-CORE-R2</td><td>JWPLC Core, sin Ethernet, FRAM ni microSD</td><td>Equipo, borneras enchufables, antena Wi-Fi exterior, guía rápida impresa</td></tr>
+            <tr><td>JWPLC-IO-R2</td><td>JWPLC I/O, sin pantalla ni botonera</td><td>Equipo, borneras enchufables, antena Wi-Fi exterior, guía rápida impresa</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <div class="iec-ds-callout"><strong>Cotizaciones, integraciones a medida y soporte técnico:</strong> jw-control.com · jw.control.peru@gmail.com · WhatsApp +51 918 449 114</div>
+      <section>
+        <h3>11. Registro de revisiones</h3>
+        <table>
+          <thead><tr><th>Revisión</th><th>Fecha</th><th>Descripción</th></tr></thead>
+          <tbody>
+            <tr><td>1.0</td><td>2026-08</td><td>Borrador inicial, separado del documento maestro.</td></tr>
+            <tr><td>2.0</td><td>2026-10</td><td>Tres formatos: JWPLC Basic, JWPLC Core y JWPLC I/O, todos con reloj. Package v2.1.0-alpha.14: Ethernet con TCP y UDP, Modbus TCP servidor y cliente, buzzer y JWPLC HMI Designer. Contacto oficial actualizado.</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </article>`;
+  }
+
+  function renderDoc(docEl) {
+    if (S.doc === "pinout") {
+      if (docEl.dataset.kind !== "pinout") {
+        docEl.dataset.kind = "pinout";
+        S.docZoom = 1;
+        docEl.innerHTML = `<div class="iec-pinout-wrap"><img id="iec-pinout-img" src="assets/pinout-frente.svg" alt="JWPLC Basic: bornes, vista frontal" draggable="false"/></div>`;
+      }
+      const img = $("iec-pinout-img");
+      const wrap = img?.parentElement;
+      if (img && wrap) {
+        wrap.style.height = "auto";
+        img.style.width = `${Math.round(S.docZoom * 100)}%`;
+        img.style.maxWidth = S.docZoom === 1 ? "940px" : "none";
+        img.style.maxHeight = "none";
+      }
+    } else if (S.doc === "datasheet") {
+      if (docEl.dataset.kind !== "datasheet") {
+        docEl.dataset.kind = "datasheet";
+        docEl.innerHTML = datasheetHtml();
+      }
+    }
+  }
+
   function draw() {
     if (!S.shown) return;
     if (!running() && S.forceDev.size) S.forceDev.clear();
     const svg = $("iec-svg");
+    const docEl = $("iec-doc");
     const tabs = $("iec-sheets");
     const m = S.model;
-    if (!m || !m.sheets.length) {
-      svg.innerHTML = "";
-      $("iec-empty").hidden = false;
-      $("iec-empty").textContent = m?.error ? `No se pudo generar el esquema: ${m.error}` : S.loading ? "Generando el esquema…" : "Sin circuitos para dibujar: cablee una fuente con sus cargas en «A colores».";
-      tabs.innerHTML = "";
-      return;
+    const sheets = m?.sheets ?? [];
+    for (const b of document.querySelectorAll("[data-folio-doc]")) {
+      b.classList.toggle("active", (b.dataset.folioDoc || null) === (S.doc || null));
     }
-    $("iec-empty").hidden = true;
-    S.sheet = Math.min(S.sheet, m.sheets.length - 1);
-    const sh = m.sheets[S.sheet];
-    const tabsHtml = m.sheets.map((x, i) => `<button class="seg${i === S.sheet ? " active" : ""}" data-sheet="${i}" title="${esc(x.title)}">${x.n} · ${esc(x.title)}</button>`).join("");
+    const tabsHtml = sheets.map((x, i) => `<button class="seg${i === S.sheet ? " active" : ""}" data-sheet="${i}" title="${esc(x.title)}">${x.n} · ${esc(x.title)}</button>`).join("");
     if (tabs.dataset.html !== tabsHtml) {
       tabs.innerHTML = tabsHtml;
       tabs.dataset.html = tabsHtml;
     }
+    const leg = document.querySelector(".iec-legend");
+    const exp = document.querySelector(".iec-export");
+    const hint = $("iec-doc-hint");
+    if (S.doc) {
+      $("iec-empty").hidden = true;
+      svg.style.display = "none";
+      tabs.hidden = true;
+      if (leg) leg.hidden = true;
+      if (exp) exp.hidden = true;
+      if (hint) hint.hidden = S.doc !== "pinout";
+      if (docEl) {
+        docEl.hidden = false;
+        renderDoc(docEl);
+      }
+      return;
+    }
+    if (docEl) docEl.hidden = true;
+    if (hint) hint.hidden = true;
+    tabs.hidden = !sheets.length;
+    svg.style.display = "";
+    if (leg) leg.hidden = false;
+    if (exp) exp.hidden = false;
+    if (!sheets.length) {
+      svg.innerHTML = "";
+      $("iec-empty").hidden = false;
+      $("iec-empty").textContent = m?.error ? `No se pudo generar el esquema: ${m.error}` : S.loading ? "Generando el esquema…" : "Sin circuitos para dibujar: cablee una fuente con sus cargas en «A colores».";
+      return;
+    }
+    $("iec-empty").hidden = true;
+    S.sheet = Math.min(S.sheet, sheets.length - 1);
+    const sh = sheets[S.sheet];
     svg.innerHTML = `<g id="iec-root">${drawSheet(sh)}${probes(sh)}</g>`;
     if (!S.vb || S.vb.sheet !== S.sheet) fit();
     else svg.setAttribute("viewBox", S.vb.box.join(" "));
@@ -586,6 +935,19 @@
   }
 
   function fit() {
+    if (S.doc === "pinout") {
+      S.docZoom = 1;
+      const docEl = $("iec-doc");
+      if (docEl) {
+        docEl.scrollTo?.(0, 0);
+        renderDoc(docEl);
+      }
+      return;
+    }
+    if (S.doc === "datasheet") {
+      $("iec-doc")?.scrollTo?.(0, 0);
+      return;
+    }
     const sh = S.model?.sheets[S.sheet];
     if (!sh) return;
     // Arriba queda lugar para la barra de hojas.
@@ -602,6 +964,7 @@
     const col = Number(m[m.length - 1]);
     const i = S.model.sheets.findIndex((s) => s.n === n);
     if (i < 0) return;
+    S.doc = null;
     S.sheet = i;
     S.vb = null;
     const p = /^(-?\d+),(-?\d+)$/.exec(String(pt ?? ""));
@@ -896,9 +1259,33 @@
       doEdit(b.dataset.act, Number(b.dataset.i ?? 0));
     });
     window.addEventListener("keydown", (e) => e.key === "Escape" && S.edit && closeEdit());
+    $("iec-doc")?.addEventListener(
+      "wheel",
+      (e) => {
+        if (S.doc !== "pinout" || !e.ctrlKey) return;
+        e.preventDefault();
+        const docEl = $("iec-doc");
+        const prevW = docEl.scrollWidth || 1;
+        const prevH = docEl.scrollHeight || 1;
+        const rx = (docEl.scrollLeft + e.clientX - docEl.getBoundingClientRect().left) / prevW;
+        const ry = (docEl.scrollTop + e.clientY - docEl.getBoundingClientRect().top) / prevH;
+        S.docZoom = Math.max(0.5, Math.min(4, S.docZoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+        renderDoc(docEl);
+        docEl.scrollLeft = rx * docEl.scrollWidth - (e.clientX - docEl.getBoundingClientRect().left);
+        docEl.scrollTop = ry * docEl.scrollHeight - (e.clientY - docEl.getBoundingClientRect().top);
+      },
+      { passive: false },
+    );
+    document.addEventListener("click", (e) => {
+      const b = e.target.closest?.("[data-folio-doc]");
+      if (!b) return;
+      S.doc = b.dataset.folioDoc || null;
+      draw();
+    });
     $("iec-sheets")?.addEventListener("click", (e) => {
       const b = e.target.closest("[data-sheet]");
       if (!b) return;
+      S.doc = null;
       S.sheet = Number(b.dataset.sheet);
       S.vb = null;
       draw();
@@ -937,6 +1324,7 @@
     },
     onSpec() {
       S.key = "";
+      S.doc = null;
       S.sheet = 0;
       if (S.shown) load();
       window.JwsimTabs?.refreshSchem?.();

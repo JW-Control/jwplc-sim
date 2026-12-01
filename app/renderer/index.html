@@ -221,7 +221,14 @@
             <div id="view3d-diag" class="view3d-diag" hidden></div>
             <!-- Folio de planos: el esquema IEC sacado del bolsillo de la puerta del tablero. -->
             <div id="view3d-folio" class="view3d-folio" hidden>
-              <header><span>Planos del tablero</span><button id="view3d-folio-close" class="icon" type="button" title="Guardar el plano en el bolsillo" aria-label="Cerrar planos">✕</button></header>
+              <header>
+                <div class="iec-doc-tabs" id="view3d-folio-tabs" role="tablist" aria-label="Documentación del tablero">
+                  <button class="seg active" type="button" data-folio-doc="">Planos del tablero</button>
+                  <button class="seg" type="button" data-folio-doc="pinout">Pinout PLC</button>
+                  <button class="seg" type="button" data-folio-doc="datasheet">Ficha técnica PLC</button>
+                </div>
+                <button id="view3d-folio-close" class="icon" type="button" title="Guardar el plano en el bolsillo" aria-label="Cerrar planos">✕</button>
+              </header>
             </div>
             <!-- Frente del controlador del robot (KR C4) junto a la planta: estado y botones. -->
             <div class="mini-dev" id="mini-dev" hidden>
@@ -292,8 +299,15 @@
                 <!-- Esquema normalizado IEC (iec.js): reemplaza al lienzo mientras se mira. -->
                 <div id="iec-view" class="iec-view" hidden>
                   <svg id="iec-svg" xmlns="http://www.w3.org/2000/svg" aria-label="Esquema normalizado IEC" preserveAspectRatio="xMidYMid meet"></svg>
+                  <div id="iec-doc" class="iec-doc" hidden></div>
                   <div class="iec-tools"><button id="iec-fit" class="icon" title="Ajustar: ver la hoja completa" aria-label="Ajustar">⤢</button>
+                    <div class="iec-doc-tabs iec-doc-tabs-inline" id="iec-doc-tabs" role="tablist" aria-label="Documentación del PLC">
+                      <button class="seg active" type="button" data-folio-doc="">Planos IEC</button>
+                      <button class="seg" type="button" data-folio-doc="pinout">Pinout PLC</button>
+                      <button class="seg" type="button" data-folio-doc="datasheet">Ficha técnica PLC</button>
+                    </div>
                     <div class="iec-sheets" id="iec-sheets" role="tablist" aria-label="Hojas"></div>
+                    <span class="iec-doc-hint" id="iec-doc-hint" hidden>Rueda: desplazar · Ctrl + rueda: zoom</span>
                     <span class="iec-legend"><i class="on"></i>con tensión</span>
                     <span class="iec-export"><select id="iec-colors" title="Color de los conductores" aria-label="Color de los conductores"><option value="iec" selected>Colores IEC 60204-1</option><option value="mono">Negro</option></select><select id="iec-size" title="Tamaño de hoja" aria-label="Tamaño de hoja"><option value="A4" selected>A4</option><option value="A3">A3</option></select><button id="iec-pdf" title="Exportar todas las hojas a PDF (apaisado, sin el estado de la simulación)">⇩ PDF</button></span></div>
                   <div class="iec-empty" id="iec-empty" hidden></div>

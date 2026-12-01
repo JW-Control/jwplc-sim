@@ -5960,8 +5960,181 @@ body[data-schem="iec"] .scene-float {
   font-size: 14px;
   pointer-events: none;
 }
-.iec-empty[hidden] {
+.iec-empty[hidden],
+.iec-export[hidden],
+.iec-legend[hidden],
+.iec-sheets[hidden],
+.iec-doc-hint[hidden],
+.iec-doc[hidden] {
   display: none;
+}
+.iec-doc-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.iec-doc-tabs .seg,
+.iec-doc-tabs .seg:first-of-type,
+.iec-doc-tabs .seg:last-of-type {
+  font-size: 12px;
+  padding: 4px 11px;
+  border-radius: 6px;
+  margin-left: 0;
+}
+.view3d-folio .iec-doc-tabs-inline {
+  display: none;
+}
+.iec-doc-hint {
+  background: var(--float-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.iec-doc {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: 58px 20px 28px;
+  box-sizing: border-box;
+  background: var(--surface-scene);
+}
+.iec-pinout-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100%;
+}
+.iec-pinout-wrap img {
+  display: block;
+  width: auto;
+  height: auto;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.12);
+  user-select: none;
+}
+.iec-ds {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 24px 28px 30px;
+  background: var(--iec-paper);
+  color: var(--iec-ink);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.1);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.iec-ds-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  padding-bottom: 14px;
+  border-bottom: 2px solid var(--iec-on);
+  margin-bottom: 16px;
+}
+.iec-ds-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--iec-on);
+}
+.iec-ds-head h2 {
+  margin: 4px 0 6px;
+  font-size: 22px;
+}
+.iec-ds-head p {
+  margin: 0;
+  color: var(--iec-soft);
+}
+.iec-ds-meta {
+  display: block;
+  margin-top: 4px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--iec-soft);
+}
+.iec-ds-hero {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.iec-ds-hero img {
+  width: 112px;
+  height: auto;
+  border-radius: 6px;
+}
+.iec-ds h4 {
+  margin: 10px 0 4px;
+  font-size: 12.5px;
+  color: var(--iec-ink);
+}
+.iec-ds-callout {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--iec-on);
+  background: color-mix(in srgb, var(--iec-on) 8%, var(--iec-paper));
+  border-radius: 0 6px 6px 0;
+  font-size: 12px;
+}
+.iec-ds code {
+  font-family: Consolas, ui-monospace, monospace;
+  font-size: 11.5px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--iec-ink) 7%, transparent);
+}
+.iec-ds section {
+  margin-top: 16px;
+}
+.iec-ds h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--iec-on);
+}
+.iec-ds-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+.iec-ds table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.iec-ds th,
+.iec-ds td {
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--iec-ink) 14%, transparent);
+  vertical-align: top;
+}
+.iec-ds thead th {
+  background: color-mix(in srgb, var(--iec-ink) 6%, var(--iec-paper));
+  font-weight: 600;
+}
+.iec-ds tbody th {
+  width: 34%;
+  font-weight: 600;
+  color: var(--iec-soft);
+}
+.iec-ds-note {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--iec-soft);
+}
+.iec-ds-bullets {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.iec-ds-bullets li {
+  margin: 2px 0;
 }
 .iec-paper {
   fill: var(--iec-paper);
@@ -6200,30 +6373,23 @@ body[data-schem="iec"] .scene-float {
 }
 .iec-colflash {
   fill: var(--accent);
-  opacity: 0.12;
+  opacity: 0.18;
   pointer-events: none;
 }
-.iec-colflash.soft {
-  opacity: 0.06;
-}
-/* Destino exacto de una referencia: anillo con mira que late. */
-.iec-target {
+/* Línea sombreada al seguir una referencia cruzada entre planos. */
+.iec-wire-hi {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 10;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.45;
   pointer-events: none;
-  stroke: var(--accent);
-  stroke-width: 2.6;
-  animation: iec-target 0.65s ease-in-out 4;
+  animation: iec-wire-hi 0.65s ease-in-out 4;
 }
-.iec-target circle {
-  fill: var(--accent);
-  fill-opacity: 0.14;
-}
-.iec-target line {
-  stroke: var(--accent);
-  stroke-width: 2.4;
-}
-@keyframes iec-target {
+@keyframes iec-wire-hi {
   50% {
-    opacity: 0.5;
+    opacity: 0.18;
   }
 }
 .iec-el.flash {
@@ -6715,10 +6881,32 @@ body[data-schem="iec"] .scene-float {
   transform: translateX(-50%);
   padding: 3px 10px;
   border-radius: 6px;
-  background: rgba(15, 20, 24, 0.82);
+  background: rgba(15, 20, 24, 0.86);
   color: #fff;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+}
+.view3d-walk-hud .vw-target.warn,
+.view3d-tip.warn {
+  border: 1px solid #ff5a1f;
+  color: #ffd7c9;
+}
+.view3d-tip {
+  position: absolute;
+  z-index: 3;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(15, 20, 24, 0.88);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgb(0 0 0 / 0.35);
+}
+.view3d-tip[hidden] {
+  display: none;
 }
 .view3d-walk-hud .vw-help {
   position: absolute;
