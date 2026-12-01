@@ -180,7 +180,7 @@ export function setupArmar(ctx) {
   const Sc = () => window.JwsimScene;
   const canvas = V.renderer.domElement;
   const host = canvas.parentElement;
-  const A = { on: false, sel: null, drag: null, armed: null, helper: null, board: false, doorTab: false };
+  const A = { on: false, sel: null, drag: null, armed: null, helper: null, board: false, doorTab: false, pneu: "", pneuSel: "" };
   V.armar = A;
   const ray = new THREE.Raycaster();
   const ptr = new THREE.Vector2();
@@ -250,7 +250,10 @@ export function setupArmar(ctx) {
   const lockedEntry = (kind, id) => {
     const spec = Sc()?.specForView?.();
     if (!spec) return false;
-    if (kind === "dev") return !!spec.devices?.find((d) => d.id === id)?.locked;
+    if (kind === "dev") {
+      const ids = V.armIndex?.get(`dev:${id}`)?.userData?.arm?.ids ?? [id];
+      return ids.some((qid) => !!spec.devices?.find((d) => d.id === qid)?.locked);
+    }
     if (kind === "piece") return !!(spec.plant3d?.pieces ?? []).find((q) => q.id === id)?.locked;
     return false;
   };
@@ -272,7 +275,7 @@ export function setupArmar(ctx) {
   }
 
   function syncModeTabs() {
-    const mode = !A.board ? "plant" : A.doorTab ? "door" : "board";
+    const mode = A.pneu ? "pneu" : !A.board ? "plant" : A.doorTab ? "door" : "board";
     $("vb-tab-plant")?.classList.toggle("active", mode === "plant");
     $("vb-tab-plant")?.setAttribute("aria-selected", String(mode === "plant"));
     $("vb-board")?.classList.toggle("active", mode === "board");
@@ -282,7 +285,7 @@ export function setupArmar(ctx) {
     $("vb-door")?.setAttribute("aria-selected", String(mode === "door"));
     if ($("vb-door")) $("vb-door").disabled = !V.panel || V.panel.bench || !doorOf();
     if ($("vb-board")) $("vb-board").disabled = !V.panel || V.panel.bench;
-    if ($("vb-top-tools")) $("vb-top-tools").hidden = A.board;
+    if ($("vb-top-tools")) $("vb-top-tools").hidden = A.board || !!A.pneu;
   }
 
   function paintList() {
@@ -290,6 +293,36 @@ export function setupArmar(ctx) {
     const q = $("vb-search").value.trim().toLowerCase();
     const spec = Sc()?.specForView?.() ?? { devices: [] };
     const plate = plateOf();
+
+    if (A.pneu) {
+      const pg = pneuGroupOf(A.pneu);
+      const pn = pg?.userData?.pneu;
+      let html = "";
+      let n = 0;
+      if (pn) {
+        const items = pn.items.filter((it) => {
+          const d = spec.devices.find((x) => x.id === it.id);
+          const info = Sc()?.deviceInfo?.(d?.type);
+          const lbl = d?.params?.label ? `${info?.name ?? ""} · ${d.params.label}` : info?.name ?? "Cilindro";
+          return !q || it.id.toLowerCase().includes(q) || lbl.toLowerCase().includes(q);
+        });
+        if (items.length) html += catHdr(`Banco ${pn.id}`, items.length);
+        for (const it of items) {
+          n++;
+          const d = spec.devices.find((x) => x.id === it.id);
+          const info = Sc()?.deviceInfo?.(d?.type) ?? { name: "Cilindro con válvula" };
+          const label = d?.params?.label ? `${info.name} · ${d.params.label}` : info.name;
+          const active = A.pneuSel === it.id;
+          const [lx, ly] = active && A.pneuAt ? A.pneuAt : [it.lx, it.ly];
+          html += `<button type="button" class="vb-item vb-comp${active ? " armed" : ""}" data-pneu-pick="${esc(it.id)}" title="Clic para seleccionar ${esc(it.id)}">` +
+            `${icons()?.svg?.(d?.type ?? "jwsim/solenoid-valve") ?? ""}<span class="vb-item-txt"><b>${esc(it.id)}</b><small>${esc(label)}</small></span>` +
+            `${d?.locked ? '<em class="vb-lock-tag" title="Bloqueado">🔒</em>' : ""}<em class="vb-coord">${esc(`${fmt(lx)} · ${fmt(ly)} m`)}</em></button>`;
+        }
+      }
+      $("vb-list").innerHTML = html || `<div class="vb-empty">Sin cilindros en este banco.</div>`;
+      $("vb-count").textContent = `${n} en banco ${A.pneu}`;
+      return;
+    }
 
     if (A.board) {
       const entries = boardMeshes(A.doorTab);
@@ -330,9 +363,13 @@ export function setupArmar(ctx) {
       if (!groups.has(cat)) groups.set(cat, []);
       groups.get(cat).push(item);
     };
+    const seenGroups = new Set();
     for (const [k, g] of (V.armIndex ?? new Map()).entries()) {
+      if (seenGroups.has(g)) continue;
+      seenGroups.add(g);
       const [kind, ...rest] = k.split(":");
-      const id = rest.join(":");
+      const id = g.userData?.arm?.id ?? rest.join(":");
+      const ids = g.userData?.arm?.ids;
       const p = placeOf(g);
       const coords = `${fmt(p.x)} · ${fmt(p.z)}${p.r ? ` · ${p.r}°` : ""}`;
       if (kind === "panel") {
@@ -340,6 +377,11 @@ export function setupArmar(ctx) {
       } else if (kind === "piece") {
         const pc = (spec.plant3d?.pieces ?? []).find((x) => x.id === id);
         push("Piezas 3D", { kind, id, type: pc?.kind ?? "piece", label: PIECES[pc?.kind]?.name ?? id, coords, locked: !!pc?.locked });
+      } else if (ids?.length > 1) {
+        const d0 = spec.devices.find((x) => x.id === id);
+        const info = Sc()?.deviceInfo?.(d0?.type) ?? { category: "Actuadores" };
+        const locked = ids.some((qid) => !!spec.devices.find((x) => x.id === qid)?.locked);
+        push(info.category || "Planta", { kind, id, ids, title: ids.join(" · "), type: d0?.type ?? "", label: `Banco neumático (${ids.length} cilindros)`, coords, locked });
       } else {
         const d = spec.devices.find((x) => x.id === id);
         const info = Sc()?.deviceInfo?.(d?.type) ?? { name: d?.type?.split("/")[1] ?? id, category: "Otros" };
@@ -353,9 +395,10 @@ export function setupArmar(ctx) {
       n += list.length;
       html += catHdr(cat, list.length);
       for (const it of list) {
-        const active = A.sel?.kind === it.kind && A.sel?.id === it.id;
-        html += `<button type="button" class="vb-item vb-comp${active ? " armed" : ""}" data-arm-pick="${esc(`${it.kind}:${it.id}`)}" title="Clic para seleccionar y enfocar ${esc(it.id)}">` +
-          `${icons()?.svg?.(it.type) ?? ""}<span class="vb-item-txt"><b>${esc(it.id)}</b><small>${esc(it.label)}</small></span>` +
+        const active = A.sel?.kind === it.kind && (A.sel?.id === it.id || it.ids?.includes(A.sel?.id));
+        const shownId = it.title ?? it.id;
+        html += `<button type="button" class="vb-item vb-comp${active ? " armed" : ""}" data-arm-pick="${esc(`${it.kind}:${it.id}`)}" title="Clic para seleccionar y enfocar ${esc(shownId)}">` +
+          `${icons()?.svg?.(it.type) ?? ""}<span class="vb-item-txt"><b>${esc(shownId)}</b><small>${esc(it.label)}</small></span>` +
           `${it.locked ? '<em class="vb-lock-tag" title="Bloqueado">🔒</em>' : ""}<em class="vb-coord">${esc(it.coords)}</em></button>`;
       }
     }
@@ -367,6 +410,7 @@ export function setupArmar(ctx) {
     const box = $("vb-props");
     syncModeTabs();
     if (A.board) return paintBoard(box);
+    if (A.pneu) return paintPneu(box);
     const s = A.sel;
     if (!s) {
       box.innerHTML = A.msg
@@ -377,6 +421,7 @@ export function setupArmar(ctx) {
     const spec = Sc().specForView();
     const isLocked = lockedEntry(s.kind, s.id);
     const g = V.armIndex?.get(`${s.kind}:${s.id}`);
+    const pn = g?.userData?.pneu;
     const pos = g ? placeOf(g) : { x: 0, z: 0, r: 0 };
     let html = "";
     if (isLocked) html += `<div class="vb-lock-note"><span>🔒 Bloqueado</span><button type="button" class="small link" data-act="unlock">Desbloquear</button></div>`;
@@ -393,6 +438,11 @@ export function setupArmar(ctx) {
       headType = "panel";
       headTitle = "Tablero eléctrico";
       headSub = doorOf() ? "Interior y tapa configurables" : "Placa interior";
+    } else if (pn) {
+      const d = spec.devices.find((q) => q.id === s.id);
+      headType = d?.type ?? "jwsim/solenoid-valve";
+      headTitle = `Banco ${pn.id}`;
+      headSub = `${pn.items.map((x) => x.id).join(" · ")} (${pn.items.length} ${pn.items.length === 1 ? "cilindro" : "cilindros"})`;
     } else {
       const d = spec.devices.find((q) => q.id === s.id);
       const info = Sc()?.deviceInfo?.(d?.type);
@@ -408,13 +458,25 @@ export function setupArmar(ctx) {
       `<label class="vb-dim">Pos Z (m) <input type="number" step="${grid()}" data-pos="z" value="${+pos.z.toFixed(3)}" ${isLocked ? "disabled" : ""}></label>` +
       `<label class="vb-dim">Giro (°) <select data-pos="r" ${isLocked ? "disabled" : ""}>${[0, 90, 180, 270].map((a) => `<option value="${a}"${pos.r === a ? " selected" : ""}>${a}°</option>`).join("")}</select></label>` +
       `</div>`;
+    if (s.kind === "panel" && V.panel && !V.panel.bench) {
+      html += `<div class="vb-pos-grid two">` +
+        `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="0.4" max="2.4" data-board="w" value="${+V.panel.W.toFixed(3)}"></label>` +
+        `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.4" max="2.2" data-board="h" value="${+V.panel.H.toFixed(3)}"></label>` +
+        `</div>`;
+    }
+    if (pn) {
+      html += `<div class="vb-pos-grid two">` +
+        `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="1.0" max="4.5" data-pneu-size="w" value="${+pn.w.toFixed(3)}" ${isLocked ? "disabled" : ""}></label>` +
+        `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.4" max="1.6" data-pneu-size="h" value="${+pn.h.toFixed(3)}" ${isLocked ? "disabled" : ""}></label>` +
+        `</div>`;
+    }
     if (s.kind === "piece") {
       const pc = (spec.plant3d?.pieces ?? []).find((q) => q.id === s.id);
       const p = { ...(PIECES[pc?.kind]?.params ?? {}), ...(pc?.params ?? {}) };
       for (const k of Object.keys(PIECES[pc?.kind]?.params ?? {}))
         html += `<label class="vb-dim">${DIMS[k]} <input type="number" step="${grid()}" min="0.1" data-dim="${k}" value="${p[k]}" ${isLocked ? "disabled" : ""}></label>`;
     }
-    html += `<div class="vb-actions"><button type="button" data-act="rot-ccw" ${isLocked ? "disabled" : ""}>↺ −90°</button><button type="button" data-act="rot" ${isLocked ? "disabled" : ""}>↻ +90° (R)</button>${s.kind === "panel" && !V.panel?.bench ? `<button type="button" data-act="open-board">Editar tablero…</button>` : ""}</div>`;
+    html += `<div class="vb-actions"><button type="button" data-act="rot-ccw" ${isLocked ? "disabled" : ""}>↺ −90°</button><button type="button" data-act="rot" ${isLocked ? "disabled" : ""}>↻ +90° (R)</button>${s.kind === "panel" && !V.panel?.bench ? `<button type="button" data-act="open-board">Editar tablero…</button>` : ""}${pn ? `<button type="button" data-act="open-pneu">Editar banco…</button>` : ""}</div>`;
     box.innerHTML = html;
   }
 
@@ -562,7 +624,158 @@ export function setupArmar(ctx) {
     V.userMoved = true;
   }
 
+  // ---- banco neumático armado a mano (size + layout de cilindros)
+  const q25 = (v) => Math.round(+(v / 0.025).toFixed(6)) * 0.025;
+  const pneuGroupOf = (bid) => (V.pneuBoards ?? []).find((g) => g.userData?.pneu?.id === bid) ?? null;
+  const serializePneuBoards = () =>
+    (V.pneuBoards ?? []).map((g) => {
+      const pn = g.userData.pneu;
+      const pos = placeOf(g);
+      const layout = {};
+      for (const it of pn.items) layout[it.id] = [+it.lx.toFixed(3), +it.ly.toFixed(3)];
+      return {
+        id: pn.id,
+        x: pos.x,
+        z: pos.z,
+        ...(pos.r ? { r: pos.r } : {}),
+        ...(pn.grid && pn.grid !== 0.05 ? { grid: pn.grid } : {}),
+        size: [+pn.w.toFixed(3), +pn.h.toFixed(3)],
+        layout,
+      };
+    });
+  const commitPneuBoards = (fn) => {
+    const cur = serializePneuBoards();
+    const next = fn(cur);
+    return Sc().editPlant3d((pl) => ({ ...pl, pneuBoards: next?.length ? next : undefined }));
+  };
+  const clampCylPos = (lx, ly, w, h, cylBox) => [
+    Math.max(0.05, Math.min(q25(lx), +(w - cylBox.w - 0.05).toFixed(3))),
+    Math.max(0.2, Math.min(q25(ly), +(h - 0.075).toFixed(3))),
+  ];
+  const pneuOverlap = (pn, cylId, lx, ly) => {
+    const { w, h } = pn.cylBox;
+    for (const o of pn.items) {
+      if (o.id === cylId) continue;
+      if (Math.abs(o.lx - lx) < w - 0.01 && Math.abs(o.ly - ly) < h - 0.01) return o.id;
+    }
+    return "";
+  };
+  const nextPneuId = (boards) => {
+    const used = new Set(boards.map((b) => b.id));
+    for (let i = 1; ; i++) if (!used.has(`BN${i}`)) return `BN${i}`;
+  };
+
+  function paintPneu(box) {
+    const pg = pneuGroupOf(A.pneu);
+    const pn = pg?.userData?.pneu;
+    if (!pn) return void setPneu("");
+    const st = pn.grid || 0.05;
+    const allBoards = (V.pneuBoards ?? []).map((g) => g.userData.pneu);
+    const selIt = pn.items.find((x) => x.id === A.pneuSel) ?? null;
+    let html = `<div class="vb-sel">Banco neumático ${esc(pn.id)}</div>`;
+    html += `<div class="vb-hint">${A.msg ? esc(A.msg) : "Arrastre los cilindros sobre las ranuras del panel o ajuste el tamaño para sumar más."}</div>`;
+    if (selIt) {
+      const d = Sc()?.specForView?.()?.devices?.find((x) => x.id === selIt.id);
+      const locked = !!d?.locked;
+      const [lx, ly] = A.pneuAt ?? [selIt.lx, selIt.ly];
+      html += `<div class="vb-sel-card">${icons()?.svg?.(d?.type ?? "jwsim/solenoid-valve") ?? ""}<div><div class="vb-sel">${esc(selIt.id)}</div><small>${esc(Sc()?.deviceInfo?.(d?.type)?.name ?? "Cilindro con válvula")}</small></div></div>`;
+      html +=
+        `<div class="vb-pos-grid two">` +
+        `<label class="vb-dim">X (m) <input type="number" step="${st}" min="0.05" max="${+(pn.w - pn.cylBox.w - 0.05).toFixed(3)}" data-pneu-pos="x" value="${+lx.toFixed(3)}" ${locked ? "disabled" : ""}></label>` +
+        `<label class="vb-dim">Y (m) <input type="number" step="${st}" min="0.2" max="${+(pn.h - 0.075).toFixed(3)}" data-pneu-pos="y" value="${+ly.toFixed(3)}" ${locked ? "disabled" : ""}></label>` +
+        `</div>`;
+      if (allBoards.length > 1 || pn.items.length > 1) {
+        const opts = [
+          ...allBoards.filter((b) => b.id !== pn.id).map((b) => `<option value="${esc(b.id)}">${esc(b.id)} (${b.items.map((x) => x.id).join(", ")})</option>`),
+          ...(pn.items.length > 1 ? [`<option value="__new__">Nuevo banco</option>`] : []),
+        ].join("");
+        html += `<label class="vb-dim">Mover a banco <select data-pneu-move="${esc(selIt.id)}" ${locked ? "disabled" : ""}><option value="">— ${esc(pn.id)} —</option>${opts}</select></label>`;
+      }
+    }
+    html +=
+      `<div class="vb-pos-grid two">` +
+      `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="1.0" max="4.5" data-pneu-size="w" value="${+pn.w.toFixed(3)}"></label>` +
+      `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.4" max="1.6" data-pneu-size="h" value="${+pn.h.toFixed(3)}"></label>` +
+      `</div>`;
+    html += `<label class="vb-dim">Malla del banco <select data-pneu-board="grid"><option value="0.05" ${st === 0.05 ? "selected" : ""}>5 cm</option><option value="0.025" ${st === 0.025 ? "selected" : ""}>2,5 cm</option></select></label>`;
+    html += `<div class="vb-actions"><button type="button" data-act="pneu-auto">Acomodo automático</button><button type="button" data-act="pneu-done">Listo</button></div>`;
+    box.innerHTML = html;
+  }
+
+  function paintPneuGrid() {
+    if (A.pneuGrid) {
+      A.pneuGrid.removeFromParent();
+      A.pneuGrid.traverse((o) => o.geometry?.dispose());
+      A.pneuGrid = null;
+    }
+    const pg = A.pneu ? pneuGroupOf(A.pneu) : null;
+    const pn = pg?.userData?.pneu;
+    if (!pn) return;
+    const step = pn.grid || 0.05;
+    const pts = [];
+    const strong = [];
+    const nx = Math.floor(pn.w / step + 1e-6);
+    const ny = Math.floor(pn.h / step + 1e-6);
+    for (let i = 0; i <= nx; i++) {
+      const x = i * step;
+      (Math.round((x / 0.25) * 1000) % 1000 === 0 ? strong : pts).push(x, pn.yBottom, 0, x, pn.yBottom + pn.h, 0);
+    }
+    for (let j = 0; j <= ny; j++) {
+      const y = pn.yBottom + j * step;
+      (Math.round(((j * step) / 0.25) * 1000) % 1000 === 0 ? strong : pts).push(0, y, 0, pn.w, y, 0);
+    }
+    const grp = new THREE.Group();
+    for (const [arr, color, op] of [[pts, 0x3d6585, 0.4], [strong, 0x37d67a, 0.75]]) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
+      grp.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false })));
+    }
+    grp.position.z = pn.zPanel + 0.002;
+    grp.renderOrder = 2;
+    pg.add(grp);
+    A.pneuGrid = grp;
+  }
+
+  function lookAtPneu(pg) {
+    const pn = pg?.userData?.pneu;
+    if (!pn) return;
+    pg.updateMatrixWorld(true);
+    const c = pg.localToWorld(new THREE.Vector3(pn.w / 2, pn.yBottom + pn.h / 2, 0.05));
+    const front = pg.localToWorld(new THREE.Vector3(pn.w / 2, pn.yBottom + pn.h / 2, Math.max(pn.w, pn.h) * 1.1 + 0.5));
+    V.camera.position.copy(front);
+    V.controls.target.copy(c);
+    V.controls.update();
+    V.userMoved = true;
+  }
+
+  function setPneu(boardId, selCyl = "") {
+    const pg = boardId ? pneuGroupOf(boardId) : null;
+    if (boardId && !pg) return;
+    if (boardId && A.board) setBoard(false);
+    A.pneu = pg ? boardId : "";
+    A.pneuSel = selCyl || (pg?.userData?.pneu?.items?.[0]?.id ?? "");
+    A.pneuAt = null;
+    A.msg = "";
+    if (pg) {
+      select(null);
+      lookAtPneu(pg);
+    }
+    paintPneuGrid();
+    paintList();
+    paintProps();
+  }
+
+  const pickPneuCyl = (e, pg) => {
+    setPtr(e);
+    for (const h of ray.intersectObject(pg, true)) {
+      if (h.object.userData?.isLabel) continue;
+      for (let q = h.object; q && q !== pg; q = q.parent) if (q.userData?.pneuCyl) return q;
+    }
+    return null;
+  };
+
   function setBoard(on, opts = {}) {
+    if (on && A.pneu) setPneu("");
     if (on && (!V.panel || V.panel.bench)) {
       A.msg = V.panel ? "El banco de trabajo de las prácticas no se arma a mano." : "Esta planta no tiene tablero.";
       paintProps();
@@ -683,6 +896,7 @@ export function setupArmar(ctx) {
       select(null);
       A.armed = null;
       if (A.board) setBoard(false);
+      if (A.pneu) setPneu("");
     }
     $("vb-grid").value = String(grid());
     paintGrid();
@@ -807,7 +1021,13 @@ export function setupArmar(ctx) {
   function commit(kind, id, p) {
     const sc = Sc();
     if (kind === "dev") {
-      const ok = sc.place3d(id, clean(p));
+      const g = V.armIndex?.get(`dev:${id}`);
+      const pn = g?.userData?.pneu;
+      if (pn && sc.specForView()?.plant3d?.pneuBoards?.length) {
+        return commitPneuBoards((boards) => boards.map((b) => (b.id === pn.id ? { ...b, x: +p.x.toFixed(3), z: +p.z.toFixed(3), ...(p.r ? { r: p.r } : { r: undefined }) } : b)));
+      }
+      const ids = g?.userData?.arm?.ids;
+      const ok = sc.place3d(ids?.length > 1 ? ids : id, clean(p));
       if (FLOWS.has(sc.specForView().devices.find((d) => d.id === id)?.type)) joinFlow();
       return ok;
     }
@@ -1035,10 +1255,26 @@ export function setupArmar(ctx) {
   $("vb-auto").addEventListener("click", () => {
     if (!running()) Sc().resetPlant3d();
   });
-  $("vb-tab-plant")?.addEventListener("click", () => setBoard(false));
+  $("vb-tab-plant")?.addEventListener("click", () => {
+    if (A.pneu) setPneu("");
+    if (A.board) setBoard(false);
+  });
   $("vb-board").addEventListener("click", () => setBoard(true, { door: false }));
   $("vb-door")?.addEventListener("click", () => setBoard(true, { door: true }));
   $("vb-list").addEventListener("click", (e) => {
+    const pPick = e.target.closest("[data-pneu-pick]");
+    if (pPick && A.pneu) {
+      const cid = pPick.dataset.pneuPick;
+      const pg = pneuGroupOf(A.pneu);
+      const it = pg?.userData?.pneu?.items?.find((x) => x.id === cid);
+      A.pneuSel = cid;
+      A.pneuAt = it ? [it.lx, it.ly] : null;
+      A.msg = "";
+      if (it) V.focusFlash?.(it.cyl);
+      paintList();
+      paintProps();
+      return;
+    }
     const bPick = e.target.closest("[data-board-pick]");
     if (bPick) {
       const id = bPick.dataset.boardPick;
@@ -1072,6 +1308,17 @@ export function setupArmar(ctx) {
     }
     if (a === "open-board") return setBoard(true, { door: false });
     if (a === "board-done") return setBoard(false);
+    if (a === "open-pneu") {
+      const pg = A.sel?.kind === "dev" ? V.armIndex?.get(`dev:${A.sel.id}`) : null;
+      const pid = pg?.userData?.pneu?.id;
+      if (pid) setPneu(pid);
+      return;
+    }
+    if (a === "pneu-done") return setPneu("");
+    if (a === "pneu-auto") {
+      setPneu("");
+      return void Sc().editPlant3d((pl) => ({ ...pl, pneuBoards: undefined }));
+    }
     if (a === "board-plate") {
       A.doorTab = false;
       A.boardDoor = false;
@@ -1094,15 +1341,102 @@ export function setupArmar(ctx) {
   });
   $("vb-props").addEventListener("change", (e) => {
     const b = e.target.dataset?.board;
-    if (b && A.board && V.panel) {
+    if (b && (A.board || A.sel?.kind === "panel") && V.panel) {
       const v = Number(e.target.value);
       if (b === "grid") return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), grid: v === 0.05 ? undefined : v } }));
       if (!(v > 0)) return;
-      const q = (x) => Math.round(x / 0.05) * 0.05;
+      const q = (x) => +(Math.round(x / 0.05) * 0.05).toFixed(3);
       const size = [b === "w" ? q(v) : +V.panel.W.toFixed(3), b === "h" ? q(v) : +V.panel.H.toFixed(3)];
       // Al cambiar la medida, los equipos guardan su lugar (si no lo tenían, el de ahora).
       const layout = { ...boardLayout(), ...(boardOf().layout ?? {}) };
       return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), size, layout } }));
+    }
+    const pb = e.target.dataset?.pneuBoard;
+    if (pb === "grid" && A.pneu) {
+      const v = Number(e.target.value) === 0.025 ? 0.025 : 0.05;
+      return void commitPneuBoards((boards) => boards.map((q) => (q.id === A.pneu ? { ...q, grid: v === 0.05 ? undefined : v } : q)));
+    }
+    const ps = e.target.dataset?.pneuSize;
+    if (ps) {
+      const v = Number(e.target.value);
+      const pg = A.pneu ? pneuGroupOf(A.pneu) : A.sel?.kind === "dev" ? V.armIndex?.get(`dev:${A.sel.id}`) : null;
+      const pn = pg?.userData?.pneu;
+      if (!pn || !(v > 0)) return;
+      const nw = ps === "w" ? Math.max(1.0, Math.min(4.5, q25(v))) : pn.w;
+      const nh = ps === "h" ? Math.max(0.4, Math.min(1.6, q25(v))) : pn.h;
+      return void commitPneuBoards((boards) =>
+        boards.map((q) => {
+          if (q.id !== pn.id) return q;
+          const layout = {};
+          for (const [cid, [lx, ly]] of Object.entries(q.layout ?? {})) layout[cid] = clampCylPos(lx, ly, nw, nh, pn.cylBox);
+          return { ...q, size: [+nw.toFixed(3), +nh.toFixed(3)], layout };
+        }),
+      );
+    }
+    const pp = e.target.dataset?.pneuPos;
+    if (pp && A.pneu && A.pneuSel) {
+      const pg = pneuGroupOf(A.pneu);
+      const pn = pg?.userData?.pneu;
+      const it = pn?.items?.find((x) => x.id === A.pneuSel);
+      const v = Number(e.target.value);
+      if (!pn || !it || !Number.isFinite(v)) return;
+      const st = pn.grid || 0.05;
+      const qs = (val) => Math.round(+(val / st).toFixed(6)) * st;
+      const [lx, ly] = clampCylPos(pp === "x" ? qs(v) : it.lx, pp === "y" ? qs(v) : it.ly, pn.w, pn.h, pn.cylBox);
+      const hit = pneuOverlap(pn, it.id, lx, ly);
+      if (hit) {
+        A.msg = `Se cruza con ${hit}: ${it.id} vuelve a su lugar.`;
+        return paintProps();
+      }
+      A.msg = "";
+      A.pneuAt = [lx, ly];
+      return void commitPneuBoards((boards) => boards.map((q) => (q.id === pn.id ? { ...q, layout: { ...q.layout, [it.id]: [+lx.toFixed(3), +ly.toFixed(3)] } } : q)));
+    }
+    const pm = e.target.dataset?.pneuMove;
+    if (pm && A.pneu) {
+      const targetId = e.target.value;
+      if (!targetId) return;
+      const srcPg = pneuGroupOf(A.pneu);
+      const srcPn = srcPg?.userData?.pneu;
+      if (!srcPn) return;
+      return void commitPneuBoards((boards) => {
+        const src = boards.find((q) => q.id === srcPn.id);
+        if (!src || !src.layout?.[pm]) return boards;
+        const pos = src.layout[pm];
+        delete src.layout[pm];
+        if (targetId === "__new__") {
+          const nid = nextPneuId(boards);
+          const [lx, ly] = clampCylPos(0.15, 0.4, 1.1, 0.7, srcPn.cylBox);
+          boards.push({ id: nid, x: +(src.x + src.size[0] + 0.5).toFixed(3), z: src.z, size: [1.1, 0.7], layout: { [pm]: [lx, ly] } });
+          A.pneu = nid;
+        } else {
+          const dst = boards.find((q) => q.id === targetId);
+          if (!dst) return boards;
+          const dstPg = pneuGroupOf(targetId);
+          const dstPn = dstPg?.userData?.pneu;
+          // Buscar un hueco libre en el banco destino; si hace falta, ampliar su ancho o alto.
+          const [dw, dh] = dst.size;
+          let placed = null;
+          const stepY = 0.3;
+          for (let ly = 0.4; ly <= dh - 0.075 + 1e-6 && !placed; ly += stepY) {
+            for (let lx = 0.15; lx <= dw - srcPn.cylBox.w - 0.05 + 1e-6 && !placed; lx += 1.0) {
+              const clash = Object.values(dst.layout).some(([ox, oy]) => Math.abs(ox - lx) < srcPn.cylBox.w - 0.01 && Math.abs(oy - ly) < srcPn.cylBox.h - 0.01);
+              if (!clash) placed = [+lx.toFixed(3), +ly.toFixed(3)];
+            }
+          }
+          if (!placed) {
+            // Ampliar ancho hasta 4,5 m o agregar fila arriba/abajo.
+            const nextW = dw + 1.0 <= 4.5 ? +(dw + 1.0).toFixed(3) : dw;
+            const nextH = nextW > dw ? dh : Math.min(1.6, +(dh + 0.35).toFixed(3));
+            dst.size = [nextW, nextH];
+            placed = nextW > dw ? [+(dw - 0.1 + 0.15).toFixed(3), Math.min(+(nextH - 0.1).toFixed(3), 0.4)] : [0.15, Math.min(+(nextH - 0.1).toFixed(3), +(dh + 0.1).toFixed(3))];
+          }
+          dst.layout[pm] = clampCylPos(placed[0], placed[1], dst.size[0], dst.size[1], dstPn?.cylBox ?? srcPn.cylBox);
+          A.pneu = dst.id;
+        }
+        A.pendingPneuLook = A.pneu;
+        return boards.filter((q) => Object.keys(q.layout ?? {}).length > 0);
+      });
     }
     const bp = e.target.dataset?.boardPos;
     if (bp && A.board && A.boardSel && V.panel) {
@@ -1187,6 +1521,24 @@ export function setupArmar(ctx) {
     "pointerdown",
     (e) => {
       if (!A.on || e.button !== 0 || running()) return;
+      if (A.pneu) {
+        const pg = pneuGroupOf(A.pneu);
+        const q = pg && pickPneuCyl(e, pg);
+        const p0 = q && planeAt(e, pg, 0.075);
+        if (!q || !p0) return;
+        e.stopImmediatePropagation();
+        const cid = q.userData.pneuCyl;
+        const pn = pg.userData.pneu;
+        const it = pn.items.find((x) => x.id === cid);
+        A.pneuSel = cid;
+        A.pneuAt = it ? [it.lx, it.ly] : null;
+        A.drag = { pneu: true, pg, pn, it, g: q, p0, x0: q.position.x, y0: q.position.y, lx0: it.lx, ly0: it.ly, moved: false };
+        V.controls.enabled = false;
+        canvas.setPointerCapture(e.pointerId);
+        paintList();
+        paintProps();
+        return;
+      }
       if (A.board) {
         const q = pickBoard(e);
         const door = !!q?.userData.doorDev;
@@ -1240,7 +1592,26 @@ export function setupArmar(ctx) {
   canvas.addEventListener("pointermove", (e) => {
     const d = A.drag;
     if (!d) {
-      if (A.on && !e.buttons) canvas.style.cursor = A.armed ? "crosshair" : (A.board ? V.panel && pickBoard(e) : pickArm(e)) ? "move" : "";
+      if (A.on && !e.buttons) canvas.style.cursor = A.armed ? "crosshair" : (A.pneu ? pneuGroupOf(A.pneu) && pickPneuCyl(e, pneuGroupOf(A.pneu)) : A.board ? V.panel && pickBoard(e) : pickArm(e)) ? "move" : "";
+      return;
+    }
+    if (d.pneu) {
+      const p = planeAt(e, d.pg, 0.075);
+      if (!p) return;
+      const st = d.pn.grid || 0.05;
+      const qs = (v) => Math.round(+(v / st).toFixed(6)) * st;
+      const [lx, ly] = clampCylPos(qs(d.lx0 + p.x - d.p0.x), qs(d.ly0 + p.y - d.p0.y), d.pn.w, d.pn.h, d.pn.cylBox);
+      const nx = lx - 0.15;
+      const ny = d.pn.yBottom + ly - 1.15;
+      if (nx !== d.g.position.x || ny !== d.g.position.y) {
+        d.g.position.x = nx;
+        d.g.position.y = ny;
+        d.it.lx = lx;
+        d.it.ly = ly;
+        d.moved = true;
+        A.pneuAt = [lx, ly];
+        paintProps();
+      }
       return;
     }
     if (d.board && d.door) {
@@ -1257,6 +1628,24 @@ export function setupArmar(ctx) {
         d.moved = true;
         A.boardAt = [x, y];
         paintProps();
+      }
+      return;
+    }
+    if (d.pneu) {
+      if (d.moved) {
+        const hit = pneuOverlap(d.pn, d.it.id, d.it.lx, d.it.ly);
+        if (hit) {
+          d.g.position.x = d.x0;
+          d.g.position.y = d.y0;
+          d.it.lx = d.lx0;
+          d.it.ly = d.ly0;
+          A.msg = `Se cruza con ${hit}: ${d.it.id} vuelve a su lugar.`;
+          A.pneuAt = [d.lx0, d.ly0];
+          paintProps();
+          return;
+        }
+        A.msg = "";
+        commitPneuBoards((boards) => boards.map((q) => (q.id === d.pn.id ? { ...q, layout: { ...q.layout, [d.it.id]: [+d.it.lx.toFixed(3), +d.it.ly.toFixed(3)] } } : q)));
       }
       return;
     }
@@ -1310,6 +1699,24 @@ export function setupArmar(ctx) {
     if (!d) return;
     A.drag = null;
     V.controls.enabled = true;
+    if (d.pneu) {
+      if (d.moved) {
+        const hit = pneuOverlap(d.pn, d.it.id, d.it.lx, d.it.ly);
+        if (hit) {
+          d.g.position.x = d.x0;
+          d.g.position.y = d.y0;
+          d.it.lx = d.lx0;
+          d.it.ly = d.ly0;
+          A.msg = `Se cruza con ${hit}: ${d.it.id} vuelve a su lugar.`;
+          A.pneuAt = [d.lx0, d.ly0];
+          paintProps();
+          return;
+        }
+        A.msg = "";
+        commitPneuBoards((boards) => boards.map((q) => (q.id === d.pn.id ? { ...q, layout: { ...q.layout, [d.it.id]: [+d.it.lx.toFixed(3), +d.it.ly.toFixed(3)] } } : q)));
+      }
+      return;
+    }
     if (d.board) {
       if (d.moved) {
         // Dos equipos no ocupan el mismo lugar: si se cruza con otro, vuelve.
@@ -1352,6 +1759,7 @@ export function setupArmar(ctx) {
     if (e.key === "r" || e.key === "R") rotate();
     else if (e.key === "Delete" || e.key === "Supr") remove();
     else if (e.key === "Escape" && A.board) setBoard(false);
+    else if (e.key === "Escape" && A.pneu) setPneu("");
     else if (e.key === "Escape") {
       A.armed = null;
       A.pipeFrom = null;
@@ -1368,6 +1776,12 @@ export function setupArmar(ctx) {
     afterRebuild() {
       paintGrid();
       paintBoardGrid();
+      paintPneuGrid();
+      if (A.pendingPneuLook) {
+        const pg = pneuGroupOf(A.pendingPneuLook);
+        A.pendingPneuLook = "";
+        if (pg) lookAtPneu(pg);
+      }
       if (A.helper) A.helper.removeFromParent();
       A.helper = null;
       if (A.sel) select(A.sel);
@@ -1380,8 +1794,9 @@ export function setupArmar(ctx) {
     syncRun,
     select,
     create,
-    state: () => ({ on: A.on, sel: A.sel, armed: A.armed, grid: grid(), gridShown: A.gridMesh?.userData.step ?? null, board: A.board, boardGrid: boardGrid(), boardSel: A.boardSel ?? "" }),
+    state: () => ({ on: A.on, sel: A.sel, armed: A.armed, grid: grid(), gridShown: A.gridMesh?.userData.step ?? null, board: A.board, boardGrid: boardGrid(), boardSel: A.boardSel ?? "", pneu: A.pneu, pneuSel: A.pneuSel }),
     setBoard,
+    setPneu,
     lookAtDoor,
     lookAtBoard,
   };
