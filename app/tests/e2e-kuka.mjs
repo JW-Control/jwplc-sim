@@ -232,11 +232,13 @@ try {
   await win.click("#btn-stop");
   await waitFor(async () => ({ ok: (await t(() => window.jwsimTest.status())) !== "running" }), 20000);
   await t(() => window.jwsimTest.scene.setParam("R1", "giro", 0));
-  await t(() => window.jwsimTest.scene.act("SA1", "position", 0)); // de vuelta a programas (POINT lo dejó en 1)
   await win.click("#btn-run");
   await waitFor(async () => ({ ok: (await t(() => window.jwsimTest.status())) === "running" }), 300000);
   await t(() => window.jwsimTest.scene.view("3d"));
   await waitFor(async () => ({ ok: !!(await out("R1")).celda }), 30000);
+  // De vuelta a programas (POINT dejó SA1 en 1). Con la simulación detenida act() no hace nada.
+  await t(() => window.jwsimTest.scene.act("SA1", "position", 0));
+  await win.waitForTimeout(500);
   await press("S1");
   const golpe = await waitFor(async () => {
     const o = await out("R1");
