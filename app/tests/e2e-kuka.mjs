@@ -128,25 +128,35 @@ try {
   const fw = Math.abs(lay.c[0] - lay.f[0]);
   criteria.FEED = { ok: !!fed?.ok && fw > 0.5 && fw < 1.6 && Number(r1.tomadas) >= 2 && !!r1.conSensor, feederToBelt: +fw.toFixed(2), tomadas: r1.tomadas };
   log(`FEED ${JSON.stringify(criteria.FEED)}`);
-  // Suavidad: 60 cuadros seguidos del TCP dibujado mientras se mueve.
+  // Suavidad: 240 cuadros seguidos del TCP dibujado (varios tramos, con sus
+  // arranques y paradas). Un brinco es un paso mucho mayor que los de sus
+  // dos vecinos (el perfil cambia de a poco entre cuadros).
   await waitFor(async () => ({ ok: !!(await out("R1")).tramo }), 30000);
+  await t(() => (window.__robotDbg = []));
   const steps = await win.evaluate(
     () =>
       new Promise((res) => {
         const pts = [];
         const f = () => {
-          pts.push(window.Jwsim3D.tcpDrawn("R1"));
-          if (pts.length < 60) requestAnimationFrame(f);
-          else res(pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1], p[2] - pts[i][2])));
+          pts.push([...window.Jwsim3D.tcpDrawn("R1"), performance.now(), Number(window.jwsimTest.scene.snapshot()?.t_ms ?? 0)]);
+          if (pts.length < 240) requestAnimationFrame(f);
+          else res(pts.slice(1).map((p, i) => ({ d: Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1], p[2] - pts[i][2]), dt: (p[3] - pts[i][3]) / 1000, snap: p[4] })));
         };
         requestAnimationFrame(f);
       }),
   );
-  const moving = steps.filter((d) => d > 1e-4).sort((a, b) => a - b);
-  const med = moving[Math.floor(moving.length / 2)] ?? 0;
-  const max = moving.at(-1) ?? 0;
-  const back = steps.filter((d) => d < 1e-6).length;
-  criteria.SMOOTH = { ok: moving.length > 20 && max < 4 * med + 0.004, med: +med.toFixed(4), max: +max.toFixed(4), quietos: back, cuadros: steps.length };
+  // Velocidad de cada cuadro (m/s de pantalla): no depende de cuánto tardó el cuadro.
+  const v = steps.map((q) => q.d / Math.max(1e-3, q.dt));
+  const spikes = [];
+  v.forEach((x, i) => {
+    if (i > 0 && i < v.length - 1 && steps[i].d > 0.03 && x > 2.5 * Math.max(v[i - 1], v[i + 1])) spikes.push({ i, v: +x.toFixed(2), antes: +v[i - 1].toFixed(2), despues: +v[i + 1].toFixed(2), dt: +steps[i].dt.toFixed(3), snap: steps[i].snap });
+  });
+  const moving = steps.filter((q) => q.d > 1e-4);
+  if (spikes.length) {
+    const dbg = await t(() => window.__robotDbg);
+    writeFileSync(join(OUT, "smooth-debug.json"), JSON.stringify({ spikes, dbg }, null, 0));
+  }
+  criteria.SMOOTH = { ok: moving.length > 40 && spikes.length === 0, brincos: spikes, enMovimiento: moving.length, cuadros: steps.length, vMax: +Math.max(...v).toFixed(2) };
   log(`SMOOTH ${JSON.stringify(criteria.SMOOTH)}`);
   await cam(-2.2, 2.2, 4.4, 1.2, 1.0, -0.2);
   await win.waitForTimeout(800);

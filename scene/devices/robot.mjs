@@ -313,6 +313,8 @@ export const kukaKr60 = {
     let tNow = 0n;
     let netDirty = false;
 
+    /** Últimos tramos (aunque ya terminaron): la vista 3D no se pierde uno corto entre dos instantáneas. */
+    const recientes = [];
     const jointsAt = (t) => {
       if (!move) return joints;
       if (t >= move.t1) return move.to;
@@ -326,6 +328,11 @@ export const kukaKr60 = {
     /** Detiene en seco (paro): congela los ejes donde estén. */
     const halt = (t) => {
       joints = jointsAt(t);
+      if (move && t < move.t1) {
+        // Paro a mitad de un tramo: el tramo registrado termina aquí.
+        recientes.push({ de: joints, a: joints, t0: Number(t) / 1e9, t1: Number(t) / 1e9 });
+        if (recientes.length > 4) recientes.shift();
+      }
       move = null;
       steps = [];
       ocupado = false;
@@ -415,6 +422,8 @@ export const kukaKr60 = {
           if (!target) return fault(t, 3);
           const dur = ptpTime(joints, target, ov);
           move = { from: joints, to: target, t0: t, t1: t + BigInt(Math.round(dur * 1e9)) };
+          recientes.push({ de: move.from, a: move.to, t0: Number(move.t0) / 1e9, t1: Number(move.t1) / 1e9 });
+          if (recientes.length > 4) recientes.shift();
           stepEnd = move.t1;
         } else if (st.grip !== undefined) {
           const f = grip(st.grip);
@@ -502,6 +511,7 @@ export const kukaKr60 = {
           powered,
           ...Object.fromEntries(j.map((v, i) => [`a${i + 1}`, { value: v, rate: rates[i] }])),
           tramo: move && t < move.t1 ? { de: move.from, a: move.to, t0: Number(move.t0) / 1e9, t1: Number(move.t1) / 1e9 } : null,
+          tramos: recientes.slice(),
           x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z),
           pinza, conCaja, enToma, enPallet, salidas, soltadas, ciclos, tomadas, conSensor,
           palletLleno: enPallet >= nf * nc * nl,

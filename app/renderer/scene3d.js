@@ -425,7 +425,8 @@ function buildFeederPusher(p, spec) {
   const cy = DECK_Y + H / 2;
   const rear = 0.04;
   const plate0 = mx - len / 2 - 0.012; // cara de la placa con el vástago adentro
-  const bodyL = plate0 - 0.08 - rear;
+  // Bloque empujador del largo de la caja: al salir sostiene la pila.
+  const bodyL = plate0 - len - 0.06 - rear;
   const alu = mat(0xc9ced5, { metalness: 0.3, roughness: 0.45 });
   const body = cyl(0.04, bodyL, alu, 24);
   body.rotation.z = Math.PI / 2;
@@ -442,14 +443,14 @@ function buildFeederPusher(p, spec) {
   const rod = cyl(0.012, 1, mat(0xf2f4f6, { metalness: 0.45, roughness: 0.15 }), 16);
   rod.rotation.z = Math.PI / 2;
   g.add(rod);
-  const plate = box(0.02, H * 0.8, D * 0.8, steel);
+  const plate = box(len, H - 0.006, D * 0.92, steel);
   g.add(plate);
   const rodX0 = rear + bodyL;
   const setRod = (pos) => {
     const px = plate0 + pos * stroke;
-    plate.position.set(px - 0.01, cy, 0);
-    rod.scale.y = Math.max(0.01, px - 0.02 - rodX0);
-    rod.position.set((rodX0 + px - 0.02) / 2, cy, 0);
+    plate.position.set(px - len / 2, DECK_Y + (H - 0.006) / 2, 0);
+    rod.scale.y = Math.max(0.01, px - len - rodX0);
+    rod.position.set((rodX0 + px - len) / 2, cy, 0);
   };
   setRod(0);
   // Reed de retraído (atrás) y extendido (adelante) sobre la camisa.
@@ -2203,8 +2204,17 @@ function buildKukaKr60(p) {
   j5.add(j6);
   j6.add(at(cylAx(0.07, 0.03, grey, "x", 24), -0.015, 0, 0));
   // Pinza neumática: bloque y dos dedos (el TCP queda 230 mm bajo la brida).
-  j6.add(at(box(0.12, 0.2, 0.14, grey), 0.06, 0, 0));
-  const fingers = [-1, 1].map((sgn) => at(box(0.11, 0.025, 0.08, dark), 0.175, sgn * 0.09, 0));
+  // Pinza de dos mordazas paralelas para la caja de 300 mm: cuerpo en la
+  // brida, guía transversal y dos mordazas que bajan por los costados de la
+  // caja (la caja cuelga con su cara superior en el TCP).
+  j6.add(at(box(0.12, 0.16, 0.14, grey), 0.06, 0, 0));
+  j6.add(at(box(0.05, 0.52, 0.09, grey), 0.145, 0, 0));
+  const fingers = [-1, 1].map(() => {
+    const f = new THREE.Group();
+    f.add(at(box(0.05, 0.06, 0.11, dark), 0.175, 0, 0)); // carro sobre la guía
+    f.add(at(box(0.2, 0.02, 0.1, dark), 0.29, 0, 0)); // mordaza: de 190 a 390 mm de la brida
+    return f;
+  });
   j6.add(...fingers);
   // Caja en la pinza: la misma caja de cartón de la cinta (300 mm de largo,
   // alto = «Alto de la caja»). Cuelga bajo el TCP y gira con la pinza.
@@ -2254,19 +2264,21 @@ function buildKukaKr60(p) {
   krTag.position.set(0, 1.35, 0);
   kr.add(krTag);
   let geom = "";
-  // Reloj propio de la vista: avanza con el reloj de pared (a la velocidad de
-  // la simulación) y se corrige suave hacia el tiempo de cada instantánea, sin
-  // ir hacia atrás. Así el robot no salta cuando llega una instantánea.
+  // Reloj propio de la vista. Avanza con el reloj de pared (a la velocidad
+  // de la simulación) y se corrige con suavidad (cambia su ritmo, no salta)
+  // hacia el tiempo de las instantáneas. El robot se dibuja RETRASO segundos
+  // atrás con el historial de tramos: así un tramo que llega tarde ya está en
+  // la lista cuando se dibuja su comienzo y la pose nunca brinca.
+  const RETRASO = 0.3;
   let clk = null;
   let wall0 = 0;
+  let rPrev = -Infinity;
   const clockAt = (target, running) => {
     const w = performance.now();
-    if (clk === null || !running || Math.abs(target - clk) > 0.4) clk = target;
-    else {
-      const next = clk + ((w - wall0) / 1000) * (V.simRate || 1);
-      clk = Math.max(clk, next + (target - next) * 0.12);
-    }
+    const dw = Math.min(0.25, (w - wall0) / 1000);
     wall0 = w;
+    if (clk === null || !running || Math.abs(target - clk) > 1.0) clk = target;
+    else clk += Math.max(0, dw * (V.simRate || 1) + (target - clk) * Math.min(1, dw * 2));
     return clk;
   };
   const RAMPA = 0.2;
@@ -2278,19 +2290,91 @@ function buildKukaKr60(p) {
     if (u > 1 - f) return 1 - (v * (1 - u) * (1 - u)) / (2 * f);
     return v * (u - f / 2);
   };
-  const update = (o, dt = 0, simNow = null, running = false) => {
-    const tr = o.tramo;
-    const now = simNow == null ? null : clockAt(simNow, running);
-    const a = (k) => {
-      // Con el tramo en curso, la pose sale del mismo perfil que usa el modelo.
-      if (tr && now != null) {
-        const i = Number(k.slice(1)) - 1;
-        const k2 = perfil((now - tr.t0) / Math.max(1e-6, tr.t1 - tr.t0));
-        return tr.de[i] + (tr.a[i] - tr.de[i]) * k2;
+  /** Historial: tramos { de, a, t0, t1 } y poses quietas { t, pose } en orden de tiempo. */
+  let hist = [];
+  const poseOf = (o) => [1, 2, 3, 4, 5, 6].map((i) => {
+    const v = o[`a${i}`];
+    return v && typeof v === "object" ? Number(v.value ?? 0) : Number(v ?? 0);
+  });
+  const record = (o, tSnap) => {
+    const trs = [...(o.tramos ?? []), ...(o.tramo ? [o.tramo] : [])];
+    for (const tr of trs) {
+      if (hist.some((h) => h.t0 === tr.t0 && h.t1 === tr.t1)) continue;
+      // Un tramo nuevo manda sobre las poses quietas anotadas después de su inicio.
+      hist = hist.filter((h) => h.t0 !== undefined || h.t < tr.t0);
+      // Un paro (tramo de largo cero) corta el tramo que estaba en curso.
+      for (const h of hist) if (h.t0 !== undefined && h.t0 < tr.t0 && h.t1 > tr.t0 && tr.t1 === tr.t0) h.cut = tr.t0;
+      hist.push({ de: tr.de, a: tr.a, t0: tr.t0, t1: tr.t1 });
+    }
+    if (!o.tramo) {
+      const last = hist.at(-1);
+      const pose = poseOf(o);
+      if (!last || last.t0 !== undefined || pose.some((v, i) => Math.abs(v - last.pose[i]) > 1e-6)) {
+        // Quieta: rige desde el final del último tramo (si lo hubo), no desde la instantánea.
+        const tEnd = last?.t1 !== undefined && last.t1 <= tSnap ? last.t1 : tSnap;
+        hist.push({ t: tEnd, pose });
       }
-      const v = o[k];
-      return v && typeof v === "object" ? Number(v.value ?? 0) : Number(v ?? 0);
-    };
+    }
+    hist.sort((p, q) => (p.t0 ?? p.t) - (q.t0 ?? q.t));
+    if (hist.length > 24) hist = hist.slice(-24);
+  };
+  const poseAt = (t) => {
+    let pose = null;
+    for (const h of hist) {
+      if (h.t0 !== undefined) {
+        if (t < h.t0) return pose ?? h.de;
+        if (t <= h.t1 && (h.cut === undefined || t < h.cut)) {
+          const k = perfil((t - h.t0) / Math.max(1e-6, h.t1 - h.t0));
+          return h.de.map((v, i) => v + (h.a[i] - v) * k);
+        }
+        if (h.cut === undefined) pose = h.a;
+      } else {
+        if (t < h.t) return pose ?? h.pose;
+        pose = h.pose;
+      }
+    }
+    return pose;
+  };
+  // Estados que cambian de golpe (caja en la pinza, pinza, cajas en el
+  // pallet): se muestran con el mismo retraso que el brazo, para que la caja
+  // pase a la pinza cuando la pinza dibujada llega a ella.
+  const late = {};
+  const lateOf = (k, v, tSnap, rT) => {
+    const L = (late[k] ??= { v, prev: v, t: -Infinity });
+    if (v !== L.v) {
+      L.prev = L.v;
+      L.v = v;
+      L.t = tSnap;
+    }
+    return rT === null || rT >= L.t ? L.v : L.prev;
+  };
+  const update = (o, dt = 0, simNow = null, running = false) => {
+    let J = null;
+    let rTs = null;
+    if (simNow != null) {
+      const tSnap = Number(V.snap?.t_ms ?? 0) / 1000;
+      if (!running || tSnap < (hist.at(-1)?.t0 ?? hist.at(-1)?.t ?? -Infinity) - 1) {
+        hist = [];
+        rPrev = -Infinity;
+      }
+      record(o, tSnap);
+      const now = clockAt(simNow, running);
+      const rT = running ? Math.max(rPrev, now - RETRASO) : tSnap;
+      if (window.__robotDbg) window.__robotDbg.push([+performance.now().toFixed(0), +simNow.toFixed(3), +now.toFixed(3), +rT.toFixed(3), +tSnap.toFixed(3), hist.length, o.tramo ? 1 : 0]);
+      rPrev = rT;
+      J = running ? poseAt(rT) : null;
+      rTs = running ? rT : null;
+      o = {
+        ...o,
+        conCaja: lateOf("conCaja", !!o.conCaja, tSnap, rTs),
+        pinza: lateOf("pinza", !!o.pinza, tSnap, rTs),
+        enPallet: lateOf("enPallet", Number(o.enPallet ?? 0), tSnap, rTs),
+        // La caja que ya salió de la cinta pero que la pinza dibujada aún no alcanzó.
+        fantasma: !!o.conCaja && !lateOf("conCaja", !!o.conCaja, tSnap, rTs),
+      };
+    }
+    const pose = J ?? poseOf(o);
+    const a = (k) => pose[Number(k.slice(1)) - 1];
     const R = Math.PI / 180;
     j1.rotation.z = -a("a1") * R;
     j2.rotation.y = a("a2") * R;
@@ -2307,7 +2391,13 @@ function buildKukaKr60(p) {
       held.rotation.y = toolYaw() - yaw0;
     } else yaw0 = null;
     held.visible = !!o.conCaja;
-    for (const [i, f] of fingers.entries()) f.position.y = (i ? 1 : -1) * (o.pinza ? 0.075 : 0.09);
+    // Abierta: 200 mm por lado; cerrada: aprieta la caja (150 mm + mordaza) o, sin caja, se cierra del todo.
+    const half = o.pinza ? (o.conCaja ? 0.15 + 0.011 : 0.05) : 0.2;
+    // Las mordazas se mueven en ~0,2 s (cilindro de la pinza), no de golpe.
+    for (const [i, f] of fingers.entries()) {
+      const goal = (i ? 1 : -1) * half;
+      f.position.y += simNow == null ? goal - f.position.y : (goal - f.position.y) * 0.35;
+    }
     screen.material.emissive.setHex(o.emergencia ? 0x5a0d0d : 0x0b2236);
     // Geometría de la celda (cambia solo con los parámetros).
     const key = JSON.stringify([o.toma, o.pallet, o.slots?.length, o.caja, !!o.conSensor]);
@@ -2352,7 +2442,7 @@ function buildKukaKr60(p) {
         stacked.push(b);
       }
     }
-    waiting.visible = !o.conSensor && Number(o.enToma ?? 0) > 0;
+    waiting.visible = (!o.conSensor && Number(o.enToma ?? 0) > 0) || !!o.fantasma;
     stacked.forEach((b, i) => (b.visible = i < Number(o.enPallet ?? 0)));
   };
   update({ a1: 0, a2: -90, a3: 90, a4: 0, a5: 0, a6: 0 });
@@ -5943,10 +6033,17 @@ window.Jwsim3D = {
   },
   onSnapshot(snap) {
     const wall = performance.now();
-    if (V.snap && snap && V.snapWall) {
-      const dSim = (snap.t_ms - V.snap.t_ms) / 1000;
-      const dWall = (wall - V.snapWall) / 1000;
-      if (dWall > 0 && dSim >= 0) V.simRate = 0.7 * V.simRate + 0.3 * Math.min(100, dSim / dWall);
+    // Ritmo de la simulación (s simulados por s de pared), medido sobre
+    // ventanas de al menos 0,3 s: dos instantáneas casi juntas daban un
+    // cociente enorme y la extrapolación (cintas, robot) pegaba saltos.
+    if (snap) {
+      const w0 = V.rateWin;
+      if (!w0 || snap.t_ms < w0.t) V.rateWin = { wall, t: snap.t_ms };
+      else if (wall - w0.wall >= 300) {
+        const r = (snap.t_ms - w0.t) / (wall - w0.wall);
+        V.simRate = 0.6 * V.simRate + 0.4 * Math.max(0, Math.min(100, r));
+        V.rateWin = { wall, t: snap.t_ms };
+      }
     }
     V.snap = snap;
     V.snapWall = wall;
