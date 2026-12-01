@@ -1576,6 +1576,12 @@ function setupPicking(canvas) {
     if (!V.walking) setHighlight(null);
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (V.folioOpen) {
+      tip.hidden = true;
+      if (!V.walking) setHighlight(null);
+      canvas.style.cursor = "";
+      return;
+    }
     if (e.buttons) {
       tip.hidden = true;
       return;
@@ -1615,9 +1621,24 @@ function setupPicking(canvas) {
     canvas.style.cursor = folioHit(e) || t || ph?.door || ph?.folio || (running && ph) ? "pointer" : "";
   });
   canvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (!V.folioOpen) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    { capture: true, passive: false },
+  );
+  canvas.addEventListener(
     "pointerdown",
     (e) => {
       tip.hidden = true;
+      if (V.folioOpen) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openFolio(false);
+        return;
+      }
       const Sc = window.JwsimScene;
       if (e.button !== 0) return;
       const t = termHit(e);
