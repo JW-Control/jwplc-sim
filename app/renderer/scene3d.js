@@ -2651,6 +2651,7 @@ function buildKukaKr60(p) {
         conCaja: lateOf("conCaja", !!o.conCaja, tSnap, rTs),
         pinza: lateOf("pinza", !!o.pinza, tSnap, rTs),
         enPallet: lateOf("enPallet", Number(o.enPallet ?? 0), tSnap, rTs),
+        cargas: o.cargas ? JSON.parse(lateOf("cargas", JSON.stringify(o.cargas), tSnap, rTs)) : undefined,
         // El aviso de colisión sale cuando la pinza dibujada llega al obstáculo.
         choque: lateOf("choque", Number(o.falla) === 7, tSnap, rTs),
         // La caja que ya salió de la cinta pero que la pinza dibujada aún no alcanzó.
@@ -2725,7 +2726,9 @@ function buildKukaKr60(p) {
       }
     }
     // Geometría de la celda (cambia solo con los parámetros).
-    const key = JSON.stringify([o.toma, o.pallet, o.slots?.length, o.caja, !!o.conSensor]);
+    // Pallets: los de «pallets» (uno o más) o, en instantáneas anteriores, el único de pallet/slots.
+    const pallets = o.pallets ?? (o.pallet ? [{ centro: o.pallet, slots: o.slots ?? [] }] : []);
+    const key = JSON.stringify([o.toma, pallets.map((q) => [q.centro, q.slots.length]), o.caja, !!o.conSensor]);
     if (o.toma && key !== geom) {
       geom = key;
       stand.clear();
@@ -2749,26 +2752,31 @@ function buildKukaKr60(p) {
       waiting.position.set(pt.x, top + hb / 2, pt.z);
       palletG.clear();
       stacked.length = 0;
-      const pp = w2r(o.pallet);
-      const deck = box(1.2, 0.04, 1.0, wood);
-      deck.position.set(pp.x, pp.y - 0.02, pp.z);
-      palletG.add(deck);
-      for (const dz of [-0.4, 0, 0.4]) {
-        const blk = box(1.2, Math.max(0.02, pp.y - 0.04), 0.1, wood);
-        blk.position.set(pp.x, (pp.y - 0.04) / 2, pp.z + dz);
-        palletG.add(blk);
-      }
-      for (const s of o.slots ?? []) {
-        const q = w2r(s);
-        const b = boxOf(hb);
-        b.position.set(q.x, q.y - hb / 2, q.z);
-        b.visible = false;
-        palletG.add(b);
-        stacked.push(b);
+      for (const q of pallets) {
+        const pp = w2r(q.centro);
+        const deck = box(1.2, 0.04, 1.0, wood);
+        deck.position.set(pp.x, pp.y - 0.02, pp.z);
+        palletG.add(deck);
+        for (const dz of [-0.4, 0, 0.4]) {
+          const blk = box(1.2, Math.max(0.02, pp.y - 0.04), 0.1, wood);
+          blk.position.set(pp.x, (pp.y - 0.04) / 2, pp.z + dz);
+          palletG.add(blk);
+        }
+        const cajas = [];
+        for (const s of q.slots) {
+          const qq = w2r(s);
+          const b = boxOf(hb);
+          b.position.set(qq.x, qq.y - hb / 2, qq.z);
+          b.visible = false;
+          palletG.add(b);
+          cajas.push(b);
+        }
+        stacked.push(cajas);
       }
     }
     waiting.visible = (!o.conSensor && Number(o.enToma ?? 0) > 0) || !!o.fantasma;
-    stacked.forEach((b, i) => (b.visible = i < Number(o.enPallet ?? 0)));
+    const cargas = o.cargas ?? [Number(o.enPallet ?? 0)];
+    stacked.forEach((cajas, k) => cajas.forEach((b, i) => (b.visible = i < Number(cargas[k] ?? 0))));
   };
   update({ a1: 0, a2: -90, a3: 90, a4: 0, a5: 0, a6: 0 });
   return { group: g, update, tcp, rf, size: [BX + 2.4, 3.2], tomaX: BX + num0(p.tomaY, -1500) / 1000 };

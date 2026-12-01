@@ -236,6 +236,72 @@ test("Colisión: en la toma contra el tope, con giro 90 las mordazas no lo tocan
   assert.deepEqual(parseZonas("1 2 3; x"), [], "zonas mal escritas se ignoran");
 });
 
+test("Colisión: al acusar, el robot sube 300 mm, vuelve a HOME sin volver a chocar y da JW_FIN", () => {
+  const c = cell({ obstaculos: "1100 1300 200 400 300 520" });
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  c.io("JW_DESTINO", "{X 1200, Y 300, Z 600, A 0}", ms(11));
+  c.io("JW_MOVER", "TRUE", ms(12));
+  c.s.advanceTo(ms(6000));
+  assert.equal(c.s.output("R1", "falla"), 7);
+  const z0 = Number(c.s.output("R1", "z"));
+  c.s.act("R1", "acusar", true, ms(6100));
+  c.s.act("R1", "acusar", false, ms(6200));
+  c.s.advanceTo(ms(6300));
+  assert.equal(c.s.output("R1", "falla"), 0, "Acusar la borra");
+  assert.equal(c.io("JW_OCUPADO", undefined, ms(6300)).value, "TRUE", "se retira: ocupado");
+  // Primero sube en vertical: pasa por encima del obstáculo sin tocarlo.
+  let maxZ = z0;
+  for (let t = 6400; t <= 20000; t += 100) {
+    c.s.advanceTo(ms(t));
+    maxZ = Math.max(maxZ, Number(c.s.output("R1", "z")));
+    assert.equal(c.s.output("R1", "falla"), 0, `sin nueva colisión (t ${t} ms)`);
+  }
+  assert.ok(maxZ >= z0 + 299, `subió 300 mm (de ${z0} a ${maxZ})`);
+  assert.equal(c.io("$IN_HOME", undefined, ms(20000)).value, "TRUE", "termina en HOME");
+  assert.equal(c.io("JW_FIN", undefined, ms(20001)).value, "TRUE", "JW_FIN: el PLC puede seguir");
+  assert.equal(c.io("JW_OCUPADO", undefined, ms(20002)).value, "FALSE");
+});
+
+test("Dos pallets: lleno el 1, sigue en el 2; con los dos llenos falla 2 y «Cambiar pallet» repone los llenos", () => {
+  const c = cell({ filas: 1, columnas: 1, capas: 1, pallets: 2 });
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  let t = 20;
+  const ciclo = () => {
+    c.s.act("R1", "pieza", true, ms(t));
+    c.s.act("R1", "pieza", false, ms(t + 10));
+    c.s.advanceTo(ms(t + 20));
+    c.io("JW_FIN", "FALSE", ms(t + 20));
+    c.io("JW_PROG", "1", ms(t + 21));
+    c.io("JW_START", "TRUE", ms(t + 22));
+    t += 25000;
+    c.s.advanceTo(ms(t));
+  };
+  const pals = c.s.output("R1", "pallets");
+  assert.equal(pals.length, 2, "dos pallets");
+  assert.deepEqual(pals[1].centro, [-1500, 0, -350], "el 2 frente a la salida");
+  ciclo();
+  assert.deepEqual(c.s.output("R1", "cargas"), [1, 0]);
+  assert.equal(c.s.output("R1", "palletActual"), 2, "lleno el 1: pasa al 2");
+  assert.equal(c.io("JW_N_PALLET", undefined, ms(t)).value, "2");
+  assert.equal(c.s.output("R1", "falla"), 0);
+  ciclo();
+  assert.deepEqual(c.s.output("R1", "cargas"), [1, 1], "la segunda caja va al pallet 2");
+  assert.equal(c.s.output("R1", "palletLleno"), true);
+  ciclo();
+  assert.equal(c.s.output("R1", "falla"), 2, "los dos llenos: Cambiar pallet");
+  assert.equal(c.io("$IN_HOME", undefined, ms(t)).value, "TRUE", "espera en HOME");
+  c.s.act("R1", "pallet", true, ms(t + 100));
+  c.s.act("R1", "pallet", false, ms(t + 200));
+  c.s.advanceTo(ms(t + 300));
+  assert.deepEqual(c.s.output("R1", "cargas"), [0, 0], "repuestos los dos");
+  // Con un solo pallet (por defecto) no cambia nada: un pallet y su lista de lugares.
+  const uno = cell();
+  uno.s.advanceTo(ms(10));
+  assert.equal(uno.s.output("R1", "pallets").length, 1);
+});
+
 test("Cable de red suelto: el KR C4 no responde (timeout)", () => {
   const c = cell({ cable: false });
   c.s.advanceTo(ms(10));

@@ -271,6 +271,9 @@ export const kukaKr60 = {
     { id: "filas", label: "Pallet: filas", type: "number", default: 2, group: "Puntos" },
     { id: "columnas", label: "Pallet: columnas", type: "number", default: 3, group: "Puntos" },
     { id: "capas", label: "Pallet: capas", type: "number", default: 2, group: "Puntos" },
+    { id: "pallets", label: "Número de pallets", type: "number", default: 1, group: "Puntos", hint: "1 o 2. Con 2, al llenarse uno el robot sigue en el otro sin parar; solo pide «Cambiar pallet» cuando los dos están llenos" },
+    { id: "pallet2X", label: "Pallet 2 X (centro)", type: "number", default: -1500, unit: "mm", group: "Puntos" },
+    { id: "pallet2Y", label: "Pallet 2 Y (centro)", type: "number", default: 0, unit: "mm", group: "Puntos" },
     { id: "salidaX", label: "Salida X", type: "number", default: 1500, unit: "mm", group: "Puntos" },
     { id: "salidaY", label: "Salida Y", type: "number", default: 0, unit: "mm", group: "Puntos" },
     { id: "salidaZ", label: "Salida Z", type: "number", default: 480, unit: "mm", group: "Puntos" },
@@ -310,17 +313,21 @@ export const kukaKr60 = {
     const toma = { x: num(P.tomaX, 0), y: num(P.tomaY, -1500), z: num(P.tomaZ, 480), a: giro };
     const salida = { x: num(P.salidaX, 1500), y: num(P.salidaY, 0), z: num(P.salidaZ, 480), a: giro };
     const pal = { x: num(P.palletX, 0), y: num(P.palletY, 1500), z: num(P.palletZ, -350) };
+    // Pallets: el 1 en «Pallet X/Y/Z»; el 2 (opcional) en «Pallet 2 X/Y», a la misma altura.
+    const pals = [pal, ...(Math.round(num(P.pallets, 1)) >= 2 ? [{ x: num(P.pallet2X, -1500), y: num(P.pallet2Y, 0), z: pal.z }] : [])];
     const nf = Math.max(1, Math.round(num(P.filas, 2)));
     const nc = Math.max(1, Math.round(num(P.columnas, 3)));
     const nl = Math.max(1, Math.round(num(P.capas, 2)));
     const pitch = Math.max(box, 300) + 60; // huella de la caja: 300 mm
-    /** Lugar n del pallet (cara superior de la caja ya puesta). */
-    const slot = (n) => {
+    /** Lugar n del pallet k (cara superior de la caja ya puesta). */
+    const slot = (n, k = actual) => {
+      const pk = pals[k] ?? pal;
       const capa = Math.floor(n / (nf * nc));
-      const k = n % (nf * nc);
-      const f = Math.floor(k / nc), c = k % nc;
-      return { x: pal.x + (f - (nf - 1) / 2) * pitch, y: pal.y + (c - (nc - 1) / 2) * pitch, z: pal.z + (capa + 1) * box, a: giro };
+      const i = n % (nf * nc);
+      const f = Math.floor(i / nc), c = i % nc;
+      return { x: pk.x + (f - (nf - 1) / 2) * pitch, y: pk.y + (c - (nc - 1) / 2) * pitch, z: pk.z + (capa + 1) * box, a: giro };
     };
+    const cap = nf * nc * nl;
     const up = (p, dz = 300) => ({ ...p, z: p.z + dz });
     const zonas = parseZonas(P.obstaculos);
     let chk = 0n; // hasta dónde se revisó el tramo en curso
@@ -351,7 +358,22 @@ export const kukaKr60 = {
     let stepEnd = 0n;
     let prog = 0; // programa en curso (0 = ninguno)
     let ocupado = false, fin = false, enPos = false, pinza = false, conCaja = false;
-    let enToma = 0, enPallet = 0, salidas = 0, soltadas = 0, ciclos = 0, tomadas = 0;
+    let enToma = 0, salidas = 0, soltadas = 0, ciclos = 0, tomadas = 0;
+    // Cajas en cada pallet y el pallet en uso.
+    const cargas = pals.map(() => 0);
+    let actual = 0;
+    /** Pasa al siguiente pallet con lugar (si el actual se llenó); false si todos están llenos. */
+    const palletLibre = () => {
+      for (let i = 0; i < pals.length; i++) {
+        const k = (actual + i) % pals.length;
+        if (cargas[k] < cap) {
+          actual = k;
+          return true;
+        }
+      }
+      return false;
+    };
+    let recuperando = false; // tras acusar una colisión: sube y vuelve a HOME (sin revisar choques)
     const conSensor = !!P.sensor;
     /** @type {number | null} */
     let lastIn = null;
@@ -391,6 +413,22 @@ export const kukaKr60 = {
       steps = [];
       ocupado = false;
       prog = 0;
+      recuperando = false;
+    };
+    /**
+     * Tras acusar una colisión: sube en vertical 300 mm desde donde frenó y
+     * vuelve a HOME (como un programa de reposo, que termina con JW_FIN). Así
+     * el PLC que esperaba el fin del programa cortado puede seguir.
+     */
+    const recuperar = (t) => {
+      const p = forward(joints);
+      const arriba = inverse(up(p));
+      steps = [...(arriba ? [{ to: arriba }] : []), { to: HOME }];
+      prog = 3;
+      ocupado = true;
+      fin = false;
+      stepEnd = t;
+      recuperando = true;
     };
     const fault = (t, code) => {
       falla = code;
@@ -410,7 +448,10 @@ export const kukaKr60 = {
         pinza = false;
         if (!conCaja) return;
         conCaja = false;
-        if (enPallet < nf * nc * nl && near(p, slot(enPallet), 40)) enPallet++;
+        if (cargas[actual] < cap && near(p, slot(cargas[actual]), 40)) {
+          cargas[actual]++;
+          if (cargas[actual] >= cap) palletLibre(); // lleno: el siguiente ciclo va al otro pallet
+        }
         else if (near(p, salida, 60)) salidas++;
         else if (near(p, toma, 40)) enToma++;
         else {
@@ -424,8 +465,8 @@ export const kukaKr60 = {
     const program = (n) => {
       if (n === 3) return [{ to: HOME }];
       if (n !== 1 && n !== 2) return null;
-      const dest = n === 1 ? slot(enPallet) : salida;
-      if (n === 1 && enPallet >= nf * nc * nl) return "lleno";
+      if (n === 1 && !palletLibre()) return "lleno";
+      const dest = n === 1 ? slot(cargas[actual]) : salida;
       return [
         { to: up(toma) }, { wait: "caja" }, { to: toma }, { grip: true }, { dwell: 0.3 }, { to: up(toma) },
         { to: up(dest) }, { to: dest }, { grip: false }, { dwell: 0.3 }, { to: up(dest) }, { to: HOME },
@@ -459,9 +500,10 @@ export const kukaKr60 = {
             if (prog) {
               fin = true;
               finPulse = true;
-              ciclos++;
+              if (!recuperando) ciclos++;
             }
             prog = 0;
+            recuperando = false;
           }
           return;
         }
@@ -499,7 +541,7 @@ export const kukaKr60 = {
           case "JW_PINZA": V.JW_PINZA = !!v; pend.pinza = !!v; return krlText(V.JW_PINZA);
           case "JW_ACUSAR": if (v) pend.acusar = true; return "FALSE";
           case "JW_FIN": fin = !!v; return krlText(fin);
-          case "JW_PALLET": enPallet = Math.max(0, Math.round(num(v, 0))); return krlText(enPallet);
+          case "JW_PALLET": cargas[actual] = Math.max(0, Math.round(num(v, 0))); return krlText(cargas[actual]);
           case "$OV_PRO": ov = Math.max(1, Math.min(100, num(v, 30))) / 100; return krlText(Math.round(ov * 100));
           case "JW_DESTINO": {
             if (typeof v !== "object") return null;
@@ -521,7 +563,8 @@ export const kukaKr60 = {
         case "JW_EN_POS": return krlText(enPos);
         case "JW_FALLA": return krlText(falla);
         case "JW_TOMA": return krlText(enToma > 0);
-        case "JW_PALLET": return krlText(enPallet);
+        case "JW_PALLET": return krlText(cargas[actual]);
+        case "JW_N_PALLET": return krlText(actual + 1);
         case "JW_CICLOS": return krlText(ciclos);
         case "JW_DESTINO": return pos6({ ...destino, b: 90, c: 0 });
         case "$OV_PRO": return krlText(Math.round(ov * 100));
@@ -567,15 +610,18 @@ export const kukaKr60 = {
           tramo: move && t < move.t1 ? { de: move.from, a: move.to, t0: Number(move.t0) / 1e9, t1: Number(move.t1) / 1e9 } : null,
           tramos: recientes.slice(),
           x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z),
-          pinza, conCaja, enToma, enPallet, salidas, soltadas, ciclos, tomadas, conSensor,
-          palletLleno: enPallet >= nf * nc * nl,
+          pinza, conCaja, enToma, enPallet: cargas[actual], salidas, soltadas, ciclos, tomadas, conSensor,
+          palletLleno: cargas.every((n) => n >= cap),
+          cargas: cargas.slice(), palletActual: actual + 1,
           ocupado: ocupado || !!move, fin, enPos, falla, fallaTxt: FALLAS[falla] ?? "",
           programa: prog, accionamientos: drives, celda, enReposo: home,
           emergencia: falla === 4,
           modo: ext ? "EXT" : "AUT", ov: Math.round(ov * 100),
           // Geometría para la vista 3D.
           toma: [toma.x, toma.y, toma.z], salida: [salida.x, salida.y, salida.z], pallet: [pal.x, pal.y, pal.z],
-          slots: Array.from({ length: nf * nc * nl }, (_, i) => { const s = slot(i); return [s.x, s.y, s.z]; }),
+          slots: Array.from({ length: cap }, (_, i) => { const s = slot(i, 0); return [s.x, s.y, s.z]; }),
+          // Todos los pallets: centro y lugares (la vista 3D los dibuja con sus cajas).
+          pallets: pals.map((q, k) => ({ centro: [q.x, q.y, q.z], slots: Array.from({ length: cap }, (_, i) => { const s = slot(i, k); return [s.x, s.y, s.z]; }) })),
           caja: box,
           zonas: zonas.map((z) => [z.x0, z.x1, z.y0, z.y1, z.z0, z.z1]),
           zonaChoque: falla === 7 ? zonaChoque : -1,
@@ -601,11 +647,16 @@ export const kukaKr60 = {
         if (conSensor) enToma = num(inp.values.sensor, 0) > 0 || inp.values.sensor === true ? 1 : 0;
         if (inp.actions.pieza && !prevIn.__pieza) enToma++;
         prevIn.__pieza = !!inp.actions.pieza;
-        if (inp.actions.pallet && !prevIn.__pallet) enPallet = 0;
+        if (inp.actions.pallet && !prevIn.__pallet) {
+          // Cambiar pallet: se reponen los llenos; si ninguno lo está, se vacía el que está en uso.
+          const llenos = cargas.map((n, k) => (n >= cap ? k : -1)).filter((k) => k >= 0);
+          for (const k of llenos.length ? llenos : [actual]) cargas[k] = 0;
+          palletLibre();
+        }
         prevIn.__pallet = !!inp.actions.pallet;
 
         // Detección de colisión: la pinza (o la caja) entró en un obstáculo durante el tramo.
-        if (move && zonas.length) {
+        if (move && zonas.length && !recuperando) {
           const desde = chk > move.t0 ? chk : move.t0;
           const hasta = t < move.t1 ? t : move.t1;
           const hit = choque(desde, hasta);
@@ -624,8 +675,10 @@ export const kukaKr60 = {
         prevIn.__acusar = !!inp.actions.acusar;
         pend.acusar = false;
         if (acusar && !inp.actions.emergencia) {
+          const choco = falla === 7;
           falla = 0;
           if (!ext) drives = true;
+          if (choco) recuperar(t);
         }
         if (inp.actions.marcha && !prevIn.__marcha && !ext && !falla) {
           drives = true;
@@ -643,7 +696,11 @@ export const kukaKr60 = {
             drives = false;
             if (!I.MOVE_ENABLE) celda = false;
           } else if (I.DRIVES_ON && !inp.actions.emergencia) drives = true;
-          if (rise("CONF_MESS") && !inp.actions.emergencia) falla = 0;
+          if (rise("CONF_MESS") && !inp.actions.emergencia) {
+            const choco = falla === 7;
+            falla = 0;
+            if (choco) recuperar(t);
+          }
           if (rise("EXT_START") && drives && !falla) {
             celda = true;
             pgnoReq = true;
