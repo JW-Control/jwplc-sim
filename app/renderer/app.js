@@ -4462,16 +4462,44 @@ async function main() {
   } catch (err) {
     fail("no se pudieron cargar las arquitecturas", err);
   }
-  // Como Arduino IDE: arranca con un sketch nuevo (setup y loop vacíos).
-  try {
-    loadSketch(await api.newSketch());
-  } catch (err) {
-    fail("no se pudo crear el sketch nuevo", err);
-  }
+  let blankPromise = null;
+  window.ensureBlankSketch = async () => {
+    if (state.sketch) return state.sketch;
+    if (!blankPromise) {
+      blankPromise = api
+        .newSketch()
+        .then((sk) => {
+          if (!state.sketch) loadSketch(sk);
+          return sk;
+        })
+        .finally(() => {
+          blankPromise = null;
+        });
+    }
+    return blankPromise;
+  };
   const target = await api.takeOpenTarget();
-  if (target) await openFromEditor(target);
-  // Pantalla «Proyectos» (start.js), salvo si el OpenPLC Editor pidió un proyecto.
-  window.JwsimStart?.onReady({ openedFromEditor: !!target });
+  let startShown = false;
+  if (target) {
+    try {
+      await openFromEditor(target);
+    } catch (err) {
+      fail("no se pudo abrir el proyecto indicado", err);
+    }
+  } else {
+    // Pantalla «Proyectos» (start.js): si se muestra, evita crear en disco una
+    // carpeta sketch_AAAAMMDD vacía hasta que el usuario cierre Inicio en blanco.
+    startShown = !!(await window.JwsimStart?.onReady({ openedFromEditor: false }));
+  }
+  if (!startShown && !state.sketch) {
+    // Como Arduino IDE: arranca con un sketch nuevo (setup y loop vacíos).
+    try {
+      await window.ensureBlankSketch();
+    } catch (err) {
+      fail("no se pudo crear el sketch nuevo", err);
+    }
+  }
+  if (target) await window.JwsimStart?.onReady({ openedFromEditor: true });
 }
 
 main();

@@ -605,6 +605,7 @@
   function close() {
     if (st.busy) return;
     el().hidden = true;
+    if (!current()) window.ensureBlankSketch?.();
   }
 
   async function next() {
@@ -837,12 +838,17 @@
     close,
     /** app.js al terminar de arrancar: la pantalla Proyectos, salvo si vino un proyecto del editor. */
     async onReady({ openedFromEditor }) {
+      let shown = false;
       try {
-        if (!openedFromEditor && store.get(SHOW_KEY, true) && (await api.startScreen())) open("home");
+        if (!openedFromEditor && store.get(SHOW_KEY, true) && (await api.startScreen())) {
+          open("home");
+          shown = true;
+        }
       } finally {
         // Ya se decidió qué se ve primero: se muestra la ventana (theme-init.js).
         document.documentElement.classList.remove("booting");
       }
+      return shown;
     },
     state: () => ({ ...st, hidden: el().hidden }),
   };

@@ -128,11 +128,51 @@ let debug = null; // DebugSession adjunta al runner actual
 let debugAttaching = null;
 const breakpoints = new Map(); // ruta absoluta -> líneas
 let watcher = null;
+let watcherDir = null;
 let projectWatcher = null;
 let projectWatchTimer = null;
 // Contenido que la propia app escribió: un evento de fs.watch con ese mismo
 // contenido no es una edición externa.
 const ownWrites = new Map();
+// Carpetas sketch_AAAAMMDD creadas en blanco en esta sesión: si siguen vacías
+// (solo <nombre>.ino === TEMPLATE), se borran al cambiar de proyecto o salir.
+const blankDrafts = new Set();
+
+function isUntouchedBlankDraft(dir) {
+  const abs = resolve(dir);
+  if (!blankDrafts.has(abs) || !existsSync(abs)) return false;
+  try {
+    if (!statSync(abs).isDirectory()) return false;
+    const mainFile = `${basename(abs)}.ino`;
+    const entries = readdirSync(abs);
+    if (entries.length !== 1 || entries[0] !== mainFile) return false;
+    const filePath = join(abs, mainFile);
+    if (!statSync(filePath).isFile()) return false;
+    return readFileSync(filePath, "utf8") === TEMPLATE;
+  } catch {
+    return false;
+  }
+}
+
+function pruneBlankDrafts(exceptDir = null) {
+  const keep = exceptDir ? resolve(exceptDir) : null;
+  for (const dir of [...blankDrafts]) {
+    if (keep && dir === keep) continue;
+    if (!isUntouchedBlankDraft(dir)) {
+      blankDrafts.delete(dir);
+      continue;
+    }
+    if (watcherDir === dir) {
+      watcher?.close();
+      watcher = null;
+      watcherDir = null;
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      blankDrafts.delete(dir);
+    } catch {}
+  }
+}
 
 // Carpeta de trabajo: los ejemplos del package se copian aquí antes de
 // editarlos (el package fijado nunca se modifica).
@@ -161,6 +201,7 @@ function readOpenPlc(dir) {
 }
 
 function readSketch(dir) {
+  pruneBlankDrafts(dir);
   if (isOpenPlcProject(dir)) return readOpenPlc(dir);
   const name = basename(dir);
   const files = readdirSync(dir)
@@ -655,12 +696,14 @@ ipcMain.handle("sketch:openExample", (_e, srcDir) => {
 });
 
 ipcMain.handle("sketch:new", () => {
+  pruneBlankDrafts();
   const stamp = new Date().toISOString().slice(0, 10).replaceAll("-", "");
   let name = `sketch_${stamp}`;
   for (let i = 2; existsSync(join(workspaceDir(), name)); i++) name = `sketch_${stamp}_${i}`;
   const dir = join(workspaceDir(), name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${name}.ino`), TEMPLATE);
+  blankDrafts.add(resolve(dir));
   return readSketch(dir);
 });
 
@@ -701,6 +744,9 @@ ipcMain.handle("sketch:save", (_e, { dir, files }) => {
     ownWrites.set(p, f.content);
     writeFileSync(p, f.content);
   }
+  const absDir = resolve(dir);
+  const mainIno = `${basename(absDir)}.ino`;
+  if (files.length > 1 || files.some((f) => f.name !== mainIno || f.content !== TEMPLATE)) blankDrafts.delete(absDir);
   return true;
 });
 
@@ -715,6 +761,7 @@ ipcMain.handle("sketch:addFile", (_e, { dir, name }) => {
   const content = newFileContent(file);
   ownWrites.set(p, content);
   writeFileSync(p, content, { flag: "wx" });
+  blankDrafts.delete(resolve(root));
   return { name: file, path: p, content };
 });
 
@@ -753,6 +800,7 @@ ipcMain.handle("sketch:importFiles", async (_e, dir) => {
     writeFileSync(p, content, { flag: "wx" });
     added.push({ name: file, path: p, content });
   }
+  if (added.length) blankDrafts.delete(resolve(root));
   return { added, skipped };
 });
 
@@ -888,6 +936,7 @@ ipcMain.handle("project:save", async (_e, { file, project, sketchDir, simulation
   });
   const abs = resolve(target);
   if (existsSync(abs)) ownWrites.set(abs, readFileSync(abs, "utf8"));
+  blankDrafts.delete(resolve(sketchDir));
   return { file: target, project: saved };
 });
 
@@ -935,17 +984,21 @@ ipcMain.handle("project:watch", (_e, file) => {
 ipcMain.handle("watch:set", (_e, dir) => {
   watcher?.close();
   watcher = null;
+  watcherDir = null;
   if (!dir) return false;
   const pending = new Map();
+  const absDir = resolve(dir);
+  watcherDir = absDir;
   // Proyecto OpenPLC: lo que guarda el editor (project.json, pous/, devices/,
   // hmi/), en subcarpetas; nunca su salida (build/).
-  const plc = isOpenPlcProject(dir);
+  const plc = isOpenPlcProject(absDir);
   const relevant = (name) =>
     plc ? !/^build[\\/]/.test(name) && (name === "project.json" || /^(pous|devices|hmi)[\\/]/.test(name)) : isSketchFile(name);
-  watcher = watch(dir, { recursive: plc }, (_event, rawName) => {
+  watcher = watch(absDir, { recursive: plc }, (_event, rawName) => {
+    if (watcherDir !== absDir) return;
     const name = rawName && String(rawName).split(sep).join("/");
     if (!name || !relevant(name)) return;
-    const p = join(dir, name);
+    const p = join(absDir, name);
     clearTimeout(pending.get(p));
     // Los editores suelen escribir en varios pasos: se espera a que se asiente.
     pending.set(
@@ -2315,6 +2368,9 @@ app.whenReady().then(() => {
 
 app.on("window-all-closed", async () => {
   watcher?.close();
+  watcher = null;
+  watcherDir = null;
+  pruneBlankDrafts();
   await stopBuilder();
   await stopRunner();
   await stopLive();
@@ -2325,6 +2381,7 @@ app.on("window-all-closed", async () => {
 // Cerrar la ventana, Archivo ▸ Salir o app.quit(): todos pasan por will-quit.
 // El pedido sale en un proceso aparte que sigue aunque el Sim termine.
 app.on("will-quit", () => {
+  pruneBlankDrafts();
   if (!editorLinked || process.env.JWSIM_CLOSE_EDITOR === "0") return;
   editorLinked = false;
   const ed = findEditor();
