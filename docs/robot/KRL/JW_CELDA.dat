@@ -2,22 +2,30 @@
 &REL 1
 DEFDAT JW_CELDA PUBLIC
 ;---------------------------------------------------------------------
-; Puntos y datos de la celda. Los valores son los del JWPLC Sim:
+; Puntos y datos de la celda. Los valores son los de la arquitectura 05
+; del JWPLC Sim (caja de 200 mm, toma sobre la cinta contra el tope):
 ; RE-ENSENAR XP_TOMA, XP_PALLET, XP_SALIDA y XP_REF con el smartPAD
 ; (Touchup) con la pinza y la base reales antes de mover el robot.
+; Agarre a lo ancho (A 90): las mordazas bajan por las caras largas de la
+; caja, cruzadas a la cinta. A lo largo (A 0) la mordaza delantera bajaria
+; sobre el tope de la cinta: al re-ensenar XP_TOMA mantener ese giro.
 ;---------------------------------------------------------------------
-DECL E6POS XP_TOMA={X 0.0,Y -1500.0,Z 480.0,A 0.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
-DECL E6POS XP_PALLET={X -150.0,Y 1200.0,Z -110.0,A 0.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
-DECL E6POS XP_SALIDA={X 1500.0,Y 0.0,Z 480.0,A 0.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
+; Toma: cara superior de la caja parada contra el tope.
+DECL E6POS XP_TOMA={X 0.0,Y -1500.0,Z 450.0,A 90.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
+; Pallet: cara superior de la primera caja (fila 1, columna 1, capa 1).
+DECL E6POS XP_PALLET={X -140.0,Y 1180.0,Z -150.0,A 90.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
+DECL E6POS XP_SALIDA={X 1500.0,Y 0.0,Z 480.0,A 90.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
 ; Pose de referencia: da la orientacion (B, C) y el estado (S, T) de los
 ; puntos que manda el JWPLC en JW_DESTINO.
 DECL E6POS XP_REF={X 1200.0,Y 0.0,Z 900.0,A 0.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
 DECL INT JW_FILAS=2           ; pallet: filas (en X)
 DECL INT JW_COLUMNAS=3        ; pallet: columnas (en Y)
 DECL INT JW_CAPAS=2           ; pallet: capas
-DECL REAL JW_PASO=300.0       ; mm entre cajas
-DECL REAL JW_ALTO=240.0       ; mm de alto de la caja
+DECL REAL JW_PASO_FILA=280.0  ; mm entre filas (en X): ancho de la caja + 80 mm para las mordazas abiertas
+DECL REAL JW_PASO_COL=320.0   ; mm entre columnas (en Y): largo de la caja (300) + 20 mm de juego
+DECL REAL JW_ALTO=200.0       ; mm de alto de la caja
 DECL REAL JW_SUBIR=300.0      ; mm de acercamiento sobre cada punto
+DECL REAL JW_SUBIR_TOMA=500.0 ; mm sobre la toma (max(500, alto de la caja + 300)): pasa alto sobre la fila de cajas
 DECL INT JW_IN_CAJA=2         ; entrada del sensor de caja en la toma
 DECL INT JW_OUT_PINZA=1       ; salida de la electrovalvula de la pinza
 ENDDAT

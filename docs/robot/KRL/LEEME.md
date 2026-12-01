@@ -31,7 +31,11 @@ real con controlador KR C4 (probado en el Sim con el KR 60-3).
 5. **Programa.** Copiar `JW_CELDA.src` y `JW_CELDA.dat` a `KRC:\R1\Program`.
    Re-enseñar con el smartPAD (Touchup) `XP_TOMA`, `XP_PALLET` (la primera
    caja de la primera capa), `XP_SALIDA` y `XP_REF`, con la herramienta y la
-   base reales. Revisar `JW_IN_CAJA` (sensor de caja) y `JW_OUT_PINZA`
+   base reales. Mantener el **agarre a lo ancho** (A 90 en los valores del
+   Sim): las mordazas bajan por las caras largas de la caja, cruzadas a la
+   cinta. A lo largo, la mordaza delantera bajaría sobre el tope. Revisar
+   también `JW_PASO_FILA`, `JW_PASO_COL` y `JW_ALTO` con el pallet y la caja
+   reales: entre filas hace falta lugar para las mordazas abiertas. Revisar `JW_IN_CAJA` (sensor de caja) y `JW_OUT_PINZA`
    (electroválvula de la pinza).
 6. **Probar en T1** (velocidad reducida, pulsador de hombre muerto), luego
    en AUT con el programa seleccionado y en marcha.
@@ -42,6 +46,26 @@ real con controlador KR C4 (probado en el Sim con el KR 60-3).
   son los mismos que corren en el Sim. Con `robot.leer("$AXIS_ACT")` o
   `robot.leer("$POS_ACT")` se ve la posición del robot sin moverlo: es la
   primera prueba recomendada.
+
+## Cómo se comporta la celda
+
+- **Pallet lleno.** Cada ciclo termina en HOME. Con `JW_PALLET` igual a
+  filas × columnas × capas, el siguiente `JW_PROG = 1` no mueve el robot:
+  queda en reposo con `JW_FALLA = 2`. Se cambia el pallet, se escribe
+  `JW_PALLET = 0` y se acusa (`JW_ACUSAR`, en el sketch con S1).
+- **Después de una colisión.** En el KR C4 la detección de colisión es un
+  paro del sistema (`$STOPMESS`), no una variable `JW_*`. Se acusa en el
+  smartPAD, se cancela el programa y se vuelve a seleccionar y arrancar
+  `JW_CELDA`. Al arrancar fuera de reposo, el robot primero sube `JW_SUBIR`
+  en vertical (`LIN_REL`), luego va a HOME y da `JW_FIN`, así el JWPLC que
+  esperaba el fin del programa cortado sigue con el ciclo. Es lo mismo que
+  hace el Sim al acusar la falla 7.
+
+- **Toma libre.** Las cajas esperan en fila, pegadas, detrás de la que se
+  toma. `JW_TOMA_LIBRE` está en FALSE desde que la pinza baja a la toma
+  hasta que la caja subió `JW_SUBIR_TOMA` (500 mm). Mientras tanto el JWPLC
+  no mueve la cinta: si no, la caja siguiente chocaría con la que se está
+  levantando.
 
 ## Seguridad
 
@@ -55,4 +79,6 @@ seguridad del KR C4; el JWPLC nunca reemplaza ese circuito.
 Estos archivos se probaron en el Sim, no en un KR C4. Antes de usarlos en la
 UPC: la versión de KSS, si el proxy ya está instalado, la IP de la KLI, la
 configuración de herramienta y base, los estados S y T de los puntos (se
-corrigen al re-enseñarlos) y que `INVERSE()` esté disponible (KSS 8.x).
+corrigen al re-enseñarlos), que `INVERSE()` esté disponible (KSS 8.x) y,
+en T1, que la salida segura del arranque (`PTP $POS_ACT` y `LIN_REL` en la
+base) suba en vertical con la base real.

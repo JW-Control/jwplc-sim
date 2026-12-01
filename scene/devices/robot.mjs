@@ -249,7 +249,7 @@ export const kukaKr60 = {
   name: "Robot KUKA KR 60-3 con KR C4",
   category: "Robótica",
   description:
-    "Robot industrial de 6 ejes KUKA KR 60-3 (60 kg, alcance 2033 mm, rangos y velocidades de la ficha) con su controlador KR C4 y pinza. Toma las cajas que caen al final de una cinta («Recibe de», p. ej. C1) y las paletiza o las deja en la salida (otra cinta recibe de R1). Se manda por Ethernet con KUKAVARPROXY (TCP 7000 en su IP): JW_PROG (1 paletizar, 2 dejar en la salida, 3 reposo) y JW_START; responde JW_OCUPADO, JW_FIN y JW_FALLA. Punto a punto: JW_DESTINO = {X, Y, Z, A} en mm y JW_MOVER; responde JW_EN_POS; JW_PINZA abre y cierra. Se leen también $AXIS_ACT, $POS_ACT, $IN_HOME, $PRO_ACT y se escribe $OV_PRO (velocidad %). O por E/S de 24 V en Automático externo ($MOVE_ENABLE, $DRIVES_OFF, $DRIVES_ON, $CONF_MESS, $EXT_START, PGNO_VALID, PGNO1-3; salidas $RC_RDY1 … APPL_RUN y FIN en DOC).",
+    "Robot industrial de 6 ejes KUKA KR 60-3 (60 kg, alcance 2033 mm, rangos y velocidades de la ficha) con su controlador KR C4 y pinza. Toma las cajas que caen al final de una cinta («Recibe de», p. ej. C1) y las paletiza o las deja en la salida (otra cinta recibe de R1). Se manda por Ethernet con KUKAVARPROXY (TCP 7000 en su IP): JW_PROG (1 paletizar, 2 dejar en la salida, 3 reposo) y JW_START; responde JW_OCUPADO, JW_FIN y JW_FALLA, y JW_TOMA_LIBRE (la pinza salió de la toma: la cinta ya puede traer la caja siguiente). Punto a punto: JW_DESTINO = {X, Y, Z, A} en mm y JW_MOVER; responde JW_EN_POS; JW_PINZA abre y cierra. Se leen también $AXIS_ACT, $POS_ACT, $IN_HOME, $PRO_ACT y se escribe $OV_PRO (velocidad %). O por E/S de 24 V en Automático externo ($MOVE_ENABLE, $DRIVES_OFF, $DRIVES_ON, $CONF_MESS, $EXT_START, PGNO_VALID, PGNO1-3; salidas $RC_RDY1 … APPL_RUN y FIN en DOC).",
   parameters: [
     { id: "interfaz", label: "Mando desde el PLC", type: "enum", options: [ETH, EXT], default: ETH },
     { id: "ip", label: "IP del KR C4", type: "string", default: "192.168.250.30", group: "Ethernet" },
@@ -321,17 +321,29 @@ export const kukaKr60 = {
     const nf = Math.max(1, Math.round(num(P.filas, 2)));
     const nc = Math.max(1, Math.round(num(P.columnas, 3)));
     const nl = Math.max(1, Math.round(num(P.capas, 2)));
-    const pitch = Math.max(box, 300) + 60; // huella de la caja: 300 mm
+    // Paso entre cajas en el pallet. La caja mide 300 mm de largo (en Y, a lo
+    // largo de la cinta) y «box» de ancho (en X). Las mordazas cierran en X y
+    // al soltar se abren 160 mm desde el centro: entre filas queda lugar para
+    // ellas (80 mm); entre columnas basta un juego de 20 mm.
+    const LARGO = 300;
+    const pasoFila = box + 80; // en X
+    const pasoCol = LARGO + 20; // en Y
     /** Lugar n del pallet k (cara superior de la caja ya puesta). */
     const slot = (n, k = actual) => {
       const pk = pals[k] ?? pal;
       const capa = Math.floor(n / (nf * nc));
       const i = n % (nf * nc);
       const f = Math.floor(i / nc), c = i % nc;
-      return { x: pk.x + (f - (nf - 1) / 2) * pitch, y: pk.y + (c - (nc - 1) / 2) * pitch, z: pk.z + (capa + 1) * box, a: giro };
+      return { x: pk.x + (f - (nf - 1) / 2) * pasoFila, y: pk.y + (c - (nc - 1) / 2) * pasoCol, z: pk.z + (capa + 1) * box, a: giro };
     };
     const cap = nf * nc * nl;
     const up = (p, dz = 300) => ({ ...p, z: p.z + dz });
+    // En la toma el robot se acerca y se va más alto (500 mm, o el alto de la
+    // caja + 300): las cajas esperan en fila detrás de la que toma y el PTP
+    // hacia el pallet baja un poco al arrancar. Así la caja que lleva pasa
+    // con más de 200 mm sobre las de la cinta.
+    const SUBIR_TOMA = Math.max(500, box + 300);
+    const arribaToma = up(toma, SUBIR_TOMA);
     const zonas = parseZonas(P.obstaculos);
     let chk = 0n; // hasta dónde se revisó el tramo en curso
     let zonaChoque = -1; // zona tocada en la última colisión (para la vista 3D)
@@ -403,6 +415,16 @@ export const kukaKr60 = {
     const near = (p, q, tol = 30) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) <= tol;
     const tcp = () => forward(jointsAt(tNow));
     const atHome = () => !move && jointsAt(tNow).every((v, i) => Math.abs(v - HOME[i]) < 0.5);
+    /**
+     * Zona de toma libre (JW_TOMA_LIBRE), como en JW_CELDA.src: ocupada desde
+     * que la pinza empieza a bajar a la toma hasta que terminó de subir la
+     * caja. Hasta entonces la cinta no debe mover la caja siguiente: la
+     * empujaría contra la que el robot está levantando. Además, por las
+     * dudas (punto a punto, paros), la pinza no puede estar cerca de la toma
+     * y a menos de 60 mm sobre las cajas de la cinta.
+     */
+    let enZonaToma = false;
+    const tomaLibreEn = (p) => !enZonaToma && (Math.hypot(p.x - toma.x, p.y - toma.y) > 450 || p.z >= toma.z + box + 60);
 
     /** Detiene en seco (paro): congela los ejes donde estén. */
     const halt = (t) => {
@@ -426,7 +448,7 @@ export const kukaKr60 = {
     const recuperar = (t) => {
       const p = forward(joints);
       const arriba = inverse(up(p));
-      steps = [...(arriba ? [{ to: arriba }] : []), { to: HOME }];
+      steps = [...(arriba ? [{ to: arriba, zona: "sale" }] : []), { to: HOME, zona: "sale" }];
       prog = 3;
       ocupado = true;
       fin = false;
@@ -471,7 +493,7 @@ export const kukaKr60 = {
       if (n === 1 && !palletLibre()) return "lleno";
       const dest = n === 1 ? slot(cargas[actual]) : salida;
       return [
-        { to: up(toma) }, { wait: "caja" }, { to: toma }, { grip: true }, { dwell: 0.3 }, { to: up(toma) },
+        { to: arribaToma }, { wait: "caja" }, { to: toma, zona: "entra" }, { grip: true }, { dwell: 0.3 }, { to: arribaToma, zona: "sale" },
         { to: up(dest) }, { to: dest }, { grip: false }, { dwell: 0.3 }, { to: up(dest) }, { to: HOME },
       ];
     };
@@ -493,6 +515,7 @@ export const kukaKr60 = {
       for (let guard = 0; guard < 50; guard++) {
         if (move && t >= move.t1) {
           joints = move.to;
+          if (move.sale) enZonaToma = false; // terminó de subir la caja: la toma queda libre
           move = null;
         }
         if (move || t < stepEnd) return;
@@ -520,7 +543,8 @@ export const kukaKr60 = {
           const target = Array.isArray(st.to) ? st.to : inverse(st.to);
           if (!target) return fault(t, 3);
           const dur = ptpTime(joints, target, ov);
-          move = { from: joints, to: target, t0: t, t1: t + BigInt(Math.round(dur * 1e9)) };
+          move = { from: joints, to: target, t0: t, t1: t + BigInt(Math.round(dur * 1e9)), sale: st.zona === "sale" };
+          if (st.zona === "entra") enZonaToma = true;
           recientes.push({ de: move.from, a: move.to, t0: Number(move.t0) / 1e9, t1: Number(move.t1) / 1e9 });
           if (recientes.length > 4) recientes.shift();
           stepEnd = move.t1;
@@ -566,6 +590,7 @@ export const kukaKr60 = {
         case "JW_EN_POS": return krlText(enPos);
         case "JW_FALLA": return krlText(falla);
         case "JW_TOMA": return krlText(enToma > 0);
+        case "JW_TOMA_LIBRE": return krlText(tomaLibreEn(tcp()));
         case "JW_PALLET": return krlText(cargas[actual]);
         case "JW_N_PALLET": return krlText(actual + 1);
         case "JW_CICLOS": return krlText(ciclos);
@@ -614,6 +639,7 @@ export const kukaKr60 = {
           tramos: recientes.slice(),
           x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z),
           pinza, conCaja, enToma, enPallet: cargas[actual], salidas, soltadas, ciclos, tomadas, conSensor,
+          tomaLibre: tomaLibreEn(p),
           palletLleno: cargas.every((n) => n >= cap),
           cargas: cargas.slice(), palletActual: actual + 1,
           ocupado: ocupado || !!move, fin, enPos, falla, fallaTxt: FALLAS[falla] ?? "",

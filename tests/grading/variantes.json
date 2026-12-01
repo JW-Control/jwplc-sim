@@ -7,6 +7,7 @@
     { "exercise": "03-semaforo", "sketch": "e03_con_delay" },
     { "exercise": "06-estrella-triangulo", "sketch": "e06_sin_pausa" },
     { "exercise": "07-cinta-contador", "sketch": "e07_cuenta_nivel" },
-    { "exercise": "09-tolva-nivel", "sketch": "e09_sin_histeresis" }
+    { "exercise": "09-tolva-nivel", "sketch": "e09_sin_histeresis" },
+    { "exercise": "11-paletizado-robot", "sketch": "e11_sin_fallas" }
   ]
 }

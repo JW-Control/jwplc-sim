@@ -17,6 +17,8 @@
 // la caja de abajo del cargador a la cinta (solo con el vástago adentro, la
 // entrada libre y menos de 3 cajas en la cinta) y vuelve al ver B4. La cinta
 // lleva las cajas hasta el tope y se detiene cuando B2 ve una en la toma.
+// Tampoco se mueve mientras la pinza está en la toma (JW_TOMA_LIBRE en
+// FALSE): la caja siguiente chocaría con la que el robot está levantando.
 // Entonces el JWPLC escribe JW_PROG = 1 (tomar y paletizar) y JW_START; el
 // robot responde JW_OCUPADO y al terminar JW_FIN. Con el pallet lleno el
 // robot da JW_FALLA = 2: se cambia el pallet (en el robot) y S1 acusa y sigue.
@@ -50,6 +52,7 @@ RobotKuka robot;
 
 // Estado leído del robot.
 bool enLinea = false, ocupado = false, fin = false, enPos = false;
+bool tomaLibre = false;   // la pinza salió de la toma: la cinta puede avanzar
 long falla = 0, enPallet = 0;
 
 // Modo programas.
@@ -104,6 +107,7 @@ void leerRobot()
     ocupado = robot.leerBool("JW_OCUPADO");
     fin = robot.leerBool("JW_FIN");
     enPos = robot.leerBool("JW_EN_POS");
+    tomaLibre = robot.leerBool("JW_TOMA_LIBRE");
     long f = robot.leerEntero("JW_FALLA");
     if (f != falla && f != 0)
     {
@@ -228,7 +232,7 @@ void loop()
         ciclo = false;
 
     // Cargador: una caja por empuje, con el vástago adentro y la entrada libre.
-    bool cintaEnMarcha = ciclo && !cajaEnToma && !falla;
+    bool cintaEnMarcha = ciclo && !cajaEnToma && !falla && tomaLibre;
     if (!empujando && cintaEnMarcha && enCinta < MAX_EN_CINTA &&
         digitalRead(B_ADENTRO) && !digitalRead(B_ENTRADA))
         empujando = true;

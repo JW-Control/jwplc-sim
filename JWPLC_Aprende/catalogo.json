@@ -5722,6 +5722,64 @@
           "extra": false
         }
       ]
+    },
+    {
+      "id": "11-paletizado-robot",
+      "titulo": "Paletizado con robot KUKA",
+      "nivel": 3,
+      "ruta": "extras/retos/11-paletizado-robot",
+      "imagen": "extras/imagenes/reto-11-paletizado-robot.jpg",
+      "introduccion": "Una cinta trae cajas de cartón hasta un tope, donde las toma un robot industrial KUKA KR 60-3 (controlador KR C4) y las deja en un pallet de 2 × 3 cajas. El robot guarda sus trayectorias en su propio programa (JW_CELDA): tu JWPLC Basic no mueve los ejes, decide qué hace el robot y cuándo, hablándole por Ethernet.",
+      "objetivo": "El JWPLC Basic dirige un robot KUKA KR 60-3 por Ethernet: la cinta trae las cajas a la toma y el robot las paletiza; con el pallet lleno la celda se detiene hasta que se cambia.",
+      "ensena": "Mandar un robot industrial desde el PLC por Ethernet: órdenes, respuestas y fallas del robot (KUKAVARPROXY).",
+      "pasos": [
+        "H1 se enciende cuando el JWPLC habla con el KR C4 (KUKAVARPROXY, TCP 7000).",
+        "S1 arranca el ciclo: la cinta marcha y se detiene cuando B2 ve una caja en la toma; no se mueve mientras la pinza está en la toma (JW_TOMA_LIBRE).",
+        "Con la caja en la toma y el robot libre, JW_PROG = 1 y JW_START; al terminar, el robot da JW_FIN.",
+        "Pallet lleno (JW_FALLA 2): cinta parada y H2 parpadeando; tras «Cambiar pallet», S1 acusa y sigue.",
+        "S2 detiene el ciclo."
+      ],
+      "en_la_mesa": [
+        "I0_0 · S1, pulsador NA: marcha del ciclo",
+        "I0_1 · S2, pulsador NC: paro del ciclo",
+        "I0_2 · B2, fotocelda: caja en la toma",
+        "Q0_0 · M1, motor de la cinta",
+        "Q0_1 · H1, piloto verde: robot en línea",
+        "Q0_2 · H2, piloto rojo: falla (parpadea)",
+        "R1 · robot KUKA KR 60-3 (KR C4) en 192.168.250.30, puerto 7000"
+      ],
+      "objetivos_en_vivo": [
+        {
+          "id": "enlinea",
+          "text": "H1 encendido: el JWPLC habla con el KR C4",
+          "extra": false
+        },
+        {
+          "id": "marcha",
+          "text": "Pulsa S1: la cinta arranca",
+          "extra": false
+        },
+        {
+          "id": "toma",
+          "text": "La cinta se detiene con la caja en la toma (B2)",
+          "extra": false
+        },
+        {
+          "id": "paletiza",
+          "text": "El robot deja la primera caja en el pallet",
+          "extra": false
+        },
+        {
+          "id": "lleno",
+          "text": "Pallet lleno: H1 apagado y H2 parpadeando",
+          "extra": false
+        },
+        {
+          "id": "sigue",
+          "text": "Pulsa «Cambiar pallet» en R1 y luego S1: la celda sigue",
+          "extra": false
+        }
+      ]
     }
   ],
   "arquitecturas": [

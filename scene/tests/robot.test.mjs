@@ -4,6 +4,8 @@
 // escena, programas de JW_CELDA y Automático externo por E/S.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { HOME, forward, inverse, kvpAnswer, parseZonas, toolBoxes } from "../devices/robot.mjs";
 import { VirtualNet } from "../network.mjs";
 import { ms, scene } from "./helpers.mjs";
@@ -125,7 +127,8 @@ test("JW_CELDA: sin caja el robot espera sobre la toma; la caja de la cinta la r
   c.io("JW_START", "TRUE", ms(12));
   c.s.advanceTo(ms(8000));
   assert.equal(c.s.output("R1", "ocupado"), true, "espera la caja");
-  assert.ok(Math.abs(c.s.output("R1", "z") - 780) < 2, "sobre la toma (+300 mm)");
+  // Toma a 480 mm y caja de 240 mm: se acerca a max(500, 240 + 300) = 540 mm sobre la toma.
+  assert.ok(Math.abs(c.s.output("R1", "z") - (480 + 540)) < 2, "sobre la toma, más alto que la fila de cajas");
   c.s.act("R1", "pieza", true, ms(8000));
   c.s.act("R1", "pieza", false, ms(8010));
   c.s.advanceTo(ms(30000));
@@ -344,6 +347,61 @@ test("Pallet lleno: tras la última caja el robot queda en HOME y el siguiente p
   c.s.advanceTo(ms(26400));
   assert.equal(c.s.output("R1", "enPallet"), 0);
   assert.equal(c.s.output("R1", "falla"), 0);
+});
+
+test("KRL del robot real: los puntos de JW_CELDA.dat son los de la celda 05 del Sim (agarre a lo ancho)", () => {
+  const dat = readFileSync(join(import.meta.dirname, "..", "..", "docs", "robot", "KRL", "JW_CELDA.dat"), "utf8");
+  const punto = (n) => {
+    const m = dat.match(new RegExp(`DECL E6POS ${n}=\\{X ([-\\d.]+),Y ([-\\d.]+),Z ([-\\d.]+),A ([-\\d.]+),B ([-\\d.]+)`));
+    assert.ok(m, `${n} en JW_CELDA.dat`);
+    return m.slice(1).map(Number);
+  };
+  const real = (n) => Number(dat.match(new RegExp(`DECL REAL ${n}=([-\\d.]+)`))?.[1]);
+  // Parámetros del R1 de la arquitectura 05.
+  const c = cell({ pieza: 200, tomaZ: 450 });
+  c.s.advanceTo(ms(10));
+  const o = (k) => c.s.output("R1", k);
+  const [tx, ty, tz, ta, tb] = punto("XP_TOMA");
+  assert.deepEqual([tx, ty, tz], o("toma"), "XP_TOMA");
+  assert.equal(ta, 90, "XP_TOMA a lo ancho (A 90)");
+  assert.equal(tb, 90, "pinza vertical (B 90)");
+  const slots = o("slots");
+  const [px, py, pz, pa] = punto("XP_PALLET");
+  assert.deepEqual([px, py, pz], slots[0], "XP_PALLET = primer lugar del pallet");
+  assert.equal(pa, 90, "XP_PALLET a lo ancho");
+  assert.equal(real("JW_PASO_COL"), slots[1][1] - slots[0][1], "JW_PASO_COL entre columnas (Y)");
+  assert.equal(real("JW_PASO_FILA"), slots[3][0] - slots[0][0], "JW_PASO_FILA entre filas (X)");
+  assert.equal(real("JW_ALTO"), o("caja"), "JW_ALTO = alto de la caja");
+  assert.equal(real("JW_SUBIR_TOMA"), Math.max(500, o("caja") + 300), "JW_SUBIR_TOMA = subida en la toma del Sim");
+  const [sx, sy, sz, sa] = punto("XP_SALIDA");
+  assert.deepEqual([sx, sy, sz], o("salida"), "XP_SALIDA");
+  assert.equal(sa, 90);
+});
+
+test("JW_TOMA_LIBRE: falso mientras la pinza está en la toma; verdadero cuando la caja ya subió 250 mm sobre las de la cinta", () => {
+  const c = cell({ pieza: 200, tomaZ: 450 });
+  c.s.advanceTo(ms(10));
+  c.connect(ms(10));
+  assert.equal(c.io("JW_TOMA_LIBRE", undefined, ms(10)).value, "TRUE", "en HOME la toma está libre");
+  c.s.act("R1", "pieza", true, ms(20));
+  c.s.act("R1", "pieza", false, ms(30));
+  c.s.advanceTo(ms(40));
+  c.io("JW_PROG", "1", ms(41));
+  c.io("JW_START", "TRUE", ms(42));
+  let tomada = null, libreOtraVez = null;
+  for (let t = 50; t <= 20000; t += 10) {
+    c.s.advanceTo(ms(t));
+    const conCaja = c.s.output("R1", "conCaja"), libre = c.s.output("R1", "tomaLibre"), z = Number(c.s.output("R1", "z"));
+    if (conCaja && tomada === null) {
+      tomada = t;
+      assert.equal(libre, false, "recién tomada: la caja sigue a la altura de la cinta");
+    }
+    if (tomada !== null && libre && libreOtraVez === null) {
+      libreOtraVez = t;
+      assert.ok(z - 200 >= 450 + 250, `libre recién con la caja 250 mm sobre las de la cinta (fondo ${z - 200})`);
+    }
+  }
+  assert.ok(tomada !== null && libreOtraVez !== null && libreOtraVez > tomada + 300, `primero toma (${tomada} ms) y después libera la toma (${libreOtraVez} ms)`);
 });
 
 test("Cable de red suelto: el KR C4 no responde (timeout)", () => {

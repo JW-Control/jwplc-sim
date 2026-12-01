@@ -25,13 +25,14 @@ const win = await app.firstWindow();
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1180, 760));
 await win.waitForSelector(".monaco-editor .view-lines", { timeout: 60000 });
 await win.waitForFunction(() => window.JwsimSymbols?.templates?.size > 0, null, { timeout: 30000 });
-// Tema oscuro (las tarjetas se ven en los dos temas) y sin la mini placa.
+// Tema oscuro (las tarjetas se ven en los dos temas), sin la mini placa ni el
+// frente flotante de los equipos (p. ej. el KR C4 del robot).
 await win.evaluate(() => {
   localStorage.setItem("jwsim-theme", "dark");
   document.querySelector('meta[name="color-scheme"]').content = "dark";
   window.dispatchEvent(new CustomEvent("jwsim:themechange", { detail: { dark: true } }));
   const st = document.createElement("style");
-  st.textContent = "#mini-plc{display:none!important}";
+  st.textContent = "#mini-plc,#mini-dev{display:none!important}";
   document.head.appendChild(st);
 });
 

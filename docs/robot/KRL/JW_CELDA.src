@@ -10,15 +10,36 @@ DEF JW_CELDA( )
 DECL E6POS pDest
 DECL E6AXIS eje
 DECL INT err
+DECL FRAME fSubir
+DECL BOOL recuperado
 
 ;FOLD INI
 BAS(#INITMOV,0)
 ;ENDFOLD
 
+; ---- Salida segura al arrancar (como el JWPLC Sim tras una colision):
+; si el robot no esta en reposo (p. ej. se freno por la deteccion de
+; colision y se reinicio el programa), primero sube JW_SUBIR en vertical
+; para salir del obstaculo y despues va a HOME. Un PTP XHOME directo podria
+; arrastrar la pinza por el obstaculo.
+PTP $POS_ACT              ; coincidencia de pasos (BCO) sin moverse
+recuperado=FALSE
+IF NOT $IN_HOME THEN
+  fSubir={X 0.0,Y 0.0,Z 0.0,A 0.0,B 0.0,C 0.0}
+  fSubir.Z=JW_SUBIR
+  LIN_REL fSubir          ; en la base: Z hacia arriba
+  recuperado=TRUE
+ENDIF
 PTP XHOME
 JW_OCUPADO=FALSE
 JW_START=FALSE
 JW_MOVER=FALSE
+JW_TOMA_LIBRE=TRUE
+; El programa cortado no llego a dar JW_FIN: se avisa ahora para que el
+; JWPLC, que lo esperaba, siga con el ciclo.
+IF recuperado THEN
+  JW_FIN=TRUE
+ENDIF
 
 LOOP
   JW_TOMA=$IN[JW_IN_CAJA]
@@ -35,6 +56,9 @@ LOOP
     SWITCH JW_PROG
     CASE 1
       IF JW_PALLET>=JW_FILAS*JW_COLUMNAS*JW_CAPAS THEN
+        ; Pallet lleno: queda en reposo (cada ciclo ya termina en HOME)
+        ; hasta que se cambie el pallet (JW_PALLET=0) y se acuse.
+        PTP XHOME
         JW_FALLA=2
       ELSE
         TOMAR()
@@ -84,14 +108,19 @@ ENDLOOP
 END
 
 DEF TOMAR( )
+; Se acerca y se va JW_SUBIR_TOMA sobre la caja: las cajas esperan en fila
+; detras de la que toma y el PTP hacia el pallet baja un poco al arrancar.
 DECL E6POS p
 p=XP_TOMA
-p.Z=p.Z+JW_SUBIR
+p.Z=p.Z+JW_SUBIR_TOMA
 PTP p
 WAIT FOR $IN[JW_IN_CAJA]
+JW_TOMA_LIBRE=FALSE       ; la cinta no debe moverse con la pinza en la toma
 LIN XP_TOMA
 PINZA(TRUE)
 LIN p
+WAIT SEC 0                ; detiene el avance: avisa recien con la caja arriba
+JW_TOMA_LIBRE=TRUE        ; la cinta ya puede traer la caja siguiente
 END
 
 DEF DEJAR_EN_PALLET( )
@@ -102,8 +131,8 @@ capa=JW_PALLET/(JW_FILAS*JW_COLUMNAS)
 f=k/JW_COLUMNAS
 c=k MOD JW_COLUMNAS
 p=XP_PALLET
-p.X=p.X+f*JW_PASO
-p.Y=p.Y+c*JW_PASO
+p.X=p.X+f*JW_PASO_FILA
+p.Y=p.Y+c*JW_PASO_COL
 p.Z=p.Z+capa*JW_ALTO
 DEJAR(p)
 JW_PALLET=JW_PALLET+1
