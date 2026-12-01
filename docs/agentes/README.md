@@ -34,6 +34,11 @@ Sigue las reglas de [`GUIA_ESCENAS_Y_CODIGO.md`](GUIA_ESCENAS_Y_CODIGO.md):
 ```powershell
 node cli/jwsim-cli.mjs scene build <borrador.json> --out <carpeta_destino> --create-ino --strict --json
 ```
+- Si ya redactaste tu firmware aparte, pásalo directo con `--ino <tu_programa.ino>` para copiarlo a `sketch_file`:
+  ```powershell
+  node cli/jwsim-cli.mjs scene build <borrador.json> --out <carpeta_destino> --ino <tu_programa.ino> --strict --json
+  ```
+- Si usas `--create-ino`, ejecútalo **antes** de redactar el `.ino` definitivo (o revisa su JSON de salida): `scene build` normaliza el `name` del borrador para nombrar `<slug>.jwsim` (`project_file`) y `./<slug>/<slug>.ino` (`sketch_file`). Usa exactamente esas rutas devueltas para evitar compilar la plantilla vacía inicial.
 - El CLI soporta archivos JSON con o sin BOM UTF-8 de PowerShell.
 - `--create-ino` solo crea el `.ino` si aún no existe (nunca sobrescribe código existente).
 - Si editas el `.jwsim`, vuelve a validar con:
@@ -49,7 +54,7 @@ node cli/jwsim-cli.mjs scene preview <archivo.jwsim> --out <carpeta_preview> --v
 
 ### Paso 5 — Compilar y verificar la secuencia en co-simulación (`.jwtest.json`)
 - **Importante:** `jwsim-cli run` solo ejecuta el binario C++ sin la escena `.jwsim` (y la primera compilación con G++ tarda ~8–12 s).
-- Para probar el programa `.ino` **conectado a los cilindros, motores y finales de carrera de la escena**, crea un archivo `<nombre>.jwtest.json` (ver plantilla en [`GUIA_ESCENAS_Y_CODIGO.md`](GUIA_ESCENAS_Y_CODIGO.md) §5) y ejecuta:
+- Para probar el programa `.ino` **conectado a los cilindros, motores y finales de carrera de la escena**, crea `<nombre>.jwtest.json` apuntando a la carpeta de `sketch_file` y al `project_file` generados (ver plantilla en [`GUIA_ESCENAS_Y_CODIGO.md`](GUIA_ESCENAS_Y_CODIGO.md) §5, iniciando los estímulos desde `~1000 ms` y con márgenes de `100–200 ms` fuera de los bordes de carrera) y ejecuta:
   ```powershell
   node cli/jwsim-cli.mjs test <prueba.jwtest.json> --json
   ```

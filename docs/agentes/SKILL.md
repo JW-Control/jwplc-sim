@@ -59,12 +59,13 @@ Cuando el usuario pida algo breve (ej. *"hazme un arranque estrella-triángulo"*
 
 ## 3. Reglas de oro para el firmware `.ino` (`JWPLC Basic`)
 
-1. **Solo API oficial del `JWPLC Basic`:** entradas `I0_0..I0_7`, salidas `Q0_0..Q0_7` y botones del panel `BTN_OK`, `BTN_ESC`, `BTN_UP`, `BTN_DOWN`, `BTN_LEFT`, `BTN_RIGHT` con `digitalRead()` / `digitalWrite()` y `millis()`. Nunca uses pines GPIO crudos ni `pinMode()` fuera de lugar.
+1. **Solo API oficial del `JWPLC Basic`:** entradas `I0_0..I0_7`, salidas `Q0_0..Q0_7` (o los bloques `I0_X` / `Q0_X`) y botones del panel `BTN_OK`, `BTN_ESC`, `BTN_UP`, `BTN_DOWN`, `BTN_LEFT`, `BTN_RIGHT` con `digitalRead()` / `digitalWrite()` y `millis()`. Las E/S del `JWPLC` ya vienen configuradas por el core (no hace falta llamar a `pinMode()`); nunca uses pines GPIO crudos.
 2. **Máquina de estados no bloqueante:** usa `enum Paso { ... }` + `millis() - tPaso >= ...`. **Prohibido usar `delay()` largos** en `loop()`, porque impiden leer el botón de paro NC, el térmico o los sensores durante el ciclo.
 3. **Flancos y seguridad NC:**
    - Detecta flanco ascendente en marcha (`start && !startAnt`).
    - Lee pulsadores NC y relé térmico NC como paro activo cuando caen a `LOW` (`bool paro = !digitalRead(STOP_NC);`).
    - En inversión de giro o estrella-triángulo, garantiza que las salidas opuestas nunca estén en `HIGH` en el mismo ciclo y deja un tiempo muerto (`50–100 ms` para inversión; `50–100 ms` en cambio estrella→triángulo).
+   - En válvulas neumáticas **biestables** (`solenoid-valve-2`), apagar ambas bobinas en `paro` deja el émbolo bloqueado donde estaba: si el paro debe recoger los cilindros a origen, transiciona a un paso de retorno seguro (`PASO_RETORNO`, energizando la bobina `-` solo mientras `!x0`) antes de volver a `REPOSO`.
 4. **Escritura única al final de `loop()` (anti-parpadeo):**
    - **Nunca** apagues todas las salidas al inicio de `loop()` para encender una después. Calcula el estado y escribe cada `Q0_x` **una sola vez** al final de `loop()`.
    - En secuencias neumáticas, agrega una retención breve (`150–250 ms`) tras alcanzar un extremo si enseguida cambia de sentido, y en retorno no reactives bobinas de cilindros que ya están en reposo (`!a0`).
@@ -81,7 +82,9 @@ Cuando el usuario pida algo breve (ej. *"hazme un arranque estrella-triángulo"*
    ```powershell
    node cli/jwsim-cli.mjs scene build <borrador.json> --out <carpeta_destino> --create-ino --strict --json
    ```
+   *(También puedes pasar `--ino <tu_programa.ino>` para copiar directo tu firmware real a `sketch_file` en lugar de crear la plantilla vacía.)*
    Si falla, corrige el borrador JSON (revisando bornes activos, retorno de cables, `PE` si hay `rcd`/`earth-bar`, `consumers` en compresor, o enlaces `<dev>.<salida>`) y repite hasta obtener `ok: true`.
+   Usa exactamente las rutas `project_file` y `sketch_file` que devuelve `scene build --json` (el slug normalizado viene de `name`, no necesariamente del nombre del borrador) y asegúrate de tener tu firmware real en `sketch_file`.
 3. **Previsualizar 2D y 3D:**
    ```powershell
    node cli/jwsim-cli.mjs scene preview <proyecto.jwsim> --out <carpeta_preview> --view both --json
@@ -90,7 +93,8 @@ Cuando el usuario pida algo breve (ej. *"hazme un arranque estrella-triángulo"*
 4. **Co-simular el `.ino` conectado a la escena (`.jwtest.json`):**
    Crea `<proyecto>.jwtest.json` junto al `.jwsim` verificando:
    - Estado inicial en reposo (`faults: []`, salidas apagadas).
-   - Arranque con pulsador (`press: true` → `false`) y evolución esperada de motores/cilindros/temporizaciones.
+   - Arranque con pulsador (`press: true` → `false`) a partir de `~1000 ms` (para no caer dentro de la inicialización previa al primer `loop()`) y evolución esperada de motores/cilindros/temporizaciones.
+   - Comprobaciones en `expect.scene.state` con `100–200 ms` de margen lejos de los bordes de carrera.
    - Paro (o falla térmica/emergencia si aplica) y regreso a estado seguro.
    Ejecuta:
    ```powershell

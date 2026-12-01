@@ -177,7 +177,13 @@ void loop() {
   bool c0 = digitalRead(FC_C0), c1 = digitalRead(FC_C1);
 
   if (paro) {
-    cambiarPaso(REPOSO);
+    // En válvulas biestables (solenoid-valve-2), apagar bobinas deja el cilindro
+    // quieto; si debe volver a origen al pulsar Paro, pasa por PASO_RETORNO.
+    if (a0 && b0 && c0) {
+      if (paso != REPOSO) cambiarPaso(REPOSO);
+    } else if (paso != PASO_RETORNO) {
+      cambiarPaso(PASO_RETORNO);
+    }
   } else {
     switch (paso) {
       case REPOSO:
@@ -225,7 +231,7 @@ Para verificar que el `.ino` compila y que los cilindros realmente hacen la secu
 node cli/jwsim-cli.mjs test <ruta/prueba.jwtest.json> --json
 ```
 
-Ejemplo de `prueba.jwtest.json` que pulsa `S1` (`press`) entre `t = 200 ms` y `350 ms` y comprueba cada etapa de `A+ B+ A- C+`:
+Ejemplo de `prueba.jwtest.json` (usando la carpeta de `sketch_file` y el `.jwsim` de `project_file`) que pulsa `S1` (`press`) entre `t = 1000 ms` y `1150 ms` (fuera de la inicialización de periféricos previa al primer `loop()`) y comprueba cada etapa de `A+ B+ A- C+` con márgenes de `100–200 ms` dentro de cada meseta (por defecto `strokeMs = 500`, `returnMs = 400` y los finales de carrera se activan cerca del extremo del émbolo, ~`400 ms` al salir y ~`320 ms` al volver):
 
 ```json
 {
@@ -233,19 +239,18 @@ Ejemplo de `prueba.jwtest.json` que pulsa `S1` (`press`) entre `t = 200 ms` y `3
   "scene": "./sec_neumatica.jwsim",
   "until_ms": 5000,
   "actions": [
-    { "at_ms": 200, "device": "S1", "action": "press", "value": true },
-    { "at_ms": 350, "device": "S1", "action": "press", "value": false }
+    { "at_ms": 1000, "device": "S1", "action": "press", "value": true },
+    { "at_ms": 1150, "device": "S1", "action": "press", "value": false }
   ],
   "expect": {
     "scene": {
       "faults": [],
       "state": [
-        { "at_ms": 100,  "A0.actuated": true, "B0.actuated": true, "C0.actuated": true },
-        { "at_ms": 800,  "A1.actuated": true },
-        { "at_ms": 1400, "A1.actuated": true, "B1.actuated": true },
-        { "at_ms": 1950, "A0.actuated": true, "B1.actuated": true },
-        { "at_ms": 2550, "A0.actuated": true, "B1.actuated": true, "C1.actuated": true },
-        { "at_ms": 4000, "A0.actuated": true, "B0.actuated": true, "C0.actuated": true }
+        { "at_ms": 500,  "A0.actuated": true, "B0.actuated": true, "C0.actuated": true },
+        { "at_ms": 1650, "A1.actuated": true },
+        { "at_ms": 2350, "A0.actuated": true, "B1.actuated": true },
+        { "at_ms": 2680, "A0.actuated": true, "B1.actuated": true, "C1.actuated": true },
+        { "at_ms": 3500, "A0.actuated": true, "B0.actuated": true, "C0.actuated": true }
       ]
     }
   }
