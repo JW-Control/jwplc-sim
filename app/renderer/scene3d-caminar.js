@@ -24,7 +24,7 @@ const RUN = 3.2;
 const FLY_V = 4.5; // m/s ascenso/descenso al volar
 const FLY_RUN = 7.5; // m/s desplazamiento horizontal al volar con Mayús
 const GRAVITY = 12.0; // m/s² caída al soltar el vuelo
-const DIST_MAX = 18; // m máximos de alejamiento con la rueda
+const DIST_MAX = 2.4; // m máximos de alejamiento con la rueda (3 pasos de ~0,8 m)
 const STEP_UP = 0.45; // desnivel máximo de un paso a otro
 const REACH = 2.6; // distancia para accionar un mando
 const ACT = { lever: "palanca", knob: "perilla", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
@@ -80,18 +80,75 @@ export function setupCaminar({ V, host, canvas }) {
     for (const o of V.objects?.values?.() ?? []) if (o.type === "jwsim/building-water" && o.model?.walk) return o.model;
     return null;
   };
+  const WORLD = new THREE.Group();
+  let flatCache = { sig: null, model: null };
+  const bodyBox = (root) => {
+    const bb = new THREE.Box3();
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      if (o.userData?.isLabel || o.isSprite || !o.isMesh) return;
+      let p = o.parent;
+      while (p && p !== root) {
+        if (p.userData?.isLabel) return;
+        p = p.parent;
+      }
+      bb.expandByObject(o, false);
+    });
+    return bb;
+  };
+  const flatModel = () => {
+    const hasPlant = (V.objects?.size ?? 0) > 0 || !!V.panel;
+    if (!hasPlant) return null;
+    if (flatCache.sig === V.sig && flatCache.model) return flatCache.model;
+    const obstacles = [];
+    const seen = new Set();
+    let minX = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    const addObs = (g) => {
+      if (!g || seen.has(g)) return;
+      seen.add(g);
+      const bb = bodyBox(g);
+      if (bb.isEmpty()) return;
+      obstacles.push([bb.min.x, bb.max.x, bb.min.z, bb.max.z]);
+      minX = Math.min(minX, bb.min.x);
+      maxX = Math.max(maxX, bb.max.x);
+      maxZ = Math.max(maxZ, bb.max.z);
+    };
+    if (V.panel?.group) addObs(V.panel.group);
+    for (const o of V.objects?.values?.() ?? []) addObs(o.model?.group);
+    for (const f of V.field ?? []) addObs(f.m?.group);
+    const cx = Number.isFinite(minX) ? (minX + maxX) / 2 : 1;
+    const cz = Number.isFinite(maxZ) ? Math.max(maxZ + 2.8, (V.zFront ?? 0) + 3.2) : 3.5;
+    const model = {
+      group: WORLD,
+      walk: {
+        flat: true,
+        r: 0.3,
+        roofY: 0,
+        footprint: [1, -1, 1, -1],
+        rects: [],
+        obstacles,
+        spawn: { x: cx, z: cz, yaw: 0, pitch: -0.08 },
+      },
+    };
+    flatCache = { sig: V.sig, model };
+    return model;
+  };
+  const activeTarget = () => building() || flatModel();
 
   // ---- dónde se puede pisar
   function groundAt(walk, x, z, y) {
     const [fx0, fx1, fz0, fz1] = walk.footprint;
     let best = null;
+    const blocked = (r) => walk.obstacles.some(([a, b, c, d]) => x > a - r && x < b + r && z > c - r && z < d + r);
     const take = (h) => {
       if (Math.abs(h - y) <= STEP_UP && (best === null || Math.abs(h - y) < Math.abs(best - y))) best = h;
     };
-    if (!(x > fx0 && x < fx1 && z > fz0 && z < fz1) && Math.abs(x) < 80 && Math.abs(z) < 80) take(0);
+    if (!(x > fx0 && x < fx1 && z > fz0 && z < fz1) && Math.abs(x) < 80 && Math.abs(z) < 80) {
+      if (!walk.flat || !blocked(walk.r)) take(0);
+    }
     for (const r of walk.rects) {
       if (x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) continue;
-      if (r.roof && walk.obstacles.some(([a, b, c, d]) => x > a - walk.r && x < b + walk.r && z > c - walk.r && z < d + walk.r)) continue;
+      if (r.roof && blocked(walk.r)) continue;
       take(typeof r.y === "function" ? r.y(x, z) : r.y);
     }
     return best;
@@ -164,6 +221,7 @@ export function setupCaminar({ V, host, canvas }) {
     if (st.fly) return "Volando · movimiento libre";
     if (st.vy < -0.5) return "Cayendo…";
     const w = model.walk;
+    if (w.flat) return "Planta · nivel de piso";
     const roof = w.rects.find((r) => r.roof);
     if (Math.abs(st.y - w.roofY) < 0.3) return st.x < roof.x1 + 0.3 ? "Azotea · sala de bombas" : "Caseta de la escalera";
     const [fx0, fx1, fz0, fz1] = w.footprint;
@@ -183,7 +241,7 @@ export function setupCaminar({ V, host, canvas }) {
 
   // ---- entrar y salir
   function start() {
-    const model = building();
+    const model = activeTarget();
     if (!model || st.active) return false;
     st.saved = { pos: V.camera.position.clone(), target: V.controls.target.clone(), quat: V.camera.quaternion.clone() };
     const sp = model.walk.spawn;
@@ -193,13 +251,14 @@ export function setupCaminar({ V, host, canvas }) {
       y: 0,
       z: sp.z,
       yaw: sp.yaw,
-      pitch: 0.12,
+      pitch: sp.pitch ?? 0.12,
       dist: 0,
       fly: false,
       vy: 0,
       lastSpace: 0,
       last: performance.now(),
     });
+    if (model.walk.flat) settleWalkable(model.walk);
     st.keys.clear();
     V.walking = true;
     V.controls.enabled = false;
@@ -390,9 +449,12 @@ export function setupCaminar({ V, host, canvas }) {
 
   /** Se llama en cada cuadro desde scene3d.js; devuelve true si la cámara es la de caminar. */
   function update() {
-    const model = building();
-    btn.hidden = !model;
+    const bld = building();
+    const hasPlant = !!bld || (V.objects?.size ?? 0) > 0 || !!V.panel;
+    btn.hidden = !hasPlant;
+    btn.title = bld ? "Entrar al edificio y subir por la escalera hasta la azotea (primera persona)" : "Caminar por la planta en primera persona";
     if (!st.active) return false;
+    const model = activeTarget();
     if (!model || !V.visible) {
       stop();
       return false;
