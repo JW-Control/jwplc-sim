@@ -110,7 +110,7 @@ const cyl = (r, h, m, seg = 24) => new THREE.Mesh(new THREE.CylinderGeometry(r, 
 // con mipmaps: nítido al acercar y sin parpadeo al alejar. Se ocultan todos
 // juntos con el botón «Etiquetas» (V.labelsOn).
 const LABEL_H = 0.027; // alto en pantalla: fracción de tan(fov/2) (≈ 3 % del alto de la vista)
-function label(text) {
+function label(text, { bg = "rgba(20,24,29,0.58)", edge = "rgba(255,255,255,0.16)", fg = "#f3f6f9" } = {}) {
   const H = 128;
   const font = "500 60px 'Segoe UI', system-ui, sans-serif";
   const c = document.createElement("canvas");
@@ -121,14 +121,14 @@ function label(text) {
   c.height = H;
   g = c.getContext("2d");
   // Liviano: fondo translúcido y filo tenue (el verde JW queda para lo activo).
-  g.fillStyle = "rgba(20,24,29,0.58)";
+  g.fillStyle = bg;
   g.beginPath();
   g.roundRect(2, 18, W - 4, H - 36, 30);
   g.fill();
-  g.strokeStyle = "rgba(255,255,255,0.16)";
+  g.strokeStyle = edge;
   g.lineWidth = 2;
   g.stroke();
-  g.fillStyle = "#f3f6f9";
+  g.fillStyle = fg;
   g.font = font;
   g.textAlign = "center";
   g.textBaseline = "middle";
@@ -145,6 +145,20 @@ function label(text) {
   s.userData.isLabel = true;
   s.userData.base = [(LABEL_H * W) / H, LABEL_H];
   s.visible = V.labelsOn !== false;
+  return s;
+}
+
+/**
+ * Aviso rojo sobre la planta (p. ej. «⚠ COLISIÓN»): como un rótulo, pero no
+ * se oculta con el botón «Etiquetas» ni en la Presentación. Quien lo usa
+ * compensa la escala del padre (ver normalizeLabels).
+ */
+function alertLabel(text) {
+  const s = label(text, { bg: "rgba(214,24,24,0.92)", edge: "rgba(255,255,255,0.85)", fg: "#ffffff" });
+  s.userData.isLabel = false;
+  s.userData.isAlert = true;
+  s.renderOrder = 12;
+  s.visible = true;
   return s;
 }
 
@@ -2491,7 +2505,13 @@ function buildKukaKr60(p) {
   zonasG.visible = false;
   g.add(zonasG);
   let zonasKey = "";
-  const zonaMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.35, depthWrite: false });
+  // Zona tocada: relleno rojo que late, contorno visible a través de todo y
+  // rótulo «⚠ COLISIÓN»; las otras zonas, tenues y sin rótulo.
+  const zonaMat = new THREE.MeshBasicMaterial({ color: 0xff1a1a, transparent: true, opacity: 0.7, depthWrite: false });
+  const zonaMatOtra = new THREE.MeshBasicMaterial({ color: 0xff1a1a, transparent: true, opacity: 0.18, depthWrite: false });
+  const zonaEdge = new THREE.LineBasicMaterial({ color: 0xff0000, transparent: true, depthTest: false });
+  const ZONA_PAD = 0.012; // m: el relleno envuelve al obstáculo y no se mezcla con su cara
+  const zonaWs = new THREE.Vector3();
   let waiting = boxOf(0.24);
   waiting.visible = false;
   g.add(waiting);
@@ -2631,6 +2651,8 @@ function buildKukaKr60(p) {
         conCaja: lateOf("conCaja", !!o.conCaja, tSnap, rTs),
         pinza: lateOf("pinza", !!o.pinza, tSnap, rTs),
         enPallet: lateOf("enPallet", Number(o.enPallet ?? 0), tSnap, rTs),
+        // El aviso de colisión sale cuando la pinza dibujada llega al obstáculo.
+        choque: lateOf("choque", Number(o.falla) === 7, tSnap, rTs),
         // La caja que ya salió de la cinta pero que la pinza dibujada aún no alcanzó.
         fantasma: !!o.conCaja && !lateOf("conCaja", !!o.conCaja, tSnap, rTs),
       };
@@ -2670,14 +2692,38 @@ function buildKukaKr60(p) {
       zonasG.clear();
       for (const [x0, x1, y0, y1, z0, z1] of o.zonas ?? []) {
         const a = w2r([x0, y0, z0]), b = w2r([x1, y1, z1]);
-        const m = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(b.x - a.x), Math.abs(b.y - a.y), Math.abs(b.z - a.z)), zonaMat);
-        m.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
-        zonasG.add(m);
+        const geo = new THREE.BoxGeometry(Math.abs(b.x - a.x) + 2 * ZONA_PAD, Math.abs(b.y - a.y) + 2 * ZONA_PAD, Math.abs(b.z - a.z) + 2 * ZONA_PAD);
+        const zg = new THREE.Group();
+        zg.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+        const fill = new THREE.Mesh(geo, zonaMat);
+        fill.renderOrder = 8;
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), zonaEdge);
+        edges.renderOrder = 9;
+        const tag = alertLabel("⚠ COLISIÓN");
+        tag.position.y = Math.abs(b.y - a.y) / 2 + ZONA_PAD + 0.05;
+        zg.add(fill, edges, tag);
+        zg.userData = { fill, tag };
+        zonasG.add(zg);
       }
     }
-    const choque = Number(o.falla) === 7;
+    const choque = o.choque ?? Number(o.falla) === 7;
     zonasG.visible = choque;
-    if (choque) zonaMat.opacity = 0.25 + 0.2 * Math.sin(performance.now() / 150);
+    if (choque) {
+      const k = 0.5 + 0.5 * Math.sin(performance.now() / 150);
+      zonaMat.opacity = 0.45 + 0.4 * k;
+      zonaEdge.opacity = 0.6 + 0.4 * k;
+      // Sin dato de qué zona fue (modelo anterior), se marcan todas.
+      const hit = Number(o.zonaChoque ?? -1);
+      zonasG.getWorldScale(zonaWs);
+      for (const [i, zg] of zonasG.children.entries()) {
+        const es = hit < 0 || i === hit;
+        zg.userData.fill.material = es ? zonaMat : zonaMatOtra;
+        const { tag } = zg.userData;
+        tag.visible = es;
+        const [bw, bh] = tag.userData.base;
+        tag.scale.set(bw / (Math.abs(zonaWs.x) || 1), bh / (Math.abs(zonaWs.y) || 1), 1);
+      }
+    }
     // Geometría de la celda (cambia solo con los parámetros).
     const key = JSON.stringify([o.toma, o.pallet, o.slots?.length, o.caja, !!o.conSensor]);
     if (o.toma && key !== geom) {

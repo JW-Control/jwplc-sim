@@ -28,6 +28,7 @@ const OUT = join(ROOT, "build", "gates", "kuka");
 mkdirSync(OUT, { recursive: true });
 const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
 const criteria = {};
+const EXPECTED = ["ARCH_OPEN", "SYMBOL", "ONLINE", "MINI_DEV", "PALLET", "FEED", "SMOOTH", "MOVES_3D", "POINT", "TCP_3D", "DOOR", "COLISION"];
 const log = (m) => console.log(`[e2e] ${m}`);
 
 createRequire(import.meta.url)("electron");
@@ -237,7 +238,7 @@ try {
   await press("S1");
   const golpe = await waitFor(async () => {
     const o = await out("R1");
-    return { ok: Number(o.falla) === 7, falla: o.falla, fallaTxt: o.fallaTxt, x: o.x, y: o.y, z: o.z };
+    return { ok: Number(o.falla) === 7, falla: o.falla, fallaTxt: o.fallaTxt, zona: o.zonaChoque, x: o.x, y: o.y, z: o.z };
   }, 120000);
   if (golpe?.ok) {
     await t(([c]) => window.Jwsim3D.camera([c[0] + 3.3, 1.7, c[2] + 1.3], [c[0] + 2.65, 1.0, c[2]]), [lay.c]);
@@ -248,14 +249,18 @@ try {
   await win.waitForTimeout(400);
   await t(() => window.jwsimTest.scene.act("R1", "acusar", false));
   const acusada = await waitFor(async () => ({ ok: Number((await out("R1")).falla) === 0 }), 10000);
-  criteria.COLISION = { ok: !!golpe?.ok && golpe.fallaTxt === "colisión" && !!acusada?.ok, ...golpe, acusada: !!acusada?.ok };
+  criteria.COLISION = { ok: !!golpe?.ok && golpe.fallaTxt === "colisión" && golpe.zona === 0 && !!acusada?.ok, ...golpe, acusada: !!acusada?.ok };
   log(`COLISION ${JSON.stringify(criteria.COLISION)}`);
   await win.click("#btn-stop");
 } catch (err) {
   console.error(`[e2e] ERROR: ${err?.stack ?? err}`);
   process.exitCode = 1;
 } finally {
-  const ok = Object.values(criteria).every((c) => c?.ok);
+  // Todos los criterios deben haberse medido: si la prueba se corta antes
+  // (p. ej. no compila), los que faltan cuentan como fallidos.
+  const faltan = EXPECTED.filter((k) => !(k in criteria));
+  for (const k of faltan) criteria[k] = { ok: false, motivo: "no se llegó a medir" };
+  const ok = EXPECTED.every((k) => criteria[k]?.ok);
   writeFileSync(join(ROOT, "build", "gates", "JWSIM_KUKA_E2E.json"), JSON.stringify({ ok, criteria }, null, 2));
   log(ok ? "PASS" : "FAIL");
   if (!ok) process.exitCode = 1;

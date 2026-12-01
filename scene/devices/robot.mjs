@@ -324,14 +324,16 @@ export const kukaKr60 = {
     const up = (p, dz = 300) => ({ ...p, z: p.z + dz });
     const zonas = parseZonas(P.obstaculos);
     let chk = 0n; // hasta dónde se revisó el tramo en curso
-    /** Primer instante de [desde, hasta] en que la pinza toca un obstáculo (cada 10 ms), o null. */
+    let zonaChoque = -1; // zona tocada en la última colisión (para la vista 3D)
+    /** Primer instante de [desde, hasta] en que la pinza toca un obstáculo (cada 10 ms) y qué zona, o null. */
     const choque = (desde, hasta) => {
       if (!zonas.length || hasta <= desde) return null;
       const dt = ms(10);
       for (let t = desde; ; t += dt) {
         const tt = t > hasta ? hasta : t;
         const bxs = toolBoxes(forward(jointsAt(tt)), { pinza, conCaja, caja: box });
-        if (bxs.some((b) => zonas.some((z) => overlap(b, z)))) return tt;
+        const i = zonas.findIndex((z) => bxs.some((b) => overlap(b, z)));
+        if (i >= 0) return { t: tt, zona: i };
         if (tt === hasta) return null;
       }
     };
@@ -576,6 +578,7 @@ export const kukaKr60 = {
           slots: Array.from({ length: nf * nc * nl }, (_, i) => { const s = slot(i); return [s.x, s.y, s.z]; }),
           caja: box,
           zonas: zonas.map((z) => [z.x0, z.x1, z.y0, z.y1, z.z0, z.z1]),
+          zonaChoque: falla === 7 ? zonaChoque : -1,
           ...Object.fromEntries(OUT_EXT.map((k) => [`q_${k}`, extOut[k]])),
         },
       };
@@ -605,9 +608,12 @@ export const kukaKr60 = {
         if (move && zonas.length) {
           const desde = chk > move.t0 ? chk : move.t0;
           const hasta = t < move.t1 ? t : move.t1;
-          const tc = choque(desde, hasta);
+          const hit = choque(desde, hasta);
           chk = hasta;
-          if (tc !== null) fault(tc, 7);
+          if (hit !== null) {
+            zonaChoque = hit.zona;
+            fault(hit.t, 7);
+          }
         }
         // Paro de emergencia (smartPAD): detiene en seco y apaga los accionamientos.
         if (inp.actions.emergencia) {

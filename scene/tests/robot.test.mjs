@@ -194,7 +194,8 @@ test("Paro de emergencia del smartPAD: se detiene en seco, falla 4, y vuelve con
 
 test("Colisión: la pinza que entra en un obstáculo frena el robot en seco con falla 7 hasta acusar", () => {
   // Una caja de 200 mm justo bajo el destino: las mordazas (160 mm bajo el TCP) la tocan al llegar.
-  const c = cell({ obstaculos: "1100 1300 200 400 300 520" });
+  // La primera zona queda lejos: la vista 3D debe marcar solo la segunda (zonaChoque 1).
+  const c = cell({ obstaculos: "3000 3100 3000 3100 0 100; 1100 1300 200 400 300 520" });
   c.s.advanceTo(ms(10));
   c.connect(ms(10));
   c.io("JW_DESTINO", "{X 1200, Y 300, Z 600, A 0}", ms(11));
@@ -202,6 +203,7 @@ test("Colisión: la pinza que entra en un obstáculo frena el robot en seco con 
   c.s.advanceTo(ms(6000));
   assert.equal(c.s.output("R1", "falla"), 7);
   assert.equal(c.s.output("R1", "fallaTxt"), "colisión");
+  assert.equal(c.s.output("R1", "zonaChoque"), 1, "informa qué zona tocó");
   assert.equal(c.io("JW_FALLA", undefined, ms(6000)).value, "7");
   assert.equal(c.io("JW_EN_POS", undefined, ms(6001)).value, "FALSE", "no llegó: frenó al tocar");
   const z = Number(c.s.output("R1", "z")?.value ?? c.s.output("R1", "z"));
@@ -214,6 +216,7 @@ test("Colisión: la pinza que entra en un obstáculo frena el robot en seco con 
   c.s.act("R1", "acusar", false, ms(8200));
   c.s.advanceTo(ms(8300));
   assert.equal(c.s.output("R1", "falla"), 0, "Acusar la borra");
+  assert.equal(c.s.output("R1", "zonaChoque"), -1, "sin falla no marca zona");
   // Sin obstáculos, el mismo movimiento llega.
   const libre = cell();
   libre.s.advanceTo(ms(10));
