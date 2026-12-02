@@ -29,6 +29,9 @@ long falla = 0;
 bool ciclo = false;            // S1 lo arranca, S2 lo detiene
 bool pedido = false;           // se mandó JW_START y aún no llegó JW_FIN
 bool marchaAntes = false;
+bool cajaAntes = false;
+unsigned long tSalida = 0;               // cuándo la última caja dejó la toma (B2 se apagó)
+const unsigned long ESPERA_MS = 2000;    // margen antes de mover la cinta
 bool marchaPendiente = false;  // S1 se atiende en la próxima lectura del robot
 unsigned long ultimaLectura = 0;
 
@@ -69,6 +72,9 @@ void loop()
     if (!digitalRead(PARO_NC))
         ciclo = false;
     bool cajaEnToma = digitalRead(B_TOMA);
+    if (!cajaEnToma && cajaAntes)
+        tSalida = millis();   // el robot se llevó la caja
+    cajaAntes = cajaEnToma;
 
     if (millis() - ultimaLectura >= 100)
     {
@@ -110,8 +116,10 @@ void loop()
 
     bool parpadeo = (millis() / 400) % 2;
     // La cinta no se mueve mientras la pinza está en la toma: empujaría la
-    // caja siguiente contra la que el robot está levantando.
-    digitalWrite(CINTA, ciclo && enLinea && !falla && !cajaEnToma && tomaLibre);
+    // caja siguiente contra la que el robot está levantando. Por seguridad,
+    // además espera 2 s desde que la caja dejó la toma.
+    bool espera = millis() - tSalida < ESPERA_MS && tSalida != 0;
+    digitalWrite(CINTA, ciclo && enLinea && !falla && !cajaEnToma && tomaLibre && !espera);
     digitalWrite(H_LINEA, enLinea && !falla);
     digitalWrite(H_FALLA, (falla != 0 || !enLinea) && parpadeo);
 }

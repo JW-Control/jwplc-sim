@@ -60,11 +60,17 @@
 
   // ---- Esquema eléctrico: a colores o circuito neumático (pneumatic.js)
   let schem = "color";
+  // Vista pedida (laboratorio: IEC) que se aplica cuando esté disponible.
+  let wantSchem = null;
   function paintSchem() {
     const pn = window.JwsimPneu;
     const can = !!pn?.available();
     const iec = window.JwsimIec;
     const canIec = !!iec?.available();
+    if (wantSchem && (wantSchem === "color" || (wantSchem === "iec" && canIec) || (wantSchem === "pneu" && can))) {
+      schem = wantSchem;
+      wantSchem = null;
+    }
     if ((!can && schem === "pneu") || (!canIec && schem === "iec")) schem = "color";
     const bi = $("schem-iec");
     bi.disabled = !canIec;
@@ -88,9 +94,9 @@
     if (showPn) pn?.show(true);
     if (showIec) iec?.show(true);
   }
-  $("schem-color").addEventListener("click", () => ((schem = "color"), paintSchem()));
-  $("schem-iec").addEventListener("click", () => ((schem = "iec"), paintSchem()));
-  $("schem-pneu").addEventListener("click", () => ((schem = "pneu"), paintSchem()));
+  $("schem-color").addEventListener("click", () => ((wantSchem = null), (schem = "color"), paintSchem()));
+  $("schem-iec").addEventListener("click", () => ((wantSchem = null), (schem = "iec"), paintSchem()));
+  $("schem-pneu").addEventListener("click", () => ((wantSchem = null), (schem = "pneu"), paintSchem()));
 
   async function select(next) {
     if (!TABS.includes(next)) return;
@@ -258,6 +264,11 @@
     // La escena cambió (proyecto abierto, equipos agregados): ¿hay neumática?
     refreshSchem: paintSchem,
     schem: () => schem,
+    /** Pide una vista del esquema (color, iec, pneu); si aún no se puede, queda pendiente. */
+    setSchem(v) {
+      wantSchem = v;
+      paintSchem();
+    },
   };
 
   for (const b of document.querySelectorAll(".mtab")) b.addEventListener("click", () => select(b.dataset.tab));

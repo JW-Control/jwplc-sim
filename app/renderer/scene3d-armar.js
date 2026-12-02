@@ -358,8 +358,25 @@ export function setupArmar(ctx) {
 
     // Modo Planta: solo los componentes ya existentes en la escena 3D.
     const groups = new Map();
+    // Equipos que la planta lleva montados (sensores, botonera, su motor): no
+    // se mueven solos, pero se listan debajo de ella y un clic los enfoca.
+    const kidsOf = (id) => {
+      const o = V.objects?.get(id);
+      if (!o) return [];
+      const tagged = [];
+      o.model?.group?.traverse((q) => q.userData?.focusId && q.visible !== false && tagged.push(q.userData.focusId));
+      const ids = [...(o.beacons ?? []).map((b) => b.id), ...(o.model?.calls ?? []).map((c) => c.id), ...(o.motor && !V.armIndex?.has(`dev:${o.motor}`) ? [o.motor] : []), ...tagged]
+        .filter((kid) => kid !== id && !V.armIndex?.has(`dev:${kid}`));
+      return [...new Set(ids)].map((kid) => {
+        const d = spec.devices.find((x) => x.id === kid);
+        if (!d) return null;
+        const info = Sc()?.deviceInfo?.(d.type) ?? { name: d.type.split("/")[1] ?? kid };
+        return { id: kid, type: d.type, label: d.params?.label ? `${info.name} · ${d.params.label}` : info.name };
+      }).filter(Boolean);
+    };
     const push = (cat, item) => {
-      if (q && !item.id.toLowerCase().includes(q) && !item.label.toLowerCase().includes(q) && !cat.toLowerCase().includes(q)) return;
+      const kidHit = (item.kids ?? []).some((k) => k.id.toLowerCase().includes(q) || k.label.toLowerCase().includes(q));
+      if (q && !kidHit && !item.id.toLowerCase().includes(q) && !item.label.toLowerCase().includes(q) && !cat.toLowerCase().includes(q)) return;
       if (!groups.has(cat)) groups.set(cat, []);
       groups.get(cat).push(item);
     };
@@ -386,7 +403,7 @@ export function setupArmar(ctx) {
         const d = spec.devices.find((x) => x.id === id);
         const info = Sc()?.deviceInfo?.(d?.type) ?? { name: d?.type?.split("/")[1] ?? id, category: "Otros" };
         const label = d?.params?.label ? `${info.name} · ${d.params.label}` : info.name;
-        push(info.category || "Planta", { kind, id, type: d?.type ?? "", label, coords, locked: !!d?.locked });
+        push(info.category || "Planta", { kind, id, type: d?.type ?? "", label, coords, locked: !!d?.locked, kids: kidsOf(id) });
       }
     }
     let n = 0;
@@ -400,9 +417,26 @@ export function setupArmar(ctx) {
         html += `<button type="button" class="vb-item vb-comp${active ? " armed" : ""}" data-arm-pick="${esc(`${it.kind}:${it.id}`)}" title="Clic para seleccionar y enfocar ${esc(shownId)}">` +
           `${icons()?.svg?.(it.type) ?? ""}<span class="vb-item-txt"><b>${esc(shownId)}</b><small>${esc(it.label)}</small></span>` +
           `${it.locked ? '<em class="vb-lock-tag" title="Bloqueado">🔒</em>' : ""}<em class="vb-coord">${esc(it.coords)}</em></button>`;
+        for (const k of it.kids ?? []) {
+          html += `<button type="button" class="vb-item vb-comp vb-kid${A.kidSel === k.id ? " armed" : ""}" data-focus-dev="${esc(k.id)}" title="Clic para ubicar ${esc(k.id)} en la planta (va montado en ${esc(it.id)})">` +
+            `${icons()?.svg?.(k.type) ?? ""}<span class="vb-item-txt"><b>${esc(k.id)}</b><small>${esc(k.label)}</small></span><em class="vb-coord">en ${esc(it.id)}</em></button>`;
+        }
       }
     }
-    $("vb-list").innerHTML = html || `<div class="vb-empty">Sin elementos posicionables en 3D.</div>`;
+    if (!html) html = `<div class="vb-empty">Sin elementos posicionables en 3D.</div>`;
+    // Piezas de ambiente (plataforma, baranda, piso, pallet…): no son equipos
+    // del esquema, así que se agregan aquí. Clic en la pieza y clic en el piso.
+    for (const c of CATALOG.filter((x) => x.items.some((it) => it.piece))) {
+      const items = c.items.filter((it) => it.piece && (!q || it.name.toLowerCase().includes(q) || c.cat.toLowerCase().includes(q)));
+      if (!items.length) continue;
+      html += catHdr(`Agregar pieza · ${c.cat}`, items.length);
+      for (const it of items) {
+        const key = `piece:${it.piece}`;
+        html += `<button type="button" class="vb-item vb-add${A.armed === key ? " armed" : ""}" data-key="${esc(key)}" title="Clic aquí y luego clic en el piso de la planta">` +
+          `<span class="vb-item-txt"><b>+ ${esc(it.name)}</b><small>${A.armed === key ? "Clic en el piso para ponerla (Esc cancela)" : "pieza de ambiente"}</small></span></button>`;
+      }
+    }
+    $("vb-list").innerHTML = html;
     $("vb-count").textContent = `${n} elementos en planta`;
   }
 
@@ -1052,7 +1086,12 @@ export function setupArmar(ctx) {
   }
 
   function remove() {
-    // En Planta 3D solo se edita posición/orientación; no se eliminan equipos ni piezas.
+    // En Planta 3D no se eliminan equipos (se quitan en Esquema eléctrico).
+    // Las piezas de ambiente sí: se agregan aquí y solo existen aquí.
+    const s = A.sel;
+    if (!s || running() || s.kind !== "piece" || lockedEntry("piece", s.id)) return;
+    select(null);
+    Sc().editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).filter((q) => q.id !== s.id) }));
   }
 
   /**
@@ -1292,8 +1331,24 @@ export function setupArmar(ctx) {
       paintProps();
       return;
     }
+    const add = e.target.closest(".vb-add[data-key]");
+    if (add) {
+      if (running()) return;
+      A.armed = A.armed === add.dataset.key ? null : add.dataset.key;
+      host.classList.toggle("poniendo", !!A.armed);
+      paintList();
+      return;
+    }
+    const kid = e.target.closest("[data-focus-dev]");
+    if (kid) {
+      A.kidSel = kid.dataset.focusDev;
+      window.Jwsim3D?.focusComponent?.("dev", A.kidSel, { edit: false });
+      paintList();
+      return;
+    }
     const aPick = e.target.closest("[data-arm-pick]");
     if (!aPick) return;
+    A.kidSel = null;
     const [kind, ...rest] = aPick.dataset.armPick.split(":");
     const id = rest.join(":");
     select({ kind, id });

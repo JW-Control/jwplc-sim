@@ -993,6 +993,21 @@
     S.loading = null;
     S.model = m;
     S.vb = null;
+    // Recién cableado (laboratorio, cable banana en 3D): se abre la hoja donde quedó.
+    // Del cable más reciente al más viejo: el primero que ya cierra un circuito
+    // (un cable suelto todavía no se dibuja).
+    if (S.focusDevs?.length) {
+      for (const ids of [...S.focusDevs].reverse()) {
+        const want = new Set(ids);
+        const i = (m.sheets ?? []).findIndex((s) => (s.elems ?? []).some((e) => want.has(e.dev)));
+        if (i >= 0) {
+          S.sheet = i;
+          S.doc = null;
+          break;
+        }
+      }
+      S.focusDevs = null;
+    }
     draw();
   }
 
@@ -1315,6 +1330,11 @@
       }
     },
     shown: () => S.shown,
+    /** La próxima vez que se genere, abre la hoja donde están estos equipos. */
+    focusDevs(ids) {
+      if (!ids?.length) return;
+      S.focusDevs = [...(S.focusDevs ?? []), [...ids]].slice(-12);
+    },
     onSnapshot(snap) {
       S.snap = snap;
       if (!S.shown) return;
@@ -1332,7 +1352,7 @@
     // Para las pruebas.
     debug: () => ({
       shown: S.shown,
-      sheets: (S.model?.sheets ?? []).map((s) => ({ n: s.n, title: s.title, kind: s.kind, elems: s.elems.length, blocks: s.blocks.length })),
+      sheets: (S.model?.sheets ?? []).map((s) => ({ n: s.n, title: s.title, kind: s.kind, elems: s.elems.length, blocks: s.blocks.length, devs: [...new Set(s.elems.map((e) => e.dev))] })),
       sheet: S.sheet,
       on: document.querySelectorAll("#iec-root .iec-w.on").length,
       error: S.model?.error ?? null,

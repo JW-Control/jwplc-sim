@@ -694,6 +694,25 @@ salidas accionan los sensores por `source`, como la posición de un cilindro:
 | `jwsim/conveyor-physics` (cinta con física, `scene/physics/cargo-line.mjs`) | `motor` (p. ej. `M1.speed`) y, si es `.speed`, el `.running` del mismo motor (para despertar al empezar la rampa) | las de `jwsim/conveyor` más `velPiezas` (m/s de cada caja). Paso fijo (`hz`, 60): cajas con masa y fricción de Coulomb, choques inelásticos, tope, rampas propias; caen con el centro de masa pasado el final | `poner` (caja; también sola con «cada») |
 | `jwsim/tank` (tanque con bomba, 1.1) | `bomba` (p. ej. `M1.running`), `valvula` (p. ej. `Y1.open`), `extraccion` (L/min que sacan otros equipos, p. ej. `RED1.qBombas`) | `nivel` (fracción de la altura, 0-1), `nivelPct` y `alturaM` como segmentos, `volumenL`, `caudalEntrada`, `caudalSalida`, `rebalse`, `vacio`, `bombeando`, `descargando` | `consumo` (L/min) |
 
+**Bloque de planta en el esquema:** una planta sin bornes propios (categoría
+«Planta», «Proceso» o «Robótica») se dibuja como un bloque: su dibujo
+adentro y, abajo, la bornera `X-<planta>` con un grupo por cada equipo que
+le pertenece: los sensores con `source` en ella y lo que nombra en sus
+parámetros (motores, bombas, válvulas de agua, sensores; no los cilindros
+neumáticos ni los variadores). Esos equipos no se dibujan sueltos: sus
+bornes (`SP0.13`, `M1.U1`…) salen en la bornera y un clic en el grupo los
+elige en el inspector. Solo cambia el dibujo (`app/renderer/scene.js`,
+`blocks()`); el netlist es el mismo. Si al aparecer o crecer el bloque pisa
+a otro equipo, se corre a la derecha (`settleBlocks()`). `loose: true` en la
+planta los vuelve a dibujar sueltos (botón en el inspector de la planta).
+
+En la Planta 3D, elegir un equipo en el árbol lo enfoca aunque lo dibuje
+otra planta: sensores montados (`beacons`), botoneras de llamada, el motor
+de la planta y las partes marcadas con `focusTag` (bombas del tanque y del
+edificio, transmisor, flotador, empujador). `bakeStatic` deja una caja
+invisible (capa 31) en cada equipo del tablero para poder encuadrarlo
+aunque sus mallas se fundan; el térmico acoplado enfoca su contactor.
+
 **Modelo del tanque (1.1):** balance de volumen dV/dt = bomba × caudal − consumo − válvula × Cd·a·√(2gh) (descarga por gravedad de Torricelli con `salidaMm`). La `forma` (modelo en la paleta: cilindro vertical u horizontal, rectangular, cono, prisma en V, cuarto de círculo, esfera) da el área A(h) ∝ f(h/H); V(h) se tabula y se invierte para la altura. Se integra con RK4 a `pasoMs` (discretización configurable, 1-1000 ms) y el nivel se publica en tramos lineales de un paso, así los sensores ven el cruce exacto. Con área constante y sin descarga es lineal y exacto (un tramo), igual que la 1.0.
 | `jwsim/building-water` (red del edificio con hidroneumático, `scene/devices/water.mjs`) | `bombas` (motores: `<id>.speed`), `cisterna` (p. ej. `T1.nivel`) | `presion` (bar), `qBombas`, `qConsumo`, `consumo` (L/min), `reposicion` (flotador de la cisterna, 1 bajo el 90 % hasta el 97 %), `seco`, `bombas` | `consumo` (L/min, perilla en el símbolo) |
 

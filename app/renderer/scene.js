@@ -24,6 +24,8 @@
   const WIRE_COLORS = {
     rojo: "#e0392b", azul: "#2f62d6", celeste: "#55aef0", "marrón": "#8a5a2b", negro: "#2a2e35",
     gris: "#8b929b", blanco: "#eef1f4", naranja: "#f08a24", violeta: "#8e5bd0", "verde-amarillo": "#3fae49",
+    // Cable banana verde (laboratorio: bobinas de las electroválvulas).
+    verde: "#2fae4f",
   };
   const COLORS = { verde: "#37d67a", rojo: "#ff5d5d", amarillo: "#ffc53d", azul: "#3e9bff", blanco: "#f2f4f7", negro: "#2b2f35" };
 
@@ -78,6 +80,9 @@
   // terms: { id: [x, y] } con el punto de entrada del cable (en la grilla).
   const layouts = new Map();
   function symbolFor(dev) {
+    return (dev?.id && blocks().hosts.get(dev.id)?.sym) || baseSymbol(dev);
+  }
+  function baseSymbol(dev) {
     const t = dev.type;
     if (t === "jwsim/jwplc-basic") return { w: S.board.w, h: S.board.h, terms: S.boardEntries, screws: S.boardTerms, sides: S.boardSides, board: true };
     // Una plantilla por variante (p. ej. el modelo de la fuente): la caché va por plantilla.
@@ -105,6 +110,198 @@
 
   function defaultsOf(type) {
     return Object.fromEntries((S.defs.get(type)?.parameters ?? []).map((p) => [p.id, p.default]));
+  }
+
+  // ------------------------------------------------------------ bloques de planta
+  // Una planta sin bornes propios (montacargas, cinta, tanque, puerta…) se
+  // dibuja como un bloque, al estilo de un subsistema: su dibujo adentro y,
+  // abajo, la bornera de la máquina con un grupo por cada equipo que le
+  // pertenece (los sensores que la miden, parámetro «source», y lo que ella
+  // nombra en sus parámetros: motor, bomba, válvulas de agua, sensores). Esos equipos ya no se dibujan sueltos: sus bornes
+  // salen en la bornera. Solo cambia el dibujo: cada cable sigue uniendo los
+  // mismos bornes (SP0.13, M1.U1…) y el simulador no ve el bloque. Con
+  // loose: true en la planta, sus equipos vuelven a dibujarse sueltos.
+  const BLOCK_HOST_CATS = new Set(["Planta", "Proceso", "Robótica"]);
+  const BLOCK_SOURCE_CATS = new Set(["Sensores", "Instrumentación", "Actuadores"]);
+  // Lo que una planta nombra en sus parámetros y va montado en ella. Los
+  // cilindros neumáticos (tope, desviador, empujador) y los variadores no:
+  // tienen su propio circuito y van en el tablero o en el banco.
+  const BLOCK_REF_TYPES = new Set(["jwsim/motor", "jwsim/motor-1ph", "jwsim/motor-3ph", "jwsim/motor-2v", "jwsim/water-valve"]);
+  const BLK = { head: 32, pad: GRID, label: 3 * GRID, strip: 3 * GRID };
+  const blockCache = { stamp: -1, devs: null, hosts: new Map(), memberOf: new Map() };
+  let blockStamp = 0;
+  const blockable = (d) => {
+    const def = S.defs.get(d?.type);
+    return !!def && BLOCK_HOST_CATS.has(def.category ?? "") && !(def.terminals ?? []).length;
+  };
+  const sourceDev = (d) => String(d?.params?.source ?? "").split(".")[0];
+  /** Hosts (planta → bloque) y equipo → planta que lo contiene. */
+  function blocks() {
+    if (blockCache.stamp === blockStamp && blockCache.devs === S.spec.devices) return blockCache;
+    const hosts = new Map();
+    const memberOf = new Map();
+    const devs = S.spec.devices;
+    for (const h of devs) {
+      if (h.loose || !blockable(h)) continue;
+      const hp = { ...defaultsOf(h.type), ...(h.params ?? {}) };
+      // Parámetro de la planta que nombra a cada equipo (motor, bomba, valvula…).
+      const via = new Map();
+      for (const [k, v] of Object.entries(hp)) {
+        if (typeof v !== "string" || k === "source") continue;
+        for (const ref of v.split(/[\s,;]+/)) if (ref && !via.has(ref.split(".")[0])) via.set(ref.split(".")[0], k);
+      }
+      const list = [];
+      for (const d of devs) {
+        if (d.id === h.id || memberOf.has(d.id) || blockable(d) || d.type === "jwsim/jwplc-basic") continue;
+        const cat = S.defs.get(d.type)?.category ?? "";
+        const bySource = sourceDev(d) === h.id && BLOCK_SOURCE_CATS.has(cat);
+        const byRef = via.has(d.id) && (BLOCK_REF_TYPES.has(d.type) || cat === "Sensores" || cat === "Instrumentación");
+        if (!bySource && !byRef) continue;
+        const terms = Object.keys(baseSymbol(d).terms);
+        if (!terms.length) continue;
+        list.push({ dev: d, terms, drive: !bySource && BLOCK_REF_TYPES.has(d.type), via: bySource ? "" : via.get(d.id) });
+      }
+      if (!list.length) continue;
+      // Primero los sensores, después lo que mueve la planta (motor, bomba).
+      list.sort((a, b) => Number(a.drive) - Number(b.drive));
+      for (const m of list) memberOf.set(m.dev.id, h.id);
+      hosts.set(h.id, blockLayout(h, list));
+    }
+    Object.assign(blockCache, { stamp: blockStamp, devs, hosts, memberOf });
+    return blockCache;
+  }
+  const blockHostOf = (id) => {
+    const hid = blocks().memberOf.get(id);
+    return hid ? devById(hid) : null;
+  };
+  const isBlockMember = (id) => blocks().memberOf.has(id);
+  /**
+   * Medidas del bloque: cabecera, dibujo de la planta y bornera. Cada grupo
+   * ocupa (bornes + 1) pasos de grilla, con un paso libre entre grupos; los
+   * bornes caen en la grilla y el cable sale hacia abajo.
+   */
+  function blockLayout(host, list) {
+    const base = baseSymbol(host);
+    const groups = [];
+    let gx = 0;
+    for (const m of list) {
+      const w = (m.terms.length + 1) * GRID;
+      groups.push({ ...m, x: gx, w });
+      gx += w + GRID;
+    }
+    const stripW = gx - GRID;
+    const W = Math.ceil(Math.max(base.w + 2 * BLK.pad, stripW + 4 * GRID, 12 * GRID) / GRID) * GRID;
+    const px = Math.round((W - base.w) / 2 / GRID) * GRID;
+    const py = Math.ceil((BLK.head + BLK.pad) / GRID) * GRID;
+    const ly = py + base.h + BLK.pad;
+    const H = ly + BLK.label + BLK.strip;
+    const sx = Math.round((W - stripW) / 2 / GRID) * GRID;
+    const k = window.JwsimSymbols.SCREW_INSET;
+    const terms = {};
+    for (const g of groups) {
+      g.x += sx;
+      g.terms.forEach((t, i) => {
+        const x = g.x + (i + 1) * GRID;
+        terms[`${g.dev.id}.${t}`] = { x, y: H, sx: x, sy: H - k - 6, side: "b", dev: g.dev.id, term: t };
+      });
+    }
+    return {
+      host: host.id,
+      groups,
+      terms,
+      plant: { x: px, y: py, w: base.w, h: base.h },
+      labelY: ly,
+      stripY: ly + BLK.label,
+      sym: { w: W, h: H, terms: {}, screws: {}, sides: {}, alts: {}, lay: base.lay, block: true },
+    };
+  }
+  /**
+   * El bloque ocupa más que el dibujo suelto de la planta: al aparecer (abrir
+   * el proyecto, agrupar) o al cambiar de tamaño (un sensor más), si pisa a
+   * otro equipo o a otro bloque se corre a la derecha hasta quedar libre.
+   * Mover el bloque a mano después no lo dispara (mismo tamaño).
+   */
+  const blockSizes = { devs: null, seen: new Map() };
+  function settleBlocks() {
+    const { hosts } = blocks();
+    if (blockSizes.devs !== S.spec.devices) blockSizes.devs = S.spec.devices, blockSizes.seen = new Map();
+    const fresh = [...hosts.values()].filter((B) => blockSizes.seen.get(B.host) !== `${B.sym.w}x${B.sym.h}`);
+    for (const B of hosts.values()) blockSizes.seen.set(B.host, `${B.sym.w}x${B.sym.h}`);
+    if (!fresh.length) return false;
+    const M = 2 * GRID;
+    const rectOf = (d) => {
+      const sm = symbolFor(d);
+      return { id: d.id, x1: d.x ?? 0, y1: d.y ?? 0, x2: (d.x ?? 0) + sm.w, y2: (d.y ?? 0) + sm.h };
+    };
+    const hit = (a, b) => a.x1 < b.x2 + M && b.x1 < a.x2 + M && a.y1 < b.y2 + M && b.y1 < a.y2 + M;
+    let moved = false;
+    for (const B of fresh.sort((a, b) => (devById(a.host)?.x ?? 0) - (devById(b.host)?.x ?? 0))) {
+      const h = devById(B.host);
+      if (!h || h.locked) continue;
+      for (let k = 0; k < 60; k++) {
+        const r = rectOf(h);
+        const other = S.spec.devices.filter((d) => d.id !== h.id && !isBlockMember(d.id) && !(d.mount && isMounted(d))).map(rectOf).find((o) => hit(r, o));
+        if (!other) break;
+        h.x = Math.ceil((other.x2 + M) / GRID) * GRID;
+        moved = true;
+      }
+    }
+    return moved;
+  }
+  /** Texto corto del grupo: qué mide o qué mueve en la planta. */
+  function memberRole(m, host) {
+    const src = String(m.dev.params?.source ?? "");
+    if (src.startsWith(`${host}.`)) return src.slice(host.length + 1);
+    return m.via || "";
+  }
+  /** Dibujo del bloque: marco, cabecera, planta (con sus acciones) y bornera. */
+  function drawBlock(dev, B, st, p) {
+    const def = S.defs.get(dev.type);
+    const { w: W, h: H } = B.sym;
+    const icons = window.JwsimComponentIcons;
+    let s = `<rect class="dev-hit" x="0" y="0" width="${W}" height="${H}"/>`;
+    s += `<rect class="blk-frame" x="0" y="0" width="${W}" height="${H}" rx="6"/>`;
+    s += `<rect class="blk-head" x="0" y="0" width="${W}" height="${BLK.head}" rx="6"/><rect class="blk-head" x="0" y="${BLK.head - 8}" width="${W}" height="8"/>`;
+    s += `<text class="blk-title" x="12" y="${BLK.head / 2 + 5}">${esc(dev.id)} · ${esc(def?.name ?? dev.type)}</text>`;
+    s += `<text class="blk-kind" x="${W - 12}" y="${BLK.head / 2 + 4}">BLOQUE DE PLANTA</text>`;
+    s += `<g class="blk-plant" transform="translate(${B.plant.x} ${B.plant.y})">${window.JwsimSymbols.draw(dev.type, B.sym.lay, st, p, def)}</g>`;
+    // Bornera: riel y nombre (X + planta) a la izquierda.
+    const ry = B.stripY;
+    s += `<rect class="blk-rail" x="${B.groups[0].x - 6}" y="${ry + 22}" width="${B.groups.at(-1).x + B.groups.at(-1).w - B.groups[0].x + 12}" height="10" rx="2"/>`;
+    s += `<text class="blk-strip-name" x="${B.groups[0].x - 10}" y="${ry + 31}">X-${esc(dev.id)}</text>`;
+    for (const g of B.groups) {
+      const d = g.dev;
+      const ddef = S.defs.get(d.type);
+      const o = out(d.id);
+      const on = Object.values(o.outputs ?? {}).some((v) => v === true || (typeof v === "number" && v !== 0 && Number.isFinite(v)));
+      const sel = isDeviceSelected(d.id);
+      const color = icons?.catColor?.(ddef?.category) ?? "#94a3b8";
+      const role = memberRole(g, dev.id);
+      const name = ddef?.name ?? d.type;
+      const maxCh = Math.max(4, Math.floor((g.w - 6) / 4.6));
+      const cut = (t) => (t.length > maxCh ? `${t.slice(0, maxCh - 1)}…` : t);
+      const ly = B.labelY;
+      s += `<g class="blk-member${sel ? " selected" : ""}${o.injected?.length ? " fault" : ""}" data-member="${esc(d.id)}">`;
+      s += `<title>${esc(`${d.id} · ${name}${role ? ` · ${role}` : ""}${d.params?.label ? ` · ${d.params.label}` : ""}`)}</title>`;
+      s += `<rect class="blk-tag" x="${g.x}" y="${ly + 4}" width="${g.w}" height="${BLK.label - 8}" rx="4" style="--blk-c:${color}"/>`;
+      s += `<rect x="${g.x}" y="${ly + 4}" width="4" height="${BLK.label - 8}" rx="2" fill="${color}"/>`;
+      s += `<text class="blk-id" x="${g.x + g.w / 2 + 2}" y="${ly + 20}">${esc(cut(d.id))}</text>`;
+      s += `<text class="blk-sub" x="${g.x + g.w / 2 + 2}" y="${ly + 32}">${esc(cut(d.params?.label || name))}</text>`;
+      if (role) s += `<text class="blk-sub blk-role" x="${g.x + g.w / 2 + 2}" y="${ly + 43}">${esc(cut(role))}</text>`;
+      s += `<circle class="blk-led${on ? " on" : ""}" cx="${g.x + g.w - 7}" cy="${ly + 11}" r="3.5"/>`;
+      // Bornes de paso: cuerpo, tornillo y número.
+      for (const t of g.terms) {
+        const bt = B.terms[`${d.id}.${t}`];
+        s += `<rect class="blk-term" x="${bt.x - 9}" y="${ry + 4}" width="18" height="${BLK.strip - 6}" rx="2"/>`;
+        s += `<circle class="blk-screw" cx="${bt.x}" cy="${bt.sy}" r="6"/><path class="blk-screw-slot" d="M${bt.x - 3.5} ${bt.sy}H${bt.x + 3.5}M${bt.x} ${bt.sy - 3.5}V${bt.sy + 3.5}"/>`;
+        s += `<text class="blk-tnum" x="${bt.x}" y="${ry + 17}">${esc(t)}</text>`;
+        s += `<rect x="${bt.x - 4}" y="${H - 4}" width="8" height="4" class="blk-mouth"/>`;
+      }
+      s += `</g>`;
+    }
+    s += `<rect class="sel-frame" x="-2" y="-2" width="${W + 4}" height="${H + 4}" rx="7"/>`;
+    if (st.injected?.length) s += `<g class="dev-fault" transform="translate(${W - 4} 4)"><circle r="11"/><text y="4.5">!</text></g>`;
+    return s;
   }
 
   // ------------------------------------------------------------ placa
@@ -242,6 +439,16 @@
   // Borne: entrada del cable (x, y), tornillo (sx, sy) y lado (arriba/abajo).
   function termPos(end) {
     const i = end.indexOf(".");
+    // Equipo dentro de un bloque de planta: su borne está en la bornera del bloque.
+    const host = blockHostOf(end.slice(0, i));
+    if (host) {
+      const B = blocks().hosts.get(host.id);
+      const bt = B?.terms[end];
+      if (!bt) return null;
+      const hx = host.x ?? 0;
+      const hy = host.y ?? 0;
+      return { x: hx + bt.x, y: hy + bt.y, sx: hx + bt.sx, sy: hy + bt.sy, up: false, board: false, box: { x1: hx, y1: hy, x2: hx + B.sym.w, y2: hy + B.sym.h } };
+    }
     const dev = devById(end.slice(0, i));
     if (!dev) return null;
     const sym = symbolFor(dev);
@@ -457,7 +664,7 @@
 
   // Cajas que los cables no atraviesan (en celdas de grilla, bordes incluidos).
   function obstacles() {
-    return S.spec.devices.map((dev) => {
+    return S.spec.devices.filter((dev) => !isBlockMember(dev.id)).map((dev) => {
       const sym = symbolFor(dev);
       const x = dev.x ?? 0;
       const y = dev.y ?? 0;
@@ -1099,7 +1306,16 @@
   }
 
   function renderDevice(dev, force = false) {
+    // Dentro de un bloque de planta: lo dibuja el bloque (su grupo en la bornera).
+    if (isBlockMember(dev.id)) {
+      for (const el of document.querySelectorAll(`#scene-root .dev[data-id="${CSS.escape(dev.id)}"], #scene-terms > g[data-id="${CSS.escape(dev.id)}"]`)) el.remove();
+      S.rendered.delete(dev.id);
+      const host = blockHostOf(dev.id);
+      if (host) renderDevice(host);
+      return;
+    }
     const sym = symbolFor(dev);
+    const B = sym.block ? blocks().hosts.get(dev.id) : null;
     let g = document.querySelector(`#scene-root .dev[data-id="${CSS.escape(dev.id)}"]`);
     if (!g) {
       g = document.createElementNS(NS, "g");
@@ -1126,7 +1342,14 @@
     if (CS?.isValve(dev)) {
       cylTag = CS.cylinderName(S.spec.devices, dev.id).tag;
     }
-    const sig = JSON.stringify([st.outputs, st.contacts, st.damaged, st.tripped, st.injected, dev.params, S.running, st.t_ms, wired, mounted, hosting, dev.mount, cylTag]);
+    // Bloque de planta: también cambia con el estado, los cables y la selección de sus equipos.
+    const blk = B
+      ? B.groups.map((m) => {
+          const o = out(m.dev.id);
+          return [m.dev.id, m.terms.length, o.outputs, o.injected, isDeviceSelected(m.dev.id), m.dev.params, B.sym.w, B.sym.h];
+        })
+      : null;
+    const sig = JSON.stringify([st.outputs, st.contacts, st.damaged, st.tripped, st.injected, dev.params, S.running, st.t_ms, wired, mounted, hosting, dev.mount, cylTag, blk]);
     const tg = document.querySelector(`#scene-terms > g[data-id="${CSS.escape(dev.id)}"]`);
     if (tg) setAttr(tg, "transform", `translate(${dev.x ?? 0} ${dev.y ?? 0})`);
     if (!force && S.rendered.get(dev.id) === sig && tg) return;
@@ -1160,6 +1383,8 @@
       const plcWired = S.spec.wiring.some((w) => w.from.startsWith(`${dev.id}.`) || w.to.startsWith(`${dev.id}.`));
       if (plcWired && st.outputs && st.outputs.powered === false && S.snap) html += `<text class="dev-note bad" x="${sym.w / 2}" y="-8">sin 24 VDC en 24VDC/M0</text>`;
       leds.innerHTML = html;
+    } else if (B) {
+      setSvgHtml(g, drawBlock(dev, B, st, { ...defaultsOf(dev.type), ...(dev.params ?? {}) }));
     } else {
       const p = { ...defaultsOf(dev.type), ...(dev.params ?? {}) };
       const invertLimit = baseType(dev.type) === "limit-switch" && p.orientacion === "abajo";
@@ -1196,7 +1421,7 @@
     }
     setAttr(t, "transform", `translate(${dev.x ?? 0} ${dev.y ?? 0})`);
     const hide = mounted ? new Set(mountRule(dev)?.hide ?? []) : new Set();
-    const tkey = [...hide].join(",");
+    const tkey = [...hide].join(",") + (B ? `|${Object.keys(B.terms).join(",")}` : "");
     if (t.childElementCount && !force && t.dataset.hide === tkey) return;
     t.dataset.hide = tkey;
     let th = "";
@@ -1212,12 +1437,18 @@
     for (const [id, pts] of Object.entries(sym.alts ?? {})) {
       for (const [x, y] of pts) th += `<g class="term alt" data-term="${esc(`${dev.id}.${id}`)}"><circle cx="${x}" cy="${y}" r="7"/><title>${esc(`${dev.id}.${id}`)}</title></g>`;
     }
+    // Bornera del bloque: cada borne es el del equipo de adentro (SP0.13, M1.U1…).
+    for (const [end, bt] of Object.entries(B?.terms ?? {})) {
+      th += `<g class="term" data-term="${esc(end)}"><circle cx="${bt.x}" cy="${bt.sy}" r="9"/><title>${esc(`${end} · en ${dev.id}`)}</title></g>`;
+    }
     t.innerHTML = th;
   }
 
   function render(force = false) {
     if (S.view !== "scene") return;
-    const keep = new Set(S.spec.devices.map((d) => d.id));
+    blockStamp++;
+    settleBlocks();
+    const keep = new Set(S.spec.devices.filter((d) => !isBlockMember(d.id)).map((d) => d.id));
     for (const g of [...$("scene-board").children, ...$("scene-devices").children, ...$("scene-terms").children]) if (!keep.has(g.dataset.id)) g.remove();
     settleMounts();
     for (const dev of S.spec.devices) renderDevice(dev, force);
@@ -1313,6 +1544,17 @@
         const nWired = terms.filter((t) => ends.has(`${dev.id}.${t.id}`) || linked.has(t.id)).length;
         html += `<div class="insp-head" title="${esc(def.type)}@${esc(def.version)}"><b>${esc(dev.id)}</b><span>${esc(def.name)}</span></div>`;
         html += `<div class="insp-meta">${esc(def.category ?? "Otros")} · ${terms.length} bornes</div>`;
+        // Bloque de planta: sus equipos en la bornera o sueltos en el esquema.
+        const inHost = blockHostOf(dev.id);
+        if (inHost) {
+          html += `<div class="insp-block-note">Dentro del bloque <b>${esc(inHost.id)}</b>: sus bornes están en la bornera X-${esc(inHost.id)}.</div>`;
+        } else if (blockable(dev)) {
+          const nIn = blocks().hosts.get(dev.id)?.groups.length ?? 0;
+          if (nIn || dev.loose) {
+            html += `<div class="insp-block-note">${dev.loose ? "Sus equipos (sensores, motor) se dibujan sueltos." : `Bloque de planta con ${nIn} equipo${nIn === 1 ? "" : "s"} en su bornera.`} ` +
+              `<button class="small link" type="button" data-block-toggle="${esc(dev.id)}" ${S.running || locked ? "disabled" : ""}>${dev.loose ? "Agrupar en bloque" : "Dibujarlos sueltos"}</button></div>`;
+          }
+        }
         if (locked) html += `<div class="insp-lock-banner"><span>🔒 Bloqueado para edición</span><button class="small link" type="button" data-unlock="${esc(dev.id)}" ${S.running ? "disabled" : ""}>Desbloquear</button></div>`;
         // Fallas (G9): con la simulación en marcha, se inyectan y se quitan.
         const opts = dev.type === "jwsim/jwplc-basic" || !S.running || window.JwsimDiag?.active?.() ? [] : faultOptions(dev, def, st);
@@ -1891,12 +2133,12 @@
     return { added };
   }
 
-  function addWire(from, to) {
+  function addWire(from, to, forced = null) {
     if (from === to || from.split(".")[0] === to.split(".")[0] && from === to) return false;
     if (S.spec.wiring.some((w) => (w.from === from && w.to === to) || (w.from === to && w.to === from))) return false;
     pushHistory();
     // El color se fija al crear (según el polo de las puntas; negro para el mando).
-    const color = poleColor(from, S.staticPoles) ?? poleColor(to, S.staticPoles) ?? "negro";
+    const color = forced ?? poleColor(from, S.staticPoles) ?? poleColor(to, S.staticPoles) ?? "negro";
     S.spec.wiring.push({ from, to, color });
     S.sel = { kind: "wire", id: S.spec.wiring.length - 1 };
     changed();
@@ -2127,7 +2369,7 @@
 
   function cleanSpec() {
     return {
-      devices: S.spec.devices.map(({ id, type, version, params, x, y, mount, p3, locked }) => ({
+      devices: S.spec.devices.map(({ id, type, version, params, x, y, mount, p3, locked, loose }) => ({
         id,
         type,
         ...(version ? { version } : {}),
@@ -2137,6 +2379,7 @@
         ...(mount ? { mount } : {}),
         ...(p3 ? { p3 } : {}),
         ...(locked ? { locked: true } : {}),
+        ...(loose ? { loose: true } : {}),
       })),
       wiring: S.spec.wiring.map(({ from, to, color, points, cable, ref }) => ({
         from,
@@ -2161,6 +2404,8 @@
       ...(p.panel ? { panel: p.panel } : {}),
       ...(p.pneuBoards?.length ? { pneuBoards: p.pneuBoards } : {}),
       ...(p.pieces?.length ? { pieces: p.pieces } : {}),
+      // Laboratorio virtual: módulo prearmado (lab-kits.js), cableado en 3D.
+      ...(p.lab?.kind ? { lab: { kind: p.lab.kind } } : {}),
     };
     return Object.keys(out).length ? out : null;
   }
@@ -2294,7 +2539,9 @@
         const cur = Number(
           (S.running ? out(dev.id).outputs?.[action] : undefined) ?? dev.params?.[action] ?? defaultsOf(dev.type)[action] ?? 0,
         );
-        const local = (q) => (spec.startsWith("y") ? q.y - (dev.y ?? 0) : q.x - (dev.x ?? 0));
+        // En un bloque de planta el dibujo va corrido dentro del marco.
+        const o0 = blocks().hosts.get(dev.id)?.plant ?? { x: 0, y: 0 };
+        const local = (q) => (spec.startsWith("y") ? q.y - (dev.y ?? 0) - o0.y : q.x - (dev.x ?? 0) - o0.x);
         S.drag = { kind: "act", dev, action, spec, local, off: local(w) - window.JwsimSymbols.dragPos(spec, cur), last: cur, moved: false };
         svg.setPointerCapture(e.pointerId);
         return;
@@ -2318,6 +2565,15 @@
           const i = opts.indexOf(Number(cur ?? 0));
           act(id, action, opts[(i + 1) % opts.length]);
         }
+        return;
+      }
+      // Grupo de un equipo en la bornera de un bloque de planta: lo elige
+      // (inspector, fallas, parámetros) sin mover el bloque.
+      const memEl = e.target.closest("[data-member]");
+      if (memEl && devById(memEl.dataset.member)) {
+        e.preventDefault();
+        S.sel = { kind: "device", id: memEl.dataset.member };
+        render();
         return;
       }
       if (devEl) {
@@ -2803,6 +3059,19 @@
       setParam(dev, id, p.type === "boolean" ? el.checked : p.type === "number" ? Number(el.value) : el.value);
     });
     $("scene-inspector").addEventListener("click", (e) => {
+      const bt = e.target.closest("[data-block-toggle]");
+      if (bt && !S.running) {
+        const d = devById(bt.dataset.blockToggle);
+        if (d) {
+          pushHistory();
+          if (d.loose) delete d.loose;
+          else d.loose = true;
+          // Sueltos: cada equipo vuelve al lugar que tenía guardado.
+          S.fitted = false;
+          changed();
+        }
+        return;
+      }
       const un = e.target.closest("[data-unlock]");
       if (un && !un.disabled) {
         Scene.setLocked("device", un.dataset.unlock, false);
@@ -2993,6 +3262,7 @@
     // y, si hay referencias, para sus rótulos («→ destino»).
     const refs = S.spec.wiring.some((w) => w.ref) || cablesOf().some((c) => c.ref) ? 60 : 0;
     for (const d of S.spec.devices) {
+      if (isBlockMember(d.id)) continue;
       const s = symbolFor(d);
       x0 = Math.min(x0, d.x ?? 0);
       y0 = Math.min(y0, (d.y ?? 0) - 70 - refs);
@@ -3011,9 +3281,19 @@
     } catch {
       /* sin caja (vista oculta): basta con los equipos */
     }
-    S.zoom = Math.min(2, Math.max(0.2, Math.min((box.width - 40) / (x1 - x0), (box.height - 40) / (y1 - y0))));
+    // En media pantalla los paneles laterales flotan sobre el lienzo: se
+    // encuadra en la parte que queda a la vista, no debajo de ellos.
+    const cover = (id, side) => {
+      const el = $(id);
+      if (!el || !el.offsetParent || getComputedStyle(el).position !== "absolute") return 0;
+      const r = el.getBoundingClientRect();
+      return side === "left" ? Math.max(0, Math.min(box.width, r.right - box.left)) : Math.max(0, Math.min(box.width, box.right - r.left));
+    };
+    const offL = cover("scene-left", "left"), offR = cover("scene-side", "right");
+    const w = Math.max(120, box.width - offL - offR);
+    S.zoom = Math.min(2, Math.max(0.2, Math.min((w - 40) / (x1 - x0), (box.height - 40) / (y1 - y0))));
     // Centrado a lo ancho y a lo alto: al entrar, el esquema entero a la vista.
-    S.pan = { x: Math.max(20, (box.width - (x1 - x0) * S.zoom) / 2) - x0 * S.zoom, y: Math.max(20, (box.height - (y1 - y0) * S.zoom) / 2) - y0 * S.zoom };
+    S.pan = { x: offL + Math.max(20, (w - (x1 - x0) * S.zoom) / 2) - x0 * S.zoom, y: Math.max(20, (box.height - (y1 - y0) * S.zoom) / 2) - y0 * S.zoom };
     S.manualView = false;
     render();
   }
@@ -3220,7 +3500,23 @@
       if (!groups.has(d.category)) groups.set(d.category, []);
       groups.get(d.category).push(d);
     }
-    box.innerHTML = [...groups]
+    // Laboratorio virtual: módulos prearmados (lab-kits.js); un clic los pone.
+    const kits = window.JwsimLab?.list?.() ?? [];
+    const labHtml = kits.length
+      ? `<div class="palette-cat" data-cat="Laboratorio"><i class="ctree-dot" style="background:#0ea5e9"></i>Laboratorio</div><div class="palette-grid palette-kits" data-cat="Laboratorio">` +
+        kits
+          .map(
+            (k) =>
+              `<button class="palette-kit" type="button" data-kit="${esc(k.kind)}" data-cat="Laboratorio" data-search="${esc(`${k.name} ${k.description} laboratorio módulo prearmado`.toLowerCase())}" title="${esc(`${k.name}: ${k.description}`)}">` +
+              `<svg viewBox="0 0 60 44" width="60" height="44" aria-hidden="true"><rect x="2" y="2" width="56" height="40" rx="3" fill="#c9ced4" stroke="#5b6570"/><rect x="6" y="6" width="26" height="9" rx="1" fill="#3a4048"/>` +
+              `<circle cx="42" cy="11" r="4" fill="#2fae4f"/><circle cx="52" cy="11" r="4" fill="#d8282d"/><circle cx="42" cy="22" r="4" fill="#2fae4f"/><circle cx="52" cy="22" r="4" fill="#d8282d"/>` +
+              [0, 1, 2, 3, 4, 5].map((i) => `<circle cx="${8 + i * 5}" cy="28" r="1.8" fill="${i % 2 ? "#23272d" : "#d8282d"}"/><circle cx="${8 + i * 5}" cy="35" r="1.8" fill="${i % 2 ? "#23272d" : "#f2cf1d"}"/>`).join("") +
+              `</svg><span>${esc(k.name)}</span></button>`,
+          )
+          .join("") +
+        `</div>`
+      : "";
+    box.innerHTML = labHtml + [...groups]
       .map(
         ([cat, list]) =>
           `<div class="palette-cat" data-cat="${esc(cat)}"><i class="ctree-dot" style="background:${window.JwsimComponentIcons?.catColor?.(cat) ?? "#94a3b8"}"></i>${esc(cat)}</div><div class="palette-grid" data-cat="${esc(cat)}">` +
@@ -3243,6 +3539,16 @@
       return;
     }
     box.dataset.wired = "1";
+    box.addEventListener("click", (e) => {
+      const k = e.target.closest?.(".palette-kit");
+      if (!k) return;
+      const r = insertKit(k.dataset.kit);
+      if (r?.error) window.consoleWrite?.(`[jwsim] ${r.error}\n`, "fatal");
+      else {
+        window.consoleWrite?.(`[jwsim] Laboratorio: módulo «${window.JwsimLab.KITS[k.dataset.kit].name}» puesto. Cablee con cables banana en la Planta 3D (clic en un borne y en otro).\n`, "sys");
+        window.JwsimTabs?.setSchem?.("iec");
+      }
+    });
     const itemOf = (e) => e.target.closest?.(".palette-item");
     box.addEventListener("pointerover", (e) => {
       const b = itemOf(e);
@@ -3324,7 +3630,7 @@
     $("scene-add-filter").addEventListener("input", (e) => {
       const q = e.target.value.trim().toLowerCase();
       const shown = new Set();
-      for (const b of box.querySelectorAll(".palette-item")) {
+      for (const b of box.querySelectorAll(".palette-item, .palette-kit")) {
         b.hidden = !!q && !b.dataset.search.includes(q);
         if (!b.hidden) shown.add(b.dataset.cat);
       }
@@ -3378,7 +3684,82 @@
     }
   }
 
+  /**
+   * Laboratorio virtual: pone en la escena un módulo prearmado (lab-kits.js)
+   * con sus equipos, sus cables de fábrica y plant3d.lab. Reutiliza el PLC
+   * del proyecto; un equipo con el mismo id y tipo también se reutiliza, y
+   * uno con el mismo id y otro tipo impide ponerlo (se avisa).
+   */
+  function insertKit(kind) {
+    if (S.running) return { error: "Detenga la simulación para poner un módulo" };
+    const kit = window.JwsimLab?.KITS?.[kind];
+    if (!kit) return { error: `módulo desconocido: ${kind}` };
+    if (S.spec.plant3d?.lab?.kind && S.spec.plant3d.lab.kind !== kind) return { error: "El proyecto ya tiene otro módulo de laboratorio" };
+    const plc = S.spec.devices.find((d) => d.type === "jwsim/jwplc-basic");
+    const idOf = (id) => (id === "plc" && plc ? plc.id : id);
+    for (const k of kit.devices) {
+      const cur = devById(idOf(k.id));
+      if (cur && cur.type !== k.type) return { error: `Ya hay un ${cur.id} de otro tipo: cámbiele el nombre para poner el módulo` };
+    }
+    pushHistory();
+    // Lugar en el esquema: una grilla a la derecha de lo que ya hay.
+    let x0 = 0;
+    for (const d of S.spec.devices) if (!isBlockMember(d.id)) x0 = Math.max(x0, (d.x ?? 0) + symbolFor(d).w);
+    x0 = snap(x0 + 120);
+    let cx = x0;
+    let cy = 0;
+    let rowH = 0;
+    for (const k of kit.devices) {
+      const id = idOf(k.id);
+      if (devById(id)) continue;
+      const sym = symbolFor({ type: k.type, params: k.params ?? {} });
+      if (cx > x0 + 1400) {
+        cx = x0;
+        cy += rowH + 120;
+        rowH = 0;
+      }
+      S.spec.devices.push({ id, type: k.type, ...(k.params ? { params: structuredClone(k.params) } : {}), x: cx, y: snap(cy) });
+      cx = snap(cx + sym.w + 80);
+      rowH = Math.max(rowH, sym.h);
+    }
+    const end = (e) => `${idOf(e.slice(0, e.indexOf(".")))}${e.slice(e.indexOf("."))}`;
+    for (const w of kit.wiring) {
+      const from = end(w.from);
+      const to = end(w.to);
+      if (S.spec.wiring.some((q) => (q.from === from && q.to === to) || (q.from === to && q.to === from))) continue;
+      S.spec.wiring.push({ from, to, ...(w.color ? { color: w.color } : {}) });
+    }
+    S.spec.plant3d = { ...(S.spec.plant3d ?? {}), lab: { kind } };
+    S.fitted = false;
+    changed();
+    fit();
+    return { ok: true };
+  }
+  /** Quita el cable entre dos bornes (en cualquier sentido). */
+  function removeWireBetween(a, b) {
+    if (S.running) return false;
+    const i = S.spec.wiring.findIndex((w) => (w.from === a && w.to === b) || (w.from === b && w.to === a));
+    if (i < 0) return false;
+    pushHistory();
+    S.spec.wiring.splice(i, 1);
+    if (S.sel?.kind === "wire") S.sel = null;
+    changed();
+    return true;
+  }
+
   const Scene = {
+    // Laboratorio virtual: cables banana tendidos en la Planta 3D y módulos prearmados.
+    addWire: (a, b, color = null) => {
+      if (S.running) return false;
+      // El esquema IEC abrirá la hoja de este cable (no la del circuito de 230 VAC).
+      // (sin la fuente, la red ni el PLC: están en varias hojas).
+      const ids = [a, b].map((e) => e.slice(0, e.indexOf(".")));
+      const own = ids.filter((id) => !/\/(power-24vdc|power-230vac|power-3ph|jwplc-basic)$/.test(devById(id)?.type ?? ""));
+      window.JwsimIec?.focusDevs?.(own.length ? own : ids);
+      return addWire(a, b, color);
+    },
+    removeWire: (a, b) => removeWireBetween(a, b),
+    insertKit: (kind) => insertKit(kind),
     // Escena del proyecto (campo "scene" del .jwsim).
     load(sc, { preserveView = false } = {}) {
       S.spec = { devices: structuredClone(sc?.devices ?? []), wiring: structuredClone(sc?.wiring ?? []), cables: structuredClone(sc?.cables ?? []), ...(sc?.plant3d ? { plant3d: structuredClone(sc.plant3d) } : {}) };
@@ -3563,16 +3944,26 @@
       const dev = devById(id);
       if (!dev) return false;
       S.sel = { kind: "device", id };
-      const sym = symbolFor(dev);
+      // Dentro de un bloque de planta se señala su grupo en la bornera.
+      const host = blockHostOf(id);
+      const grp = host && blocks().hosts.get(host.id)?.groups.find((m) => m.dev.id === id);
+      const B = host && blocks().hosts.get(host.id);
+      const box = grp
+        ? { x: (host.x ?? 0) + grp.x, y: (host.y ?? 0) + B.labelY, w: grp.w, h: B.sym.h - B.labelY }
+        : (() => {
+            const sm = symbolFor(dev);
+            return { x: dev.x ?? 0, y: dev.y ?? 0, w: sm?.w ?? 0, h: sm?.h ?? 0 };
+          })();
+      const sym = box;
       if (S.view === "scene") {
-        focusOn((dev.x ?? 0) + (sym?.w ?? 0) / 2, (dev.y ?? 0) + (sym?.h ?? 0) / 2);
+        focusOn(box.x + box.w / 2, box.y + box.h / 2);
         const hLayer = $("scene-handles");
         if (hLayer && sym) {
           hLayer.querySelector(".scene-ping")?.remove();
           const r = document.createElementNS(NS, "rect");
           r.setAttribute("class", "scene-ping");
-          r.setAttribute("x", String((dev.x ?? 0) - 6));
-          r.setAttribute("y", String((dev.y ?? 0) - 6));
+          r.setAttribute("x", String(box.x - 6));
+          r.setAttribute("y", String(box.y - 6));
           r.setAttribute("width", String(sym.w + 12));
           r.setAttribute("height", String(sym.h + 12));
           r.setAttribute("rx", "6");

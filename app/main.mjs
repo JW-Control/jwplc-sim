@@ -26,7 +26,7 @@ import { openArg, openPlcDir } from "./lib/open-arg.mjs";
 import { MARK, syncExample, syncExercise } from "./lib/exercise-copy.mjs";
 import { checkGoals, GoalTracker } from "./lib/goals.mjs";
 import { levels, loadProgress, markDone, markLesson, nextAfter, saveProgress } from "./lib/learning.mjs";
-import { APRENDE, ARQUITECTURAS, imageOf, lessonById, listAprendeExamples, listArquitecturas, listCurso, listCursoIec, listRetos, PRACTICAS, RETOS } from "../cli/lib/aprende.mjs";
+import { APRENDE, ARQUITECTURAS, imageOf, LABORATORIO, lessonById, listAprendeExamples, listArquitecturas, listCurso, listCursoIec, listLaboratorio, listRetos, PRACTICAS, RETOS } from "../cli/lib/aprende.mjs";
 import { DebugSession } from "./lib/debug-session.mjs";
 import { IoBridge } from "./lib/io-bridge.mjs";
 import { ComBridge, comAvailable, listComPorts } from "./lib/com-bridge.mjs";
@@ -629,6 +629,20 @@ ipcMain.handle("archs:open", (_e, id) => {
   const res = openProject(join(dst, `${id}.jwsim`));
   const card = join(dst, "VITRINA.md");
   return { ...res, showcase: existsSync(card) ? readFileSync(card, "utf8") : "" };
+});
+
+// ---------------------------------------------------------------- laboratorio virtual
+// Bancos prearmados (JWPLC_Aprende/extras/laboratorio/<id>): se abren como
+// copia en la carpeta de trabajo (Laboratorio/<id>) y se cablean en 3D.
+ipcMain.handle("labs:list", () => listLaboratorio());
+ipcMain.handle("labs:open", (_e, id) => {
+  if (!/^[\w.-]+$/.test(id)) throw new Error(`banco de laboratorio inválido: ${id}`);
+  const src = join(LABORATORIO, id);
+  const dst = join(workspaceDir(), "Laboratorio", id);
+  syncExercise(src, dst);
+  const res = openProject(join(dst, `${id}.jwsim`));
+  const guide = join(dst, "GUIA.md");
+  return { ...res, guide: existsSync(guide) ? readFileSync(guide, "utf8") : "" };
 });
 
 // Objetivos en vivo del ejercicio abierto (null: ninguno). Cuentan desde la

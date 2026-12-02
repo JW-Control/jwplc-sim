@@ -8,6 +8,7 @@
 //                                  programa en ST/, LD/ y FBD/ (proyectos del OpenPLC Editor)
 //   extras/retos/<id>/             retos calificables (.jwsim, ENUNCIADO.md, rubrica.json, sketch, solucion)
 //   extras/arquitecturas/<id>/     casos de la vitrina (.jwsim, VITRINA.md, sketch)
+//   extras/laboratorio/<id>/       laboratorio virtual: módulos prearmados que se cablean en 3D (.jwsim, GUIA.md, sketch)
 //   extras/imagenes/               miniaturas (reto-<id>.jpg, arq-<id>.jpg)
 //   catalogo.json                  todo lo anterior resumido para la web (gen-catalogo.mjs)
 // La usan la app (Inicio, Ejemplos), jwsim-cli, las pruebas y la web.
@@ -23,6 +24,7 @@ export const APRENDE_NAME = "JWPLC_Aprende";
 export const RETOS = join(APRENDE, "extras", "retos");
 export const PRACTICAS = join(APRENDE, "extras", "practicas");
 export const ARQUITECTURAS = join(APRENDE, "extras", "arquitecturas");
+export const LABORATORIO = join(APRENDE, "extras", "laboratorio");
 export const IMAGENES = join(APRENDE, "extras", "imagenes");
 export const CATALOGO = join(APRENDE, "catalogo.json");
 
@@ -178,6 +180,30 @@ export function listArquitecturas(root = join(APRENDE, "extras", "arquitecturas"
       out.push({ id: d, title: loadProject(f).project.name, summary });
     } catch {
       // una arquitectura rota no impide listar las demás
+    }
+  }
+  return out;
+}
+
+/** Bancos del laboratorio virtual con el resumen de su GUIA.md (como las arquitecturas). */
+export function listLaboratorio(root = LABORATORIO) {
+  if (!existsSync(root)) return [];
+  const out = [];
+  for (const d of readdirSync(root).sort()) {
+    const f = join(root, d, `${d}.jwsim`);
+    if (!existsSync(f)) continue;
+    try {
+      let summary = "";
+      try {
+        // GUIA.md: la primera línea es el título; las siguientes, hasta «Qué probar», la descripción.
+        const lines = readFileSync(join(root, d, "GUIA.md"), "utf8").split(/\r?\n/).slice(1);
+        const end = lines.findIndex((l) => /^\s*#*\s*(Qué probar|Cómo cablear)/.test(l));
+        summary = lines.slice(0, end < 0 ? 3 : end).map((l) => l.trim()).filter(Boolean).join(" ");
+      } catch {}
+      const { project } = loadProject(f);
+      out.push({ id: d, title: project.name, summary, kind: project.scene?.plant3d?.lab?.kind ?? null });
+    } catch {
+      // un banco roto no impide listar los demás
     }
   }
   return out;

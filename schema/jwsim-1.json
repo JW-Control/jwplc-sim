@@ -207,6 +207,10 @@
                   "x",
                   "z"
                 ]
+              },
+              "loose": {
+                "type": "boolean",
+                "description": "Solo para una planta (montacargas, cinta, tanque…): true dibuja sueltos en el esquema sus sensores y su motor; sin él van en la bornera de su bloque de planta. No cambia el circuito."
               }
             }
           }
@@ -316,6 +320,21 @@
                   "type": "object"
                 }
               }
+            },
+            "lab": {
+              "type": "object",
+              "description": "Laboratorio virtual: módulo didáctico prearmado (app/renderer/lab-kits.js) que se arma en la Planta 3D con bornes banana; los cables banana son cables de la escena. Ver docs/LABORATORIO.md.",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "tablero-mando",
+                    "electroneumatico"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ]
             },
             "pieces": {
               "type": "array",

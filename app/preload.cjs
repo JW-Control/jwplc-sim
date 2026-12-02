@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld("jwsim", {
   openExternal: (url) => ipcRenderer.invoke("shell:openExternal", url),
   listArchs: () => ipcRenderer.invoke("archs:list"),
   openArch: (id) => ipcRenderer.invoke("archs:open", id),
+  listLabs: () => ipcRenderer.invoke("labs:list"),
+  openLab: (id) => ipcRenderer.invoke("labs:open", id),
   exerciseInfo: (file) => ipcRenderer.invoke("exercise:info", file),
   exerciseStarter: (id, lesson) => ipcRenderer.invoke("exercise:starter", id, lesson),
   gradeExercise: (file, sketchDir) => ipcRenderer.invoke("exercise:grade", { file, sketchDir }),
