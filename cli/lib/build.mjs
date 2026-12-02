@@ -75,6 +75,9 @@ export function preprocessSketch(sketchDir, outFile) {
   const extra = readdirSync(sketchDir)
     .filter((f) => /\.(c|cpp|S)$/.test(f))
     .map((f) => join(sketchDir, f));
+  // Como arduino-cli: la subcarpeta src/ del sketch se compila entera.
+  const srcDir = join(sketchDir, "src");
+  if (existsSync(srcDir)) extra.push(...listSources(srcDir, true));
   return [outFile, ...extra];
 }
 
@@ -380,7 +383,16 @@ export async function buildSketch(sketchDir, options = {}) {
   const pkgTree = join(pkgRoot, lock.JWPLC_PACKAGE_TREE);
   const manifest = JSON.parse(readFileSync(join(ROOT, "sim", "core-manifest.json"), "utf8"));
   const board = readBoard(pkgTree, boardId);
-  const coreDir = join(pkgTree, "cores", "jwcontrol");
+  // Núcleo de la placa: el JWPLC Basic usa cores/jwcontrol (en boards.txt
+  // figura el stub precompilado); otra placa del package, como «ESP32 Board»
+  // (core esp32), compila su propio núcleo con la misma clasificación del
+  // manifiesto (solo las fuentes que existen en ese núcleo).
+  const coreName = /^jwcontrol/.test(board["build.core"] ?? "jwcontrol") ? "jwcontrol" : board["build.core"];
+  const coreDir = join(pkgTree, "cores", coreName);
+  // Placa virtual (sim/boards/<id>) o, en modo desarrollador, una carpeta
+  // externa con su board.h/board.cpp (options.simBoardDir).
+  const simBoardDir = options.simBoardDir ? resolve(options.simBoardDir) : join(ROOT, "sim", "boards", boardId);
+  if (!existsSync(join(simBoardDir, "board.h"))) throw new Error(`no hay placa virtual para '${boardId}' (${simBoardDir})`);
   const variantDir = join(pkgTree, "variants", board["build.variant"]);
 
   const sketchName = basename(resolve(sketchDir));
@@ -409,6 +421,7 @@ export async function buildSketch(sketchDir, options = {}) {
     `-DARDUINO_BOARD="${board["build.board"]}"`,
     `-DARDUINO_VARIANT="${board["build.variant"]}"`,
     `-DARDUINO_FQBN="jwcontrol:esp32:${boardId}"`,
+    ...(coreName === "jwcontrol" ? [] : [`-DJWSIM_CORE_${coreName.toUpperCase()}=1`]),
     "-DESP32=ESP32",
     "-DCORE_DEBUG_LEVEL=0",
     "-DARDUINO_USB_CDC_ON_BOOT=0",
@@ -418,6 +431,8 @@ export async function buildSketch(sketchDir, options = {}) {
     ...readBuildOpt(resolve(sketchDir)),
     "-DJWPLC_LIBRARY_DISCOVERY_PHASE=0",
     "-DJWSIM=1",
+    // Defines extra de la placa externa (modo desarrollador, options.defines).
+    ...(options.defines ?? []).map((d) => `-D${d}`),
     ...(tc.os === "windows" ? ["-D_POSIX_THREAD_SAFE_FUNCTIONS"] : []),
   ];
   // platform.txt pone "-I{build.source.path}" (carpeta original del sketch)
@@ -447,7 +462,7 @@ export async function buildSketch(sketchDir, options = {}) {
   // simulado: el modelo de costos no depende del código generado.
   const sketchRoots = [resolve(sketchDir), join(outDir, "sketch")].map((d) => d + sep);
   const isSketchUnit = (file) => sketchRoots.some((r) => resolve(file).startsWith(r));
-  const isSimUnit = (file) => resolve(file).startsWith(join(ROOT, "sim") + sep);
+  const isSimUnit = (file) => [join(ROOT, "sim"), simBoardDir].some((d) => resolve(file).startsWith(d + sep));
   // El sketch se compila en C++20; el package, en C++23 (gnu++2b, como en la
   // placa). Con libstdc++ 14, <memory> trae <format> en C++23 y cada unidad
   // instancia toda su maquinaria: el .ino tardaba 4 veces más (1,6 s en
@@ -618,15 +633,15 @@ export async function buildSketch(sketchDir, options = {}) {
   const units = [];
   const add = (group, file) => units.push({ group, file });
   sketchSources.forEach((f) => add("sketch", f));
-  manifest.compile.forEach((f) => add("core", join(coreDir, f)));
+  manifest.compile.filter((f) => existsSync(join(coreDir, f))).forEach((f) => add("core", join(coreDir, f)));
   usedLibs.forEach((lib) => lib.sources.forEach((f) => add(`lib_${lib.name}`, f)));
   for (const [name, comp] of Object.entries(manifest.idfComponents ?? {})) {
     comp.sources.forEach((f) => add(`idf_${name}`, join(thirdParty[comp.source], f)));
   }
-  for (const sub of ["engine/src", "hal/src", "models", "boards/" + boardId, "runner"]) {
-    listSources(join(ROOT, "sim", sub), true).forEach((f) => add("jwsim", f));
+  for (const dir of [...["engine/src", "hal/src", "models"].map((sub) => join(ROOT, "sim", sub)), simBoardDir, join(ROOT, "sim", "runner")]) {
+    listSources(dir, true).forEach((f) => add("jwsim", f));
   }
-  const simIncludes = [join(ROOT, "sim", "models", "include"), join(ROOT, "sim", "boards", boardId)];
+  const simIncludes = [join(ROOT, "sim", "models", "include"), simBoardDir];
 
   log(`[build] ${units.length} unidades, ${usedLibs.length} librerías, destino ${target}`);
   // Header precompilado para el .ino: el preprocesado empieza con
@@ -847,6 +862,7 @@ export async function buildSketch(sketchDir, options = {}) {
       {
         sketch: resolve(sketchDir),
         board: boardId,
+        ...(options.simBoardDir ? { simBoard: simBoardDir } : {}),
         target,
         package: { ref: lock.JWPLC_PACKAGE_REF, commit: lock.JWPLC_PACKAGE_COMMIT },
         libraries: usedLibs.map((l) => ({ name: l.name, origin: l.origin })),

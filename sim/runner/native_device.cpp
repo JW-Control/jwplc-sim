@@ -21,7 +21,7 @@ namespace {
 
 struct Device {
   jwsim_host host{};
-  jwsim::boards::JwplcBasic *board = nullptr;
+  jwsim::boards::RunnerBoard *board = nullptr;
   const jwsim_device_desc *desc = nullptr;
   void *dev = nullptr;
   std::string tag;
@@ -91,7 +91,7 @@ std::string load_library(const std::string &path, jwsim_device_entry_fn &entry) 
 
 } // namespace
 
-std::string load_native_devices(jwsim::boards::JwplcBasic &board, const std::vector<NativeDeviceSpec> &specs) {
+std::string load_native_devices(jwsim::boards::RunnerBoard &board, const std::vector<NativeDeviceSpec> &specs) {
   for (const auto &spec : specs) {
     jwsim_device_entry_fn entry = nullptr;
     std::string err = load_library(spec.path, entry);

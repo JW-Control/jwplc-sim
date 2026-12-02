@@ -229,7 +229,8 @@ void send_json(const std::string &json) { send_frame(kFrameJson, json); }
 
 // Zona cambiada de la pantalla: [u16 x][u16 y][u16 w][u16 h][w·h píxeles
 // RGB565 little-endian], todo little-endian (trama tipo 2).
-void send_display(jwsim::models::ST7789 &tft) {
+template <class Screen>
+void send_display(Screen &tft) {
   int x, y, w, h;
   if (!tft.take_dirty(x, y, w, h)) return;
   std::string p;
@@ -291,7 +292,7 @@ void reader_thread(Inbox *inbox) {
 // ---------------------------------------------------------------- estado
 } // namespace
 
-int run_port(jwsim::boards::JwplcBasic &board, const std::function<RestartInfo()> &restart) {
+int run_port(jwsim::boards::RunnerBoard &board, const std::function<RestartInfo()> &restart) {
 #if defined(__linux__) && defined(PR_SET_PTRACER)
   // Depuración (G3): la interfaz adjunta gdb a este proceso, que no es hijo
   // de gdb. Con Yama (ptrace_scope = 1, por defecto en Ubuntu) hace falta

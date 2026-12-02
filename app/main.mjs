@@ -47,6 +47,7 @@ import { createLadderEditor } from "./lib/ladder-edit.mjs";
 import { PlcDebugLink, debugMapFor } from "./lib/plc-debug.mjs";
 import { LiveRunner, LiveSession } from "./lib/plc-live.mjs";
 import { abrirEspejo } from "./lib/kuka-espejo.mjs";
+import { externalBoardFor } from "./lib/placas-externas.mjs";
 
 // Portable (scripts/dist.mjs): la app empaquetada sin el desinstalador al
 // lado guarda sus datos (compilaciones, estado y dispositivos instalados) en
@@ -1175,7 +1176,10 @@ ipcMain.handle("sketch:build", async (_e, dir) => {
   if (buildCancelled) return { ok: false, cancelled: true, message: "Compilación cancelada.", diagnostics: [], output: "", ms: 0 };
   const outDir = join(app.getPath("userData"), "build", basename(dir));
   const t0 = Date.now();
-  const r = await buildInWorker(dir, outDir);
+  // Modo desarrollador: placa que no es del Sim (JWSIM_PLACAS_EXTERNAS).
+  const ext = externalBoardFor(dir);
+  if (ext) forward("build:log", `[build] placa externa (modo desarrollador): ${ext.nombre}`);
+  const r = await buildInWorker(dir, outDir, ext ? { options: ext.options } : {});
   const ms = Date.now() - t0;
   if (r.ok && ms > AV_SLOW_MS && !readPref("antivirusAviso")) setTimeout(() => offerAvExclusion(true), 1500);
   return { ...r, ms };
