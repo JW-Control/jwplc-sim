@@ -3011,9 +3011,19 @@
     } catch {
       /* sin caja (vista oculta): basta con los equipos */
     }
-    S.zoom = Math.min(2, Math.max(0.2, Math.min((box.width - 40) / (x1 - x0), (box.height - 40) / (y1 - y0))));
+    // En media pantalla los paneles laterales flotan sobre el lienzo: se
+    // encuadra en la parte que queda a la vista, no debajo de ellos.
+    const cover = (id, side) => {
+      const el = $(id);
+      if (!el || !el.offsetParent || getComputedStyle(el).position !== "absolute") return 0;
+      const r = el.getBoundingClientRect();
+      return side === "left" ? Math.max(0, Math.min(box.width, r.right - box.left)) : Math.max(0, Math.min(box.width, box.right - r.left));
+    };
+    const offL = cover("scene-left", "left"), offR = cover("scene-side", "right");
+    const w = Math.max(120, box.width - offL - offR);
+    S.zoom = Math.min(2, Math.max(0.2, Math.min((w - 40) / (x1 - x0), (box.height - 40) / (y1 - y0))));
     // Centrado a lo ancho y a lo alto: al entrar, el esquema entero a la vista.
-    S.pan = { x: Math.max(20, (box.width - (x1 - x0) * S.zoom) / 2) - x0 * S.zoom, y: Math.max(20, (box.height - (y1 - y0) * S.zoom) / 2) - y0 * S.zoom };
+    S.pan = { x: offL + Math.max(20, (w - (x1 - x0) * S.zoom) / 2) - x0 * S.zoom, y: Math.max(20, (box.height - (y1 - y0) * S.zoom) / 2) - y0 * S.zoom };
     S.manualView = false;
     render();
   }

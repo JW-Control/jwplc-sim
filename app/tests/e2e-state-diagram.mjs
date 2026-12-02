@@ -40,7 +40,7 @@ try {
   await t(() => window.JwsimTabs.select("schematic"));
   await sleep(600);
 
-  // 1. Toggle en barra izquierda: arranca colapsado y se abre tanto en «A colores» como en «Neumático».
+  // 1. Toggle en barra izquierda: se abre en Diagrama de estados tanto en «A colores» como en «Neumático».
   const initLeft = await t(() => ({
     disabled: document.getElementById("scene-tab-states").disabled,
     collapsed: document.querySelector(".scene-main").classList.contains("left-collapsed"),
@@ -70,7 +70,9 @@ try {
     canvasW: Math.round(document.getElementById("sd-canvas").getBoundingClientRect().width),
   }));
   criteria.TOGGLE_BOTH_VIEWS = {
-    ok: !initLeft.disabled && initLeft.collapsed && initLeft.leftW === 0 &&
+    // El panel izquierdo arranca cerrado o con Componentes (abierto por defecto
+    // en ventana ancha desde alpha.20): la pestaña lo cambia a Diagrama de estados.
+    ok: !initLeft.disabled && (initLeft.collapsed ? initLeft.leftW === 0 : initLeft.leftW > 300) &&
       inColor.open && inColor.leftW > 300 && inColor.colorVisible && inColor.sideOpen &&
       inColor.bgNotBlack && /En reposo/.test(inColor.idleReadout) && inColor.visibleIds.length >= 16 &&
       inPneu.open && inPneu.pneuVisible && inPneu.canvasW > 300,

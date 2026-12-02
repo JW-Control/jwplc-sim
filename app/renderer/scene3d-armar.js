@@ -402,7 +402,20 @@ export function setupArmar(ctx) {
           `${it.locked ? '<em class="vb-lock-tag" title="Bloqueado">🔒</em>' : ""}<em class="vb-coord">${esc(it.coords)}</em></button>`;
       }
     }
-    $("vb-list").innerHTML = html || `<div class="vb-empty">Sin elementos posicionables en 3D.</div>`;
+    if (!html) html = `<div class="vb-empty">Sin elementos posicionables en 3D.</div>`;
+    // Piezas de ambiente (plataforma, baranda, piso, pallet…): no son equipos
+    // del esquema, así que se agregan aquí. Clic en la pieza y clic en el piso.
+    for (const c of CATALOG.filter((x) => x.items.some((it) => it.piece))) {
+      const items = c.items.filter((it) => it.piece && (!q || it.name.toLowerCase().includes(q) || c.cat.toLowerCase().includes(q)));
+      if (!items.length) continue;
+      html += catHdr(`Agregar pieza · ${c.cat}`, items.length);
+      for (const it of items) {
+        const key = `piece:${it.piece}`;
+        html += `<button type="button" class="vb-item vb-add${A.armed === key ? " armed" : ""}" data-key="${esc(key)}" title="Clic aquí y luego clic en el piso de la planta">` +
+          `<span class="vb-item-txt"><b>+ ${esc(it.name)}</b><small>${A.armed === key ? "Clic en el piso para ponerla (Esc cancela)" : "pieza de ambiente"}</small></span></button>`;
+      }
+    }
+    $("vb-list").innerHTML = html;
     $("vb-count").textContent = `${n} elementos en planta`;
   }
 
@@ -1052,7 +1065,12 @@ export function setupArmar(ctx) {
   }
 
   function remove() {
-    // En Planta 3D solo se edita posición/orientación; no se eliminan equipos ni piezas.
+    // En Planta 3D no se eliminan equipos (se quitan en Esquema eléctrico).
+    // Las piezas de ambiente sí: se agregan aquí y solo existen aquí.
+    const s = A.sel;
+    if (!s || running() || s.kind !== "piece" || lockedEntry("piece", s.id)) return;
+    select(null);
+    Sc().editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).filter((q) => q.id !== s.id) }));
   }
 
   /**
@@ -1290,6 +1308,14 @@ export function setupArmar(ctx) {
       }
       paintList();
       paintProps();
+      return;
+    }
+    const add = e.target.closest(".vb-add[data-key]");
+    if (add) {
+      if (running()) return;
+      A.armed = A.armed === add.dataset.key ? null : add.dataset.key;
+      host.classList.toggle("poniendo", !!A.armed);
+      paintList();
       return;
     }
     const aPick = e.target.closest("[data-arm-pick]");

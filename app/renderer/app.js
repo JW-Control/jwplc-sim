@@ -3297,6 +3297,13 @@ function setScenePane(pane, save = true) {
   clampSideWidths();
   if (pane === "add") $("scene-add-filter").focus();
 }
+// Al pasar a media pantalla (p. ej. la ventana a la mitad del monitor) con
+// los dos paneles del esquema abiertos, queda uno solo: en angosto flotan
+// sobre el lienzo y juntos lo tapaban entero.
+NARROW.addEventListener("change", () => {
+  const main = document.querySelector(".scene-main");
+  if (NARROW.matches && main && !main.classList.contains("left-collapsed") && !main.classList.contains("side-collapsed")) setScenePane(null, false);
+});
 function wireSceneSide() {
   const saved = storeGet(SIDE_KEY);
   setScenePane(NARROW.matches || saved === "none" ? null : saved === "add" ? "add" : "props", false);

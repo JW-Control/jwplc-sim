@@ -7582,6 +7582,11 @@ html.booting body {
     left: 36px;
     width: min(380px, calc(100% - 110px));
   }
+  /* Con el panel izquierdo abierto (flota sobre el lienzo), la barra de
+     Ajustar y zoom se corre a su derecha para que no quede tapada. */
+  .scene-main:not(.left-collapsed) .scene-float {
+    left: calc(min(380px, 100% - 38px) + 8px);
+  }
   .scene-main .scene-side {
     right: 36px;
     width: min(360px, calc(100% - 110px));
