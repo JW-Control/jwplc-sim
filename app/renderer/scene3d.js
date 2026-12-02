@@ -448,6 +448,7 @@ function buildFeederPusher(p, spec) {
   body.rotation.z = Math.PI / 2;
   body.position.set(rear + bodyL / 2, cy, 0);
   g.add(body);
+  body.userData.focusId = pusherId;
   for (const x of [rear, rear + bodyL]) {
     const cap = box(0.035, 0.1, 0.1, mat(0x3a5f8f, { roughness: 0.45 }));
     cap.position.set(x, cy, 0);
@@ -831,6 +832,7 @@ function buildTank(p, spec) {
   const motorFed = !spec || (spec.devices ?? []).some((q) => q.id === pumpId && FIELD.motor.has(q.type));
   const ep = electroPump(pumpId || "P", 0.36);
   ep.group.visible = motorFed;
+  if (motorFed) ep.group.userData.focusId = pumpId;
   const px = R + 0.5;
   const pz = 0.12;
   ep.group.position.set(px, 0, pz);
@@ -4381,8 +4383,46 @@ function buildTrafficLight(ids) {
  * subárbol); `keepMat`: materiales que cambian en vivo (no se mezclan con
  * otros aunque se vean iguales).
  */
+/**
+ * Marca un objeto como «aquí está el equipo id» para enfocarlo desde el árbol
+ * de componentes aunque lo dibuje otra planta. Lleva una caja invisible con su
+ * tamaño (capa 31: no la toca el puntero) porque bakeStatic puede fundir sus
+ * mallas en las del conjunto y dejar el grupo vacío.
+ */
+function focusTag(obj, id) {
+  if (!obj || !id) return obj;
+  obj.userData.focusId = id;
+  focusProxy(obj);
+  return obj;
+}
+function focusProxy(obj, size = null) {
+  if (obj.userData.focusProxy) return;
+  obj.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
+  const bb = new THREE.Box3();
+  if (size) bb.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(...size));
+  else
+    obj.traverse((o) => {
+      if (!o.isMesh || o.userData?.isLabel) return;
+      o.geometry.computeBoundingBox?.();
+      if (o.geometry.boundingBox) bb.union(o.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)));
+    });
+  if (bb.isEmpty()) return;
+  const sz = bb.getSize(new THREE.Vector3());
+  const px = new THREE.Mesh(new THREE.BoxGeometry(Math.max(sz.x, 0.01), Math.max(sz.y, 0.01), Math.max(sz.z, 0.01)), new THREE.MeshBasicMaterial({ visible: false }));
+  bb.getCenter(px.position);
+  px.visible = false;
+  px.layers.set(31);
+  px.userData.isFocusProxy = true;
+  obj.add(px);
+  obj.userData.focusProxy = px;
+}
 function bakeStatic(root, skip = [], keepMat = new Set()) {
   root.updateMatrixWorld(true);
+  // Equipos del tablero y marcados con focusTag: conservan su caja para enfocarlos.
+  root.traverse((o) => {
+    if (o.userData?.panelDev || o.userData?.doorDev || o.userData?.focusId) focusProxy(o);
+  });
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const skipSet = new Set();
   for (const o of skip) o?.traverse?.((q) => skipSet.add(q));
@@ -5607,6 +5647,7 @@ function buildBuilding(p, spec = { devices: [] }) {
       const tag = label(fl.id);
       tag.position.set(tie[0] + 0.25, tank.H + 0.55, tie[2]);
       top.add(weight, floatB, free, tag);
+      floatB.userData.focusId = fl.id;
       dyn.push(floatB, free);
       const reach = Math.max(0.06, ((hi - lo) / 2) * tank.H + 0.05);
       floatRig = {
@@ -5640,6 +5681,7 @@ function buildBuilding(p, spec = { devices: [] }) {
     const ep = electroPump(id, ay);
     ep.group.position.set(x, 0, pz);
     top.add(ep.group);
+    focusTag(ep.group, id);
     // Acople que gira con la velocidad: eje, cubos y chaveta.
     const rotor = new THREE.Group();
     const shaft = cyl(0.025, 0.12, steel, 12);
@@ -5723,6 +5765,11 @@ function buildBuilding(p, spec = { devices: [] }) {
     const tag = label(pt.id);
     tag.position.set(tx2, 1.45, pz - 0.16);
     top.add(body, head, lcd.plane, tag);
+    const ptMark = new THREE.Group();
+    ptMark.position.set(tx2, 1.22, pz - 0.16);
+    ptMark.userData.focusId = pt.id;
+    top.add(ptMark);
+    focusProxy(ptMark, [0.12, 0.24, 0.12]);
     ptPos = [tx2, 1.27, pz - 0.16];
     ptRig = { id: pt.id, lcd };
     dyn.push(lcd.plane);
@@ -6772,6 +6819,34 @@ window.Jwsim3D = {
     let obj = (!edit && kind === "dev" ? V.objects?.get(id)?.model?.focusObj : null) ?? V.armIndex?.get(`${kind}:${id}`) ?? (kind === "dev" ? V.objects?.get(id)?.model?.group : null);
     let inBoard = false;
     let inDoor = false;
+    // Equipos que dibuja otra planta y no tienen grupo propio: los sensores
+    // montados en ella (finales de piso, contactos de puerta, celda de
+    // carga…), los pulsadores de su botonera y el motor que la mueve.
+    if (!obj && kind === "dev") {
+      for (const o of V.objects?.values() ?? []) {
+        const b = o.beacons?.find((q) => q.id === id)?.b;
+        if (b) {
+          obj = b;
+          break;
+        }
+      }
+    }
+    if (!obj && kind === "dev") {
+      const call = [...(V.objects?.values() ?? [])].flatMap((o) => o.model?.calls ?? []).find((c) => c.id === id);
+      obj = call?.btn?.parent ?? call?.btn ?? null;
+    }
+    if (!obj && kind === "dev") {
+      const host = [...(V.objects?.values() ?? [])].find((o) => o.motor === id && o.model?.group);
+      const mr = host?.model.motorRotor;
+      if (host) obj = (mr?.isObject3D ? mr : mr?.group?.isObject3D ? mr.group : null) ?? host.model.group;
+    }
+    if (!obj && kind === "dev") obj = V.field?.find((f) => f.id === id)?.m?.group ?? null;
+    // Partes marcadas con focusTag (bombas, transmisor, flotador, empujador…).
+    if (!obj && kind === "dev") {
+      V.root?.traverse((o) => {
+        if (!obj && o.userData?.focusId === id && o.visible !== false) obj = o;
+      });
+    }
     if (!obj && kind === "dev" && V.panel?.group) {
       V.panel.group.traverse((o) => {
         if (!obj && (o.userData?.panelDev === id || o.userData?.doorDev === id)) {
@@ -6791,6 +6866,11 @@ window.Jwsim3D = {
       } else if (inBoard && V.panel && !V.panel.bench) {
         V.armarUi?.setBoard?.(true, { door: inDoor, sel: id });
       }
+    }
+    // Acoplado a otro (el térmico bajo su contactor): se enfoca su anfitrión.
+    if (!obj && kind === "dev") {
+      const host = window.JwsimScene?.specForView?.()?.devices?.find((d) => d.id === id)?.mount;
+      if (host && host !== id) return window.Jwsim3D.focusComponent(kind, host, { edit });
     }
     if (!obj) return false;
     const frameObj = () => {

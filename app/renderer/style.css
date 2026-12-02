@@ -3056,6 +3056,15 @@ body[data-tab="plant"] .view3d-empty {
   background: var(--panel-2);
   border-color: var(--border);
 }
+/* Equipo montado en la planta (sensor, botonera, motor): debajo de ella. */
+.vb-item.vb-kid {
+  width: calc(100% - 18px);
+  margin-left: 18px;
+  padding: 3px 7px;
+  font-size: 0.94em;
+  border-left: 2px solid var(--border);
+  border-radius: 0 6px 6px 0;
+}
 .vb-item.armed {
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -4256,6 +4265,116 @@ body[data-tab="plant"] .view3d-empty {
 .dev .dev-hit {
   fill: none;
   pointer-events: all;
+}
+
+/* ---------------------------------------------------------------- bloque de planta (scene.js, drawBlock)
+   La planta con sus sensores y su motor adentro y la bornera X-<planta> abajo. */
+.dev .blk-frame {
+  fill: light-dark(#f3f5f8, #1f242b);
+  stroke: light-dark(#3b4a5c, #8b96a3);
+  stroke-width: 2;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.18));
+}
+.dev .blk-head {
+  fill: #262b33;
+}
+.dev text.blk-title {
+  fill: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  text-anchor: start;
+}
+.dev text.blk-kind {
+  fill: #aeb6c0;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-anchor: end;
+}
+.dev .blk-rail {
+  fill: light-dark(#aab1ba, #59616b);
+}
+.dev text.blk-strip-name {
+  fill: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-anchor: end;
+}
+.dev .blk-member {
+  cursor: pointer;
+  pointer-events: all;
+}
+.dev .blk-tag {
+  fill: light-dark(#ffffff, #2a3038);
+  stroke: light-dark(#c3cad3, #47505b);
+  stroke-width: 1;
+}
+.dev .blk-member:hover .blk-tag {
+  stroke: var(--accent);
+}
+.dev .blk-member.selected .blk-tag {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  fill: color-mix(in srgb, var(--accent) 12%, light-dark(#ffffff, #2a3038));
+}
+.dev .blk-member.fault .blk-tag {
+  stroke: var(--err);
+  stroke-dasharray: 4 2;
+}
+.dev text.blk-id {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.dev text.blk-sub {
+  fill: var(--muted);
+  font-size: 8px;
+  text-anchor: middle;
+}
+.dev text.blk-role {
+  font-style: italic;
+}
+.dev .blk-led {
+  fill: #59606a;
+  stroke: #1b1e22;
+  stroke-width: 0.8;
+}
+.dev .blk-led.on {
+  fill: #2fd05a;
+}
+.dev .blk-term {
+  fill: light-dark(#dfe3e8, #3a414a);
+  stroke: light-dark(#5b6570, #8b96a3);
+  stroke-width: 1;
+}
+.dev .blk-screw {
+  fill: #f4f5f7;
+  stroke: #2a2e35;
+  stroke-width: 1.2;
+}
+.dev .blk-screw-slot {
+  stroke: #2a2e35;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.dev text.blk-tnum {
+  fill: var(--text);
+  font-size: 8.5px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.dev .blk-mouth {
+  fill: #2a2e35;
+  opacity: 0.75;
+}
+.insp-block-note {
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #c3cad3);
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
 /* ---------------------------------------------------------------- circuito neumático (pneumatic.js) */

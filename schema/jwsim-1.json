@@ -207,6 +207,10 @@
                   "x",
                   "z"
                 ]
+              },
+              "loose": {
+                "type": "boolean",
+                "description": "Solo para una planta (montacargas, cinta, tanque…): true dibuja sueltos en el esquema sus sensores y su motor; sin él van en la bornera de su bloque de planta. No cambia el circuito."
               }
             }
           }
