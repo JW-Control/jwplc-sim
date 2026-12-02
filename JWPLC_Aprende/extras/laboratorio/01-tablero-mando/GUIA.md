@@ -7,7 +7,7 @@ Cómo cablear
 - Para cablear, la simulación debe estar detenida.
 
 Qué probar
-- El programa de prueba copia cada entrada en su salida (Q0.k = I0.k).
+- El programa (Ladder, OpenPLC) copia cada entrada en su salida: un peldaño por E/S, Q0.k = I0.k. Se ve y se edita en la pestaña Programa.
 - Entrada: +24V → SB1 13 y SB1 14 → I0.0.
 - Salida: Q0.0 (borne rojo) → +24V, Q0.0 (borne negro) → H1 X1 y H1 X2 → 0V.
 - Ejecute y pulse SB1: se enciende H1.

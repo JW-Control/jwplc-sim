@@ -69,7 +69,7 @@ del tablero; sus cables a los equipos de la placa van por dentro.
    el cable, clic en un cable lo elige y Supr lo quita.
 4. [x] Al abrir un proyecto de laboratorio el esquema va a IEC.
 5. [x] Menú Laboratorio (inicio) con `JWPLC_Aprende/extras/laboratorio/`.
-6. [x] Proyecto `01-tablero-mando` con un sketch de prueba de E/S.
+6. [x] Proyecto `01-tablero-mando` con su programa de prueba de E/S (Ladder).
 7. [x] Banco electroneumático A-B-C-D (`02-electroneumatico`).
 8. [ ] Bastidor modular.
 
@@ -144,3 +144,15 @@ del tablero; sus cables a los equipos de la placa van por dentro.
     encender y vigilancia de 3 s por paso con el final que falta.
     Verificado en la app: secuencias 4, 5 y 6 completas; sin el cable de b1
     se detiene en B+ con «Falla: falta b1».
+- Programas en Ladder (2026-12-02, pedido del usuario: «que no sea Arduino
+  o C, que sea Ladder»): cada banco trae `programa/LD` (proyecto del OpenPLC
+  Editor) generado por `node scripts/laboratorio/programas.mjs` con el
+  generador de la ruta IEC (`scripts/iec/proyecto.mjs`); se quitaron los
+  sketches. Tablero de mando: Q0.k = I0.k (8 peldaños). Banco
+  electroneumático: A+ B+ C+ C- B- A- por etapas (24 peldaños) con A, B, C y
+  la botonera (SB1 marcha en I0.6, SB2 paro NC en I0.7, H1 en Q0.6): en
+  OpenPLC el JWPLC Basic tiene solo %IX0.0-0.7 y %QX0.0-0.7 (las teclas del
+  frente no tienen dirección), así que el cilindro D queda libre.
+  Verificado en la app: compila con la cadena OpenPLC; SB1 enciende H1 en el
+  tablero; en el neumático marcha hace el ciclo con el piloto encendido y
+  paro a mitad retrae los tres cilindros.

@@ -6,12 +6,12 @@
   "board": {
     "id": "jwplcbasic",
     "package": {
-      "minRef": "v2.1.0-alpha.13"
+      "minRef": "v2.1.0-alpha.17"
     }
   },
   "program": {
-    "kind": "arduino",
-    "sketch": "./sketch/secuencia_abcd/secuencia_abcd.ino"
+    "kind": "openplc",
+    "project": "./programa/LD"
   },
   "simulation": {
     "seed": 1,

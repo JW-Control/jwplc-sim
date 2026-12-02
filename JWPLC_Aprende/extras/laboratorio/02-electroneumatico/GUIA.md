@@ -7,9 +7,8 @@ Cómo cablear
 - De fábrica: el retorno de cada bobina va a 0 V y el común de cada final de carrera a +24 V.
 
 Qué probar
-- Salidas: borne rojo de Q0.k a +24V y borne negro de Q0.k a la bobina (Q0.0 A+, Q0.1 A-, Q0.2 B+ … Q0.7 D-).
-- Entradas: a0 → I0.0, a1 → I0.1, b0 → I0.2 … d1 → I0.7.
-- Ejecute: al arrancar lleva todos los cilindros adentro.
-- Teclas del PLC: UP/DOWN eligen la secuencia, OK la arranca, RIGHT pone ciclo continuo, ESC detiene.
-- Secuencias: 1 A+ A-, 2 A+ B+ B- A-, 3 A+ B+ C+ D+ D- C- B- A-, 4 A+ B+ B- A- C+ D+ D- C-, 5 A+ B+ C+ D+ A- B- C- D-, 6 cada cilindro por turno.
-- Si un final de carrera no llega en 3 s, el monitor serie dice cuál falta (p. ej. «falta b1»).
+- El programa (Ladder, OpenPLC) hace A+ B+ C+ C- B- A- con los cilindros A, B y C y la botonera; el cilindro D queda libre (en OpenPLC el PLC tiene 8 entradas y 8 salidas, sin las teclas del frente).
+- Salidas: borne rojo de Q0.k a +24V y borne negro de Q0.k a: Q0.0 A+, Q0.1 A-, Q0.2 B+, Q0.3 B-, Q0.4 C+, Q0.5 C-, Q0.6 H1 (y H1 X2 a 0V).
+- Entradas: a0 → I0.0, a1 → I0.1, b0 → I0.2, b1 → I0.3, c0 → I0.4, c1 → I0.5.
+- Botonera: +24V → SB1 13 y SB1 14 → I0.6 (marcha); +24V → SB2 11 y SB2 12 → I0.7 (paro, NC).
+- Ejecute y pulse SB1 (marcha) con los cilindros adentro: un ciclo, con H1 encendido. SB2 (paro) detiene y retrae los cilindros.
