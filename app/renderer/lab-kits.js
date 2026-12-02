@@ -107,9 +107,110 @@
     ],
   };
 
-  const KITS = { [TABLERO_MANDO.kind]: TABLERO_MANDO };
+  // ------------------------------------------------------------ banco electroneumático
+  // Foto 2 del pedido: cuatro cilindros de doble efecto A-B-C-D con su 5/2
+  // biestable (bobinas A+ y A-) y finales de carrera a0 (adentro) y a1
+  // (afuera). Arriba la placa ranurada con los cilindros (escala 0,5), debajo
+  // de cada uno sus bornes banana; abajo el PLC, sus bornes y la botonera.
+  // De fábrica: el retorno de cada bobina a 0 V y el común de cada final de
+  // carrera a +24 V (en el banco real, «alimentación electroválvulas» y
+  // «alimentación límite de carrera»).
+  const CYL = ["A", "B", "C", "D"];
+  const VALVE = (i) => `Y${i + 1}`;
+  const SW = (i, k) => `${CYL[i]}${k}`; // A0, A1…
+  // Centro de cada cilindro en el tablero (x) y altura de sus bornes.
+  const cylX = (i) => +(0.24 + i * 0.5).toFixed(4);
+  const ELECTRONEUMATICO = {
+    kind: "electroneumatico",
+    name: "Banco electroneumático A-B-C-D",
+    description:
+      "Banco prearmado con cuatro cilindros de doble efecto (A, B, C, D), cada uno con su electroválvula 5/2 biestable (A+ sale, A- entra) y finales de carrera a0/a1, compresor y unidad de mantenimiento. Bobinas y finales salen a bornes banana bajo cada cilindro; con el PLC JWPLC Basic, su fuente y la botonera, se cablea con cables banana en la Planta 3D.",
+    devices: [
+      { id: "L1", type: "jwsim/power-230vac" },
+      { id: "Q1", type: "jwsim/breaker", params: { poles: "2P", In: "6", curve: "C" } },
+      { id: "PS1", type: "jwsim/power-24vdc", params: { model: "MDR-60" } },
+      { id: "plc", type: "jwsim/jwplc-basic" },
+      { id: "CP1", type: "jwsim/compressor", params: { consumers: "Y1, Y2, Y3, Y4" } },
+      { id: "FR1", type: "jwsim/service-unit", params: { source: "CP1", setpoint: 6 } },
+      ...CYL.map((c, i) => ({ id: VALVE(i), type: "jwsim/solenoid-valve-2", params: { strokeMs: 800, returnMs: 600, air: "FR1" } })),
+      ...CYL.flatMap((c, i) => [0, 1].map((k) => ({ id: SW(i, k), type: "jwsim/limit-switch", params: { source: `${VALVE(i)}.position`, min: k, max: k, model: "compacto" } }))),
+      { id: "ES", type: "jwsim/emergency-stop", params: { label: "Emergencia" } },
+      { id: "SB1", type: "jwsim/pushbutton-no", params: { label: "START", color: "verde" } },
+      { id: "SB2", type: "jwsim/pushbutton-nc", params: { label: "STOP", color: "rojo" } },
+      { id: "H1", type: "jwsim/lamp", params: { color: "amarillo", rating: "24VDC", label: "Piloto" } },
+    ],
+    wiring: [
+      { from: "L1.L", to: "Q1.1", color: "marrón" },
+      { from: "L1.N", to: "Q1.3", color: "celeste" },
+      { from: "Q1.2", to: "PS1.L", color: "marrón" },
+      { from: "Q1.4", to: "PS1.N", color: "celeste" },
+      { from: "PS1.+V1", to: "plc.24VDC", color: "rojo" },
+      { from: "PS1.-V1", to: "plc.M0", color: "azul" },
+      { from: "PS1.-V1", to: "plc.M1", color: "azul" },
+      ...CYL.flatMap((_, i) => [
+        { from: `${VALVE(i)}.A+2`, to: "PS1.-V1", color: "azul" },
+        { from: `${VALVE(i)}.A-2`, to: "PS1.-V1", color: "azul" },
+        { from: "PS1.+V1", to: `${SW(i, 0)}.13`, color: "rojo" },
+        { from: "PS1.+V1", to: `${SW(i, 1)}.13`, color: "rojo" },
+      ]),
+    ],
+    board: { w: 2.0, h: 1.45, color: 0xc9ced4, rail: ["L1", "Q1", "PS1", "plc"], railY: 0.26 },
+    // Placa ranurada con los cilindros (sus válvulas y finales de carrera).
+    pneu: {
+      cylinders: CYL.map((_, i) => VALVE(i)),
+      letters: CYL,
+      scale: 0.5,
+      x: 0,
+      y: 0.86,
+      size: [4.0, 1.1],
+      coords: CYL.map((_, i) => [0.1 + i, 0.5]),
+      valveY: 0.95,
+      centers: CYL.map((_, i) => cylX(i)),
+    },
+    controls: {
+      ES: [1.47, 0.6],
+      H1: [1.72, 0.6],
+      SB1: [1.47, 0.4],
+      SB2: [1.72, 0.4],
+    },
+    jacks: [
+      // Bajo cada cilindro: A+ y A- (bobinas), a0 y a1 (finales de carrera).
+      ...CYL.map((c, i) => ({
+        title: "",
+        items: [
+          { end: `${VALVE(i)}.A+1`, label: `${c}+ (bobina ${VALVE(i)})`, short: `${c}+`, dev: `Cilindro ${c}`, color: "verde" },
+          { end: `${VALVE(i)}.A-1`, label: `${c}- (bobina ${VALVE(i)})`, short: `${c}-`, dev: `Cilindro ${c}`, color: "verde" },
+          { end: `${SW(i, 0)}.14`, label: `${c.toLowerCase()}0 (final ${SW(i, 0)}, adentro)`, short: `${c.toLowerCase()}0`, dev: `Cilindro ${c}`, color: "negro" },
+          { end: `${SW(i, 1)}.14`, label: `${c.toLowerCase()}1 (final ${SW(i, 1)}, afuera)`, short: `${c.toLowerCase()}1`, dev: `Cilindro ${c}`, color: "negro" },
+        ].map((it, k) => ({ ...it, x: +(cylX(i) - 0.06 + k * 0.04).toFixed(4), y: 0.76 })),
+      })),
+      {
+        title: "24 VDC",
+        items: row(0.6, 0.72, [
+          { end: "PS1.+V1", label: "+24V", color: "rojo" },
+          { end: "PS1.+V2", label: "+24V", color: "rojo" },
+          { end: "PS1.-V1", label: "0V", color: "azul" },
+          { end: "PS1.-V2", label: "0V", color: "azul" },
+        ]),
+      },
+      { title: "Entradas PLC", items: row(0.6, 0.92, K8.map((k) => ({ end: `plc.I0_${k}`, label: `I0.${k}`, color: "amarillo" }))) },
+      {
+        title: "Salidas PLC (relé)",
+        items: [
+          ...row(0.45, 0.72, K8.map((k) => ({ end: `plc.Q0_${k}.1`, label: `Q0.${k}`, color: "rojo" })), 0.068),
+          ...row(0.4, 0.72, K8.map((k) => ({ end: `plc.Q0_${k}.2`, label: `Q0.${k}`, color: "negro" })), 0.068),
+        ],
+      },
+      {
+        title: "Mandos",
+        items: [...pair("ES", "11", "12"), ...pair("SB1", "13", "14"), ...pair("SB2", "11", "12"), ...pair("H1", "X1", "X2")].map((it, n) => ({ ...it, x: +(0.72 + Math.floor(n / 2) * 0.1 + (n % 2) * 0.034).toFixed(4), y: 0.2 })),
+      },
+    ],
+  };
+
+  const KITS = { [TABLERO_MANDO.kind]: TABLERO_MANDO, [ELECTRONEUMATICO.kind]: ELECTRONEUMATICO };
   // Color del borne → color del cable banana (nombres de WIRE_COLORS del esquema).
-  const CORD = { rojo: "rojo", negro: "negro", azul: "azul", amarillo: "naranja", verde: "verde-amarillo" };
+  const CORD = { rojo: "rojo", negro: "negro", azul: "azul", amarillo: "naranja", verde: "verde" };
   const JACK_HEX = { rojo: 0xd8282d, negro: 0x23272d, azul: 0x2f62d6, amarillo: 0xf2cf1d, verde: 0x2fae4f };
 
   window.JwsimLab = {

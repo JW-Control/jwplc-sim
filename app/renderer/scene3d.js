@@ -907,7 +907,9 @@ function buildCylinder(_p, _spec, count = 1, boardCfg = null) {
   const sz = Array.isArray(boardCfg?.size) ? boardCfg.size : null;
   const PW = sz ? Math.max(1.0, Math.min(4.5, q25(Number(sz[0]) || n * CYL_SLOT + 0.1))) : n * CYL_SLOT + 0.1;
   const PH = sz ? Math.max(0.4, Math.min(1.6, q25(Number(sz[1]) || 0.7))) : 0.7;
-  const yBottom = Math.max(0.25, q25(1.45 - PH));
+  // Laboratorio: la placa va montada en el tablero del banco (sin patas, desde y = 0).
+  const onLab = !!boardCfg?.lab;
+  const yBottom = onLab ? 0 : Math.max(0.25, q25(1.45 - PH));
   const yTop = yBottom + PH;
   const panel = box(PW, PH, 0.025, alu);
   panel.position.set(PW / 2, yBottom + PH / 2, -0.025);
@@ -917,23 +919,25 @@ function buildCylinder(_p, _spec, count = 1, boardCfg = null) {
     slot.position.set(PW / 2, +sy.toFixed(4), -0.011);
     g.add(slot);
   }
-  for (const px of [0.025, PW - 0.025]) {
+  for (const px of onLab ? [] : [0.025, PW - 0.025]) {
     const post = box(0.05, yTop, 0.05, alu);
     post.position.set(px, yTop / 2, -0.025);
     const foot = box(0.05, 0.05, 0.45, alu);
     foot.position.set(px, 0.025, 0.05);
     g.add(post, foot);
   }
-  const midCount = Math.max(0, Math.floor((PW - 0.5) / 1.5));
+  const midCount = onLab ? 0 : Math.max(0, Math.floor((PW - 0.5) / 1.5));
   for (let m = 1; m <= midCount; m++) {
     const mx = q25((m * PW) / (midCount + 1));
     const midPost = box(0.05, yTop, 0.025, alu);
     midPost.position.set(mx, yTop / 2, -0.05);
     g.add(midPost);
   }
-  const beam = box(PW - 0.1, 0.05, 0.05, alu);
-  beam.position.set(PW / 2, 0.025, -0.025);
-  g.add(beam);
+  if (!onLab) {
+    const beam = box(PW - 0.1, 0.05, 0.05, alu);
+    beam.position.set(PW / 2, 0.025, -0.025);
+    g.add(beam);
+  }
   const tubeLen = front - rear - 2 * capLen;
   const slots = [];
   for (let i = 0; i < n; i++) {
@@ -1806,7 +1810,7 @@ function setupPicking(canvas) {
             ? V.lab.from === jh.end
               ? `${jh.label} · clic de nuevo para soltar`
               : `${jh.label} (${jh.end}) · clic: cable banana desde ${V.lab.from}`
-            : `${jh.label} (${jh.end}) · clic para empezar un cable banana`
+            : `${jh.label} (${jh.end})`
         : `Cable banana ${ch.from} → ${ch.to} · clic para elegirlo, Supr para quitarlo`;
       showTip(e, msg, run && !!jh);
       canvas.style.cursor = "pointer";
@@ -2331,6 +2335,16 @@ function rebuild(spec) {
   const plantCylMap = new Map(plantCyls.map((d) => [d.id, d]));
   const assignedCyl = new Set();
   const usedBoardIds = new Set();
+  // Laboratorio electroneumático: sus cilindros en una placa sobre el tablero.
+  const labPneu = window.JwsimLab?.kitOf?.(spec)?.pneu ?? null;
+  if (labPneu && V.panel) {
+    const devs = labPneu.cylinders.map((id) => plantCylMap.get(id)).filter(Boolean);
+    if (devs.length) {
+      for (const q of devs) assignedCyl.add(q.id);
+      cylRacks.set(devs[0].id, { devs, cfg: { id: "LAB", custom: true, lab: labPneu, size: labPneu.size, grid: 0.05, p3: null, coords: labPneu.coords } });
+      for (let j = 1; j < devs.length; j++) cylSkip.add(devs[j].id);
+    }
+  }
   for (const b of spec.plant3d?.pneuBoards ?? []) {
     if (!b || typeof b !== "object") continue;
     const devs = Object.keys(b.layout ?? {})
@@ -2399,6 +2413,7 @@ function rebuild(spec) {
     const rackInfo = cylRacks.get(d.id);
     const rackDevs = rackInfo?.devs;
     const p = d.params ?? {};
+    const xBefore = x;
     const BUILD = {
       "jwsim/conveyor": buildConveyor,
       "jwsim/conveyor-physics": buildConveyorPhysics,
@@ -2583,6 +2598,8 @@ function rebuild(spec) {
         const sl = model.slots[idx];
         sl.cyl.userData.pneuCyl = q.id;
         const tag = label(q.id);
+        // Laboratorio: cada válvula ya lleva su placa (Y1…) en el tablero.
+        if (rackInfo.cfg.lab) tag.visible = false;
         if (multiRow) {
           tag.position.set(CYL.rear + 0.225, CYL.y + 0.135, CYL.z);
           sl.cyl.add(tag);
@@ -2606,6 +2623,18 @@ function rebuild(spec) {
         V.objects.set(model.tankId, { type: "jwsim/tank", model: model.tank, beacons: [], motor: "" });
       }
       huds.push(d.id);
+    }
+    // Laboratorio: la placa de cilindros va en el tablero del banco (no en la fila de la planta).
+    if (rackInfo?.cfg?.lab && V.panel?.hinge) {
+      const L = rackInfo.cfg.lab;
+      for (const q of rackDevs) V.armIndex.delete(`dev:${q.id}`);
+      V.pneuBoards = V.pneuBoards.filter((b) => b !== model.group);
+      V.panel.hinge.add(model.group);
+      model.group.scale.setScalar(L.scale);
+      model.group.rotation.set(0, 0, 0);
+      model.group.position.set(L.x, L.y, 0.004);
+      x = xBefore;
+      continue;
     }
     x += w + 1.2;
   }
@@ -4932,7 +4961,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   })();
+  const ductRects = [];
   const duct = (y, w, x = 0) => {
+    ductRects.push({ x1: x - w / 2, x2: x + w / 2, y1: y - 0.032, y2: y + 0.032 });
     const d = box(w, 0.06, 0.06, new THREE.MeshStandardMaterial({ map: slots, roughness: 0.7 }));
     d.material.map = slots.clone();
     d.material.map.repeat.set(w * 8, 1);
@@ -5317,6 +5348,41 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       }
     }
   }
+  // Laboratorio electroneumático: bajo cada cilindro su 5/2 biestable con las
+  // dos bobinas y las mangueras a las tapas; arriba, la letra del cilindro.
+  if (kit?.pneu) {
+    const P = kit.pneu;
+    const s = P.scale;
+    const bodyM = mat(0x3d4652, { roughness: 0.5, metalness: 0.3 });
+    const coilM = mat(0x1d2025, { roughness: 0.6 });
+    const hoseM = mat(0x2f8be0, { roughness: 0.4 });
+    P.cylinders.forEach((vid, i) => {
+      const cx = P.centers[i];
+      const vy = P.valveY;
+      const body = box(0.08, 0.026, 0.03, bodyM);
+      body.position.set(cx, vy, 0.016);
+      const coils = [-1, 1].map((k) => {
+        const c = box(0.024, 0.03, 0.032, coilM);
+        c.position.set(cx + k * 0.052, vy, 0.017);
+        return c;
+      });
+      const plateV = plate(0.06, 0.014, vid, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 60px sans-serif", px: 192 });
+      plateV.position.set(cx, vy - 0.026, 0.004);
+      hinge.add(body, ...coils, plateV);
+      // Mangueras a las tapas trasera y delantera del cilindro (por debajo).
+      const [lx, ly] = P.coords[i];
+      const axisY = P.y + ly * s;
+      const capBottom = axisY - (0.075 / 2) * s;
+      for (const [k, capX] of [[-1, lx + 0.025], [1, lx + 0.425]]) {
+        const px = P.x + capX * s;
+        const sx = cx + k * 0.018;
+        hinge.add(run([[sx, vy + 0.013, 0.016], [sx, vy + 0.04, 0.02], [px, capBottom - 0.02, 0.03], [px, capBottom, 0.035]], 0.0035, hoseM));
+      }
+      const letter = plate(0.07, 0.07, P.letters[i], { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 180px sans-serif", px: 256 });
+      letter.position.set(cx, P.y + P.size[1] * s - 0.05, 0.01);
+      hinge.add(letter);
+    });
+  }
   const termPts = new Map();
   wirePanel();
   // Modo Diagnóstico: un punto por borne (se ven con el multímetro abierto),
@@ -5475,6 +5541,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         return "field";
       });
       if (kind[0] === "field" && kind[1] === "field") continue;
+      // Laboratorio: lo que va a un equipo de la placa (bobina, final de carrera)
+      // está cableado por dentro del banco (sin bornera de salida a la planta).
+      if (kit && kind.includes("field")) continue;
       ends.forEach((e, i) => {
         if (kind[i] === "rail") {
           const p = railEnd(e);
@@ -5598,6 +5667,32 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     };
   }
   /**
+   * Hasta dónde sobresale del frente lo que hay en (x, y): equipos del riel,
+   * canaletas, mandos y la placa de cilindros (coordenadas del frente). Un
+   * cable banana que pasa por ahí va por delante (con 1,2 cm de aire).
+   */
+  function clearOf(x, y) {
+    // (se arma la primera vez: lo llama wirePanel, antes de esta línea)
+    let obstacles = clearOf.obs;
+    if (!obstacles) {
+      obstacles = clearOf.obs = [];
+      const hx = (px) => px + W / 2;
+      const hy = (py) => py - y0;
+      for (const a of at.values()) obstacles.push({ x1: hx(a.cx - a.m.w / 2), x2: hx(a.cx + a.m.w / 2), y1: hy(a.y - a.m.h / 2), y2: hy(a.y + a.m.h / 2), z: 0.085 });
+      for (const r of ductRects) obstacles.push({ x1: hx(r.x1), x2: hx(r.x2), y1: hy(r.y1), y2: hy(r.y2), z: 0.068 });
+      for (const [, c] of doorAt) obstacles.push({ x1: c.cx - 0.05, x2: c.cx + 0.05, y1: c.cy - 0.05, y2: c.cy + 0.05, z: 0.075 });
+      if (kit?.pneu) {
+        const P = kit.pneu;
+        obstacles.push({ x1: P.x, x2: P.x + P.size[0] * P.scale, y1: P.y, y2: P.y + P.size[1] * P.scale, z: 0.07 });
+        for (const cx of P.centers) obstacles.push({ x1: cx - 0.07, x2: cx + 0.07, y1: P.valveY - 0.02, y2: P.valveY + 0.02, z: 0.04 });
+      }
+    }
+    const M = 0.012;
+    let z = 0;
+    for (const o of obstacles) if (x > o.x1 - M && x < o.x2 + M && y > o.y1 - M && y < o.y2 + M) z = Math.max(z, o.z + M);
+    return z;
+  }
+  /**
    * Cable banana entre dos bornes (coordenadas del frente del tablero). Las
    * clavijas son apilables, como las reales: ka/kb dicen cuántas hay ya en
    * cada borne y esta se enchufa atrás de la última, en el mismo eje.
@@ -5608,7 +5703,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const d = Math.hypot(b.x - a.x, b.y - a.y);
     const zf0 = 0.02;
     const STEP = 0.03; // largo de una clavija apilada
-    const out = 0.03 + d * 0.06;
+    const out = 0.025 + d * 0.04;
     const za = zf0 + ka * STEP;
     const zb = zf0 + kb * STEP;
     // El cable sale de costado de la clavija (atrás queda el enchufe para otra),
@@ -5617,9 +5712,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const FLOOR = 0.004; // tablero sobre la mesa: y = 0 es la cara de la mesa
     const pa = new THREE.Vector3(a.x, a.y - 0.03, za + 0.03);
     const pb = new THREE.Vector3(b.x, b.y - 0.03, zb + 0.03);
-    const drop = Math.min(0.05 + d * 0.42, 0.9);
-    const pts = [new THREE.Vector3(a.x, a.y - 0.007, za + 0.022), new THREE.Vector3(a.x, a.y - 0.018, za + 0.026), pa];
-    const N = Math.max(12, Math.round(d * 40));
+    // Holgura justa: cuelga un poco más cuanto más lejos están los bornes.
+    const drop = Math.min(0.03 + d * 0.2, 0.45);
+    const mid = [];
+    const N = Math.max(16, Math.round(d * 70));
     for (let i = 1; i < N; i++) {
       const u = i / N;
       const bow = 4 * u * (1 - u);
@@ -5630,9 +5726,16 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         z += (FLOOR - y) * 0.9;
         y = FLOOR;
       }
-      pts.push(new THREE.Vector3(pa.x + (pb.x - pa.x) * u, y, z));
+      const x = pa.x + (pb.x - pa.x) * u;
+      // Por delante de los equipos, canaletas y mandos que haya detrás.
+      z = Math.max(z, clearOf(x, y));
+      mid.push(new THREE.Vector3(x, y, z));
     }
-    pts.push(pb, new THREE.Vector3(b.x, b.y - 0.018, zb + 0.026), new THREE.Vector3(b.x, b.y - 0.007, zb + 0.022));
+    // Se separa del tablero de a poco antes de un equipo y vuelve de a poco.
+    const SLOPE = 0.6 * (d / N + 0.002);
+    for (let i = 1; i < mid.length; i++) mid[i].z = Math.max(mid[i].z, mid[i - 1].z - SLOPE);
+    for (let i = mid.length - 2; i >= 0; i--) mid[i].z = Math.max(mid[i].z, mid[i + 1].z - SLOPE);
+    const pts = [new THREE.Vector3(a.x, a.y - 0.007, za + 0.022), new THREE.Vector3(a.x, a.y - 0.018, za + 0.026), pa, ...mid, pb, new THREE.Vector3(b.x, b.y - 0.018, zb + 0.026), new THREE.Vector3(b.x, b.y - 0.007, zb + 0.022)];
     const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
     const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(64, Math.round(curve.getLength() * 260)), 0.0026, 8, false), m);
     cg.add(tube);
@@ -5656,7 +5759,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     hinge.add(cg);
     return { group: cg, meshes: [tube], plugs, from: w.from, to: w.to, mat: m };
   }
-  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit };
+  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
 }
 
 // Electrobomba y válvulas de la sala de bombas. Eje de la bomba a lo largo de z

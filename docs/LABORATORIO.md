@@ -42,6 +42,23 @@ De fábrica: L1 → Q1 → PS1 y PS1 → PLC (24VDC, M0 y común de entradas M1)
 El potenciómetro 0-10 V de la foto no va en la v1: el JWPLC Basic no tiene
 entrada analógica.
 
+## Banco electroneumático A-B-C-D (v1)
+
+| Zona | Equipos |
+|---|---|
+| Placa ranurada (arriba) | Cilindros de doble efecto A, B, C, D (Y1-Y4, 5/2 biestables, escala 0,5) con su válvula, mangueras y finales de carrera a0/a1 (A0…D1) |
+| Bajo cada cilindro | Bornes banana A+ y A- (bobinas, verdes) y a0, a1 (finales, negros) |
+| Abajo | Riel (red, termomagnético, fuente, PLC), bornes 24 VDC, entradas y salidas del PLC, botonera (emergencia, marcha, paro, piloto) |
+| Al lado | Compresor CP1 y unidad de mantenimiento FR1 |
+
+De fábrica: alimentación como el tablero de mando; retorno de cada bobina
+(A+2, A-2) a 0 V y común de cada final (13) a +24 V. Con 4 cilindros se usan
+las 8 salidas y las 8 entradas del JWPLC Basic: el programa de ejemplo
+arranca con OK y se detiene con ESC (teclas de la placa); la botonera queda
+cableable si se usan menos cilindros. En 3D, la placa de cilindros es la del
+banco neumático (`buildCylinder` con `lab`: sin patas), montada en el frente
+del tablero; sus cables a los equipos de la placa van por dentro.
+
 ## Pasos
 
 1. [x] Catálogo del módulo (`lab-kits.js`).
@@ -53,7 +70,7 @@ entrada analógica.
 4. [x] Al abrir un proyecto de laboratorio el esquema va a IEC.
 5. [x] Menú Laboratorio (inicio) con `JWPLC_Aprende/extras/laboratorio/`.
 6. [x] Proyecto `01-tablero-mando` con un sketch de prueba de E/S.
-7. [ ] Banco electroneumático A-B-C-D.
+7. [x] Banco electroneumático A-B-C-D (`02-electroneumatico`).
 8. [ ] Bastidor modular.
 
 ## Bitácora
@@ -111,3 +128,19 @@ entrada analógica.
   abren en la del último. Fallo encontrado y corregido: un cable banana
   colgando delante de un borne tapaba el clic (se elegía el cable y no se
   creaba el nuevo); ahora sobre el contorno de un borne gana el borne.
+- Banco electroneumático (2026-12-02): verificado en la app. Con el
+  cableado completo (un cable tendido con clics, el resto por la API), OK
+  hace A+ B+ B- A- C+ D+ D- C- (monitor serie y posición de los cilindros);
+  el IEC muestra A0…D1 en Entradas y Y1…Y4 en Mando y salidas. Nuevo color
+  de cable «verde» (bornes de bobinas; no es el verde-amarillo de tierra).
+  E2E: `e2e-neumatica` y `e2e-3d-armar` PASS.
+- Cables y programa de prueba (2026-12-02):
+  - Cables banana con holgura justa (cae 3 cm + 20 % de la distancia, hasta
+    45 cm) y por delante de lo que sobresale del tablero: equipos del riel,
+    canaletas, mandos y la placa de cilindros (se separan de a poco antes de
+    llegar). Vale para los dos bancos.
+  - `secuencia_abcd.ino`: seis secuencias (UP/DOWN elige, OK arranca, RIGHT
+    ciclo continuo, ESC detiene y lleva todo adentro), retorno a reposo al
+    encender y vigilancia de 3 s por paso con el final que falta.
+    Verificado en la app: secuencias 4, 5 y 6 completas; sin el cable de b1
+    se detiene en B+ con «Falla: falta b1».
