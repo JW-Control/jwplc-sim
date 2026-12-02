@@ -153,6 +153,54 @@
     c.classList.toggle("min");
     $("mini-dev-min").textContent = c.classList.contains("min") ? "+" : "–";
   });
+  // Espejo del KUKA real: el Sim abre el COM del JWPLC (que imprime
+  // $AXIS_ACT) y el robot de la Planta 3D copia los ejes del robot real.
+  const espejo = { on: false, n: 0 };
+  const espejoUi = (txt) => {
+    $("espejo-state").textContent = txt;
+    $("espejo-go").textContent = espejo.on ? "Desconectar" : "Conectar";
+    $("mini-dev-real").classList.toggle("on", espejo.on);
+    $("mini-dev-real").setAttribute("aria-pressed", String(espejo.on));
+    $("espejo-port").disabled = espejo.on;
+  };
+  $("mini-dev-real")?.addEventListener("click", async () => {
+    const box = $("mini-dev-espejo");
+    box.hidden = !box.hidden;
+    if (box.hidden || espejo.on) return;
+    const sel = $("espejo-port");
+    const r = await window.jwsim.comList().catch(() => ({ ports: [] }));
+    const ports = (r.ports ?? []).filter((p) => !/com0com/i.test(p.label));
+    sel.innerHTML = ports.map((p) => `<option value="${p.path}">${p.label}</option>`).join("") || "<option value=''>Sin puertos COM</option>";
+  });
+  $("espejo-go")?.addEventListener("click", async () => {
+    if (espejo.on) {
+      await window.jwsim.espejoStop();
+      espejo.on = false;
+      window.Jwsim3D?.espejo?.(null);
+      espejoUi("Desconectado: el robot vuelve a la simulación.");
+      return;
+    }
+    const port = $("espejo-port").value;
+    if (!port) return espejoUi("No hay puerto COM: conecta el JWPLC por USB.");
+    espejoUi(`Abriendo ${port}…`);
+    const r = await window.jwsim.espejoStart(port, 115200);
+    if (r?.error) return espejoUi(r.error);
+    espejo.on = true;
+    espejo.n = 0;
+    espejoUi(`${port}: esperando los ejes del robot…`);
+  });
+  window.jwsim.onEspejoEjes?.((ejes) => {
+    if (!espejo.on) return;
+    window.Jwsim3D?.espejo?.(ejes);
+    espejo.n++;
+    if (espejo.n % 5 === 1) espejoUi(`Robot real · A1 ${ejes[0].toFixed(1)}° A2 ${ejes[1].toFixed(1)}° A3 ${ejes[2].toFixed(1)}° A4 ${ejes[3].toFixed(1)}° A5 ${ejes[4].toFixed(1)}° A6 ${ejes[5].toFixed(1)}°`);
+  });
+  window.jwsim.onEspejoClosed?.(({ error }) => {
+    if (!espejo.on) return;
+    espejo.on = false;
+    window.Jwsim3D?.espejo?.(null);
+    espejoUi(error ? `Se cerró el COM: ${error}` : "Se cerró el COM.");
+  });
   $("mini-dev-svg")?.addEventListener("pointerdown", (e) => {
     const el = e.target.closest?.("[data-action]");
     const id = $("mini-dev-svg").dataset.dev;

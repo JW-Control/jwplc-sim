@@ -3224,6 +3224,38 @@ body[data-tab="plant"] .view3d-empty {
 .mini-dev.min svg {
   display: none;
 }
+.mini-dev-btns {
+  display: flex;
+  gap: 4px;
+}
+.mini-dev header #mini-dev-real {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+#mini-dev-real.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.mini-dev-espejo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.mini-dev-espejo[hidden] {
+  display: none;
+}
+.mini-dev-espejo select {
+  font-size: 11px;
+  max-width: 180px;
+}
+.mini-dev-espejo #espejo-state {
+  flex-basis: 100%;
+}
 .mini-dev [data-action] {
   cursor: pointer;
 }

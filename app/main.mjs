@@ -46,6 +46,7 @@ import { createUpdater } from "./lib/updater.mjs";
 import { createLadderEditor } from "./lib/ladder-edit.mjs";
 import { PlcDebugLink, debugMapFor } from "./lib/plc-debug.mjs";
 import { LiveRunner, LiveSession } from "./lib/plc-live.mjs";
+import { abrirEspejo } from "./lib/kuka-espejo.mjs";
 
 // Portable (scripts/dist.mjs): la app empaquetada sin el desinstalador al
 // lado guarda sus datos (compilaciones, estado y dispositivos instalados) en
@@ -1923,6 +1924,34 @@ ipcMain.handle("equipo:open", async (_e, kind) => {
 });
 
 // ------------------------------------------------- Ejecutar en vivo (alpha.19)
+// Espejo del KUKA real (app/lib/kuka-espejo.mjs): el JWPLC imprime $AXIS_ACT
+// por el USB y la Planta 3D mueve el robot del Sim con esos ejes.
+let espejo = null;
+ipcMain.handle("espejo:start", async (_e, { port, baud }) => {
+  if (espejo) await espejo.close();
+  espejo = null;
+  try {
+    espejo = await abrirEspejo({
+      path: port,
+      baud: Number(baud) || 115200,
+      onEjes: (ejes) => forward("espejo:ejes", ejes),
+      onClose: (err) => {
+        espejo = null;
+        forward("espejo:closed", { error: err ? err.message : null });
+      },
+    });
+    return { ok: true };
+  } catch (err) {
+    return { error: `no se pudo abrir ${port}: ${err.message} (¿está abierto en el Monitor Serie de Arduino?)` };
+  }
+});
+ipcMain.handle("espejo:stop", async () => {
+  const e = espejo;
+  espejo = null;
+  if (e) await e.close();
+  return { ok: true };
+});
+
 // El Sim muestra el JWPLC real conectado por USB (app/lib/plc-live.mjs).
 let live = null;
 let liveValues = null;

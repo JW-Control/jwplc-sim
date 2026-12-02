@@ -2808,6 +2808,7 @@ function buildKukaKr60(p) {
   // Estados que cambian de golpe (caja en la pinza, pinza, cajas en el
   // pallet): se muestran con el mismo retraso que el brazo, para que la caja
   // pase a la pinza cuando la pinza dibujada llega a ella.
+  let espJ = null;
   const late = {};
   const lateOf = (k, v, tSnap, rT) => {
     const L = (late[k] ??= { v, prev: v, t: -Infinity });
@@ -2845,6 +2846,13 @@ function buildKukaKr60(p) {
         fantasma: !!o.conCaja && !lateOf("conCaja", !!o.conCaja, tSnap, rTs),
       };
     }
+    // Espejo del KUKA real: los ejes que llegan por el COM mandan sobre el
+    // modelo; entre lecturas se acerca de a poco (sin saltos).
+    const real = V.espejo?.ejes;
+    if (real) {
+      espJ = espJ ? espJ.map((v, i) => v + (real[i] - v) * 0.25) : [...real];
+      J = espJ;
+    } else espJ = null;
     const pose = J ?? poseOf(o);
     const a = (k) => pose[Number(k.slice(1)) - 1];
     const R = Math.PI / 180;
@@ -6910,6 +6918,11 @@ window.Jwsim3D = {
   modelSize(id) {
     const m = V.objects.get(id)?.model;
     return m ? { L: m.L ?? null, H: m.H ?? null, A: m.A ?? null } : null;
+  },
+  /** Espejo del KUKA real: ejes A1…A6 (°) que manda el robot; null lo apaga. Sin argumento, los últimos. */
+  espejo(ejes) {
+    if (ejes !== undefined) V.espejo = ejes ? { ejes: [...ejes], t: performance.now() } : null;
+    return V.espejo?.ejes ?? null;
   },
   /** Para pruebas: TCP dibujado del robot y el que informa su modelo (x, y, z en mm), en el mundo. */
   robotTcp(id) {
