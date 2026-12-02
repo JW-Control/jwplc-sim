@@ -2131,12 +2131,12 @@
     return { added };
   }
 
-  function addWire(from, to) {
+  function addWire(from, to, forced = null) {
     if (from === to || from.split(".")[0] === to.split(".")[0] && from === to) return false;
     if (S.spec.wiring.some((w) => (w.from === from && w.to === to) || (w.from === to && w.to === from))) return false;
     pushHistory();
     // El color se fija al crear (según el polo de las puntas; negro para el mando).
-    const color = poleColor(from, S.staticPoles) ?? poleColor(to, S.staticPoles) ?? "negro";
+    const color = forced ?? poleColor(from, S.staticPoles) ?? poleColor(to, S.staticPoles) ?? "negro";
     S.spec.wiring.push({ from, to, color });
     S.sel = { kind: "wire", id: S.spec.wiring.length - 1 };
     changed();
@@ -2402,6 +2402,8 @@
       ...(p.panel ? { panel: p.panel } : {}),
       ...(p.pneuBoards?.length ? { pneuBoards: p.pneuBoards } : {}),
       ...(p.pieces?.length ? { pieces: p.pieces } : {}),
+      // Laboratorio virtual: módulo prearmado (lab-kits.js), cableado en 3D.
+      ...(p.lab?.kind ? { lab: { kind: p.lab.kind } } : {}),
     };
     return Object.keys(out).length ? out : null;
   }
@@ -3496,7 +3498,23 @@
       if (!groups.has(d.category)) groups.set(d.category, []);
       groups.get(d.category).push(d);
     }
-    box.innerHTML = [...groups]
+    // Laboratorio virtual: módulos prearmados (lab-kits.js); un clic los pone.
+    const kits = window.JwsimLab?.list?.() ?? [];
+    const labHtml = kits.length
+      ? `<div class="palette-cat" data-cat="Laboratorio"><i class="ctree-dot" style="background:#0ea5e9"></i>Laboratorio</div><div class="palette-grid palette-kits" data-cat="Laboratorio">` +
+        kits
+          .map(
+            (k) =>
+              `<button class="palette-kit" type="button" data-kit="${esc(k.kind)}" data-cat="Laboratorio" data-search="${esc(`${k.name} ${k.description} laboratorio módulo prearmado`.toLowerCase())}" title="${esc(`${k.name}: ${k.description}`)}">` +
+              `<svg viewBox="0 0 60 44" width="60" height="44" aria-hidden="true"><rect x="2" y="2" width="56" height="40" rx="3" fill="#c9ced4" stroke="#5b6570"/><rect x="6" y="6" width="26" height="9" rx="1" fill="#3a4048"/>` +
+              `<circle cx="42" cy="11" r="4" fill="#2fae4f"/><circle cx="52" cy="11" r="4" fill="#d8282d"/><circle cx="42" cy="22" r="4" fill="#2fae4f"/><circle cx="52" cy="22" r="4" fill="#d8282d"/>` +
+              [0, 1, 2, 3, 4, 5].map((i) => `<circle cx="${8 + i * 5}" cy="28" r="1.8" fill="${i % 2 ? "#23272d" : "#d8282d"}"/><circle cx="${8 + i * 5}" cy="35" r="1.8" fill="${i % 2 ? "#23272d" : "#f2cf1d"}"/>`).join("") +
+              `</svg><span>${esc(k.name)}</span></button>`,
+          )
+          .join("") +
+        `</div>`
+      : "";
+    box.innerHTML = labHtml + [...groups]
       .map(
         ([cat, list]) =>
           `<div class="palette-cat" data-cat="${esc(cat)}"><i class="ctree-dot" style="background:${window.JwsimComponentIcons?.catColor?.(cat) ?? "#94a3b8"}"></i>${esc(cat)}</div><div class="palette-grid" data-cat="${esc(cat)}">` +
@@ -3519,6 +3537,16 @@
       return;
     }
     box.dataset.wired = "1";
+    box.addEventListener("click", (e) => {
+      const k = e.target.closest?.(".palette-kit");
+      if (!k) return;
+      const r = insertKit(k.dataset.kit);
+      if (r?.error) window.consoleWrite?.(`[jwsim] ${r.error}\n`, "fatal");
+      else {
+        window.consoleWrite?.(`[jwsim] Laboratorio: módulo «${window.JwsimLab.KITS[k.dataset.kit].name}» puesto. Cablee con cables banana en la Planta 3D (clic en un borne y en otro).\n`, "sys");
+        window.JwsimTabs?.setSchem?.("iec");
+      }
+    });
     const itemOf = (e) => e.target.closest?.(".palette-item");
     box.addEventListener("pointerover", (e) => {
       const b = itemOf(e);
@@ -3600,7 +3628,7 @@
     $("scene-add-filter").addEventListener("input", (e) => {
       const q = e.target.value.trim().toLowerCase();
       const shown = new Set();
-      for (const b of box.querySelectorAll(".palette-item")) {
+      for (const b of box.querySelectorAll(".palette-item, .palette-kit")) {
         b.hidden = !!q && !b.dataset.search.includes(q);
         if (!b.hidden) shown.add(b.dataset.cat);
       }
@@ -3654,7 +3682,82 @@
     }
   }
 
+  /**
+   * Laboratorio virtual: pone en la escena un módulo prearmado (lab-kits.js)
+   * con sus equipos, sus cables de fábrica y plant3d.lab. Reutiliza el PLC
+   * del proyecto; un equipo con el mismo id y tipo también se reutiliza, y
+   * uno con el mismo id y otro tipo impide ponerlo (se avisa).
+   */
+  function insertKit(kind) {
+    if (S.running) return { error: "Detenga la simulación para poner un módulo" };
+    const kit = window.JwsimLab?.KITS?.[kind];
+    if (!kit) return { error: `módulo desconocido: ${kind}` };
+    if (S.spec.plant3d?.lab?.kind && S.spec.plant3d.lab.kind !== kind) return { error: "El proyecto ya tiene otro módulo de laboratorio" };
+    const plc = S.spec.devices.find((d) => d.type === "jwsim/jwplc-basic");
+    const idOf = (id) => (id === "plc" && plc ? plc.id : id);
+    for (const k of kit.devices) {
+      const cur = devById(idOf(k.id));
+      if (cur && cur.type !== k.type) return { error: `Ya hay un ${cur.id} de otro tipo: cámbiele el nombre para poner el módulo` };
+    }
+    pushHistory();
+    // Lugar en el esquema: una grilla a la derecha de lo que ya hay.
+    let x0 = 0;
+    for (const d of S.spec.devices) if (!isBlockMember(d.id)) x0 = Math.max(x0, (d.x ?? 0) + symbolFor(d).w);
+    x0 = snap(x0 + 120);
+    let cx = x0;
+    let cy = 0;
+    let rowH = 0;
+    for (const k of kit.devices) {
+      const id = idOf(k.id);
+      if (devById(id)) continue;
+      const sym = symbolFor({ type: k.type, params: k.params ?? {} });
+      if (cx > x0 + 1400) {
+        cx = x0;
+        cy += rowH + 120;
+        rowH = 0;
+      }
+      S.spec.devices.push({ id, type: k.type, ...(k.params ? { params: structuredClone(k.params) } : {}), x: cx, y: snap(cy) });
+      cx = snap(cx + sym.w + 80);
+      rowH = Math.max(rowH, sym.h);
+    }
+    const end = (e) => `${idOf(e.slice(0, e.indexOf(".")))}${e.slice(e.indexOf("."))}`;
+    for (const w of kit.wiring) {
+      const from = end(w.from);
+      const to = end(w.to);
+      if (S.spec.wiring.some((q) => (q.from === from && q.to === to) || (q.from === to && q.to === from))) continue;
+      S.spec.wiring.push({ from, to, ...(w.color ? { color: w.color } : {}) });
+    }
+    S.spec.plant3d = { ...(S.spec.plant3d ?? {}), lab: { kind } };
+    S.fitted = false;
+    changed();
+    fit();
+    return { ok: true };
+  }
+  /** Quita el cable entre dos bornes (en cualquier sentido). */
+  function removeWireBetween(a, b) {
+    if (S.running) return false;
+    const i = S.spec.wiring.findIndex((w) => (w.from === a && w.to === b) || (w.from === b && w.to === a));
+    if (i < 0) return false;
+    pushHistory();
+    S.spec.wiring.splice(i, 1);
+    if (S.sel?.kind === "wire") S.sel = null;
+    changed();
+    return true;
+  }
+
   const Scene = {
+    // Laboratorio virtual: cables banana tendidos en la Planta 3D y módulos prearmados.
+    addWire: (a, b, color = null) => {
+      if (S.running) return false;
+      // El esquema IEC abrirá la hoja de este cable (no la del circuito de 230 VAC).
+      // (sin la fuente, la red ni el PLC: están en varias hojas).
+      const ids = [a, b].map((e) => e.slice(0, e.indexOf(".")));
+      const own = ids.filter((id) => !/\/(power-24vdc|power-230vac|power-3ph|jwplc-basic)$/.test(devById(id)?.type ?? ""));
+      window.JwsimIec?.focusDevs?.(own.length ? own : ids);
+      return addWire(a, b, color);
+    },
+    removeWire: (a, b) => removeWireBetween(a, b),
+    insertKit: (kind) => insertKit(kind),
     // Escena del proyecto (campo "scene" del .jwsim).
     load(sc, { preserveView = false } = {}) {
       S.spec = { devices: structuredClone(sc?.devices ?? []), wiring: structuredClone(sc?.wiring ?? []), cables: structuredClone(sc?.cables ?? []), ...(sc?.plant3d ? { plant3d: structuredClone(sc.plant3d) } : {}) };

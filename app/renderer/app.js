@@ -1730,6 +1730,8 @@ function applyProject(res, { keepSketch = false, preserveView = false } = {}) {
   state.pendingInputs = scene.inputs ?? null;
   for (const [signal, v] of Object.entries(state.pendingInputs ?? {})) renderSignal(signal, !!v);
   window.JwsimScene?.load(scene, { preserveView });
+  // Laboratorio virtual: se cablea en 3D; el esquema se lee en IEC.
+  if (scene.plant3d?.lab?.kind && !preserveView) window.JwsimTabs?.setSchem?.("iec");
   window.updateIoDescriptions?.();
   window.JwsimDiag?.onProject?.();
   api.watchProject?.(res.file);
@@ -2910,6 +2912,21 @@ window.openExerciseById = async (id) => {
   if (!(await guardUnsaved("abrir el ejercicio"))) return;
   try {
     applyProject(await api.openExercise(id));
+  } catch (err) {
+    consoleWrite(`[jwsim] ${cleanError(err)}
+`, "fatal");
+  }
+};
+
+window.openLabById = async (id) => {
+  if (!(await guardUnsaved("abrir el laboratorio"))) return;
+  try {
+    const res = await api.openLab(id);
+    applyProject(res);
+    if (res?.guide) consoleWrite(`${res.guide.trim()}
+`, "sys");
+    // Se arma en la Planta 3D: se abre ahí.
+    window.JwsimTabs?.select?.("plant");
   } catch (err) {
     consoleWrite(`[jwsim] ${cleanError(err)}
 `, "fatal");
@@ -4382,6 +4399,7 @@ window.jwsimTest = {
   exercises: () => state.exercises ?? [],
   archs: () => state.archs ?? [],
   pickArch: (id) => window.openArchById(id),
+  pickLab: (id) => window.openLabById(id),
   pickExercise: (id) => window.openExerciseById(id),
   setSource: (text) => state.models.get(state.sketch.name + ".ino")?.setValue(text),
   getSource: () => state.models.get(state.sketch.name + ".ino")?.getValue() ?? "",

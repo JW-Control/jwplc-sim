@@ -321,6 +321,20 @@
                 }
               }
             },
+            "lab": {
+              "type": "object",
+              "description": "Laboratorio virtual: módulo didáctico prearmado (app/renderer/lab-kits.js) que se arma en la Planta 3D con bornes banana; los cables banana son cables de la escena. Ver docs/LABORATORIO.md.",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "tablero-mando"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
             "pieces": {
               "type": "array",
               "items": {

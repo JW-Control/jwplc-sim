@@ -1,0 +1,244 @@
+{
+  "$schema": "https://jw-control.github.io/jwplc-sim/schema/jwsim-1.json",
+  "format": "jwsim",
+  "version": 1,
+  "name": "Laboratorio · Tablero de mando",
+  "board": {
+    "id": "jwplcbasic",
+    "package": {
+      "minRef": "v2.1.0-alpha.13"
+    }
+  },
+  "program": {
+    "kind": "arduino",
+    "sketch": "./sketch/prueba_es/prueba_es.ino"
+  },
+  "simulation": {
+    "seed": 1,
+    "realtimeFactor": 1
+  },
+  "scene": {
+    "devices": [
+      {
+        "id": "L1",
+        "type": "jwsim/power-230vac",
+        "x": 0,
+        "y": 0
+      },
+      {
+        "id": "Q1",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "6",
+          "curve": "C"
+        },
+        "x": 220,
+        "y": 0
+      },
+      {
+        "id": "PS1",
+        "type": "jwsim/power-24vdc",
+        "params": {
+          "model": "MDR-60"
+        },
+        "x": 440,
+        "y": 0
+      },
+      {
+        "id": "plc",
+        "type": "jwsim/jwplc-basic",
+        "x": 680,
+        "y": 0
+      },
+      {
+        "id": "SB1",
+        "type": "jwsim/pushbutton-no",
+        "params": {
+          "label": "START",
+          "color": "verde"
+        },
+        "x": 0,
+        "y": 700
+      },
+      {
+        "id": "SB2",
+        "type": "jwsim/pushbutton-no",
+        "params": {
+          "label": "START",
+          "color": "verde"
+        },
+        "x": 220,
+        "y": 700
+      },
+      {
+        "id": "SB3",
+        "type": "jwsim/pushbutton-nc",
+        "params": {
+          "label": "STOP",
+          "color": "rojo"
+        },
+        "x": 440,
+        "y": 700
+      },
+      {
+        "id": "SB4",
+        "type": "jwsim/pushbutton-nc",
+        "params": {
+          "label": "STOP",
+          "color": "rojo"
+        },
+        "x": 660,
+        "y": 700
+      },
+      {
+        "id": "SA1",
+        "type": "jwsim/selector-3",
+        "params": {
+          "label": "MAN-0-AUT"
+        },
+        "x": 880,
+        "y": 700
+      },
+      {
+        "id": "ES",
+        "type": "jwsim/emergency-stop",
+        "params": {
+          "label": "Emergencia"
+        },
+        "x": 1100,
+        "y": 700
+      },
+      {
+        "id": "H1",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "verde",
+          "rating": "24VDC",
+          "label": "Piloto 1"
+        },
+        "x": 0,
+        "y": 1040
+      },
+      {
+        "id": "H2",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "amarillo",
+          "rating": "24VDC",
+          "label": "Piloto 2"
+        },
+        "x": 220,
+        "y": 1040
+      },
+      {
+        "id": "H3",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "rojo",
+          "rating": "24VDC",
+          "label": "Piloto 3"
+        },
+        "x": 440,
+        "y": 1040
+      },
+      {
+        "id": "H4",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "azul",
+          "rating": "24VDC",
+          "label": "Piloto 4"
+        },
+        "x": 660,
+        "y": 1040
+      },
+      {
+        "id": "H5",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "blanco",
+          "rating": "24VDC",
+          "label": "Piloto 5"
+        },
+        "x": 880,
+        "y": 1040
+      },
+      {
+        "id": "H6",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "verde",
+          "rating": "24VDC",
+          "label": "Piloto 6"
+        },
+        "x": 1100,
+        "y": 1040
+      },
+      {
+        "id": "H7",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "amarillo",
+          "rating": "24VDC",
+          "label": "Piloto 7"
+        },
+        "x": 1320,
+        "y": 1040
+      },
+      {
+        "id": "H8",
+        "type": "jwsim/lamp",
+        "params": {
+          "color": "rojo",
+          "rating": "24VDC",
+          "label": "Piloto 8"
+        },
+        "x": 1540,
+        "y": 1040
+      }
+    ],
+    "wiring": [
+      {
+        "from": "L1.L",
+        "to": "Q1.1",
+        "color": "marrón"
+      },
+      {
+        "from": "L1.N",
+        "to": "Q1.3",
+        "color": "celeste"
+      },
+      {
+        "from": "Q1.2",
+        "to": "PS1.L",
+        "color": "marrón"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N",
+        "color": "celeste"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "plc.24VDC",
+        "color": "rojo"
+      },
+      {
+        "from": "PS1.-V1",
+        "to": "plc.M0",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.-V1",
+        "to": "plc.M1",
+        "color": "azul"
+      }
+    ],
+    "plant3d": {
+      "lab": {
+        "kind": "tablero-mando"
+      }
+    }
+  }
+}

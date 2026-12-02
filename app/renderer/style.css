@@ -1916,6 +1916,27 @@ button.io.on {
   padding: 0 6px 8px 10px;
   scrollbar-gutter: stable;
 }
+/* Laboratorio virtual: módulos prearmados (una columna, con su nombre). */
+.palette-grid.palette-kits {
+  grid-template-columns: 1fr;
+}
+.palette-kit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.palette-kit:hover {
+  border-color: var(--accent);
+}
 .palette-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
@@ -6033,6 +6054,25 @@ body.dock-collapsed #btn-dock-toggle {
   border-color: var(--jw);
   background: color-mix(in srgb, var(--jw) 10%, transparent);
 }
+/* Laboratorio virtual: un banco por tarjeta. */
+.ini-labs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  padding: 14px;
+  overflow: auto;
+}
+.ini-lab {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.ini-lab p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
 .ini-exlist {
   display: flex;
   flex-wrap: wrap;
@@ -8695,6 +8735,14 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
 .view3d-show.on {
   border-color: var(--accent);
   color: var(--accent);
+}
+.view3d-show {
+  cursor: grab;
+}
+.view3d-show.dragging {
+  cursor: grabbing;
+  opacity: 1;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 .showcase > :not(canvas):not(.view3d-show):not(.view3d-brand) {
   visibility: hidden;
