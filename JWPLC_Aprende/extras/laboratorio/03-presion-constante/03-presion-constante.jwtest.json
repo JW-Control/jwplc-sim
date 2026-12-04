@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../../schema/jwsim-test-1.json",
+  "$comment": "SA1 en A: la red sube a 4,0 bar con B1 de líder y B2 de apoyo (consumo de 120 L/min) y H1 ámbar encendido. SA1 en M con el potenciómetro al 70 %: MARCHA arranca las dos bombas a 42 Hz (VF1 por AVI y VF2 por RS-485 con la frecuencia de VF1). SA1 en 0: abren KM1 y KM2.",
+  "sketch": "sketch/presion_constante",
+  "scene": "03-presion-constante.jwsim",
+  "until_ms": 75000,
+  "actions": [
+    { "at_ms": 1000, "device": "SA1", "action": "position", "value": 1 },
+    { "at_ms": 40000, "device": "SA1", "action": "position", "value": -1 },
+    { "at_ms": 43000, "device": "RP1", "action": "pos", "value": 70 },
+    { "at_ms": 44000, "device": "SB1", "action": "press", "value": true },
+    { "at_ms": 44300, "device": "SB1", "action": "press", "value": false },
+    { "at_ms": 70000, "device": "SA1", "action": "position", "value": 0 }
+  ],
+  "expect": {
+    "console": [
+      { "match": "^Modo automático" },
+      { "match": "^VF1: frecuencia por RS-485" },
+      { "match": "^Entra la bomba de apoyo" },
+      { "match": "^A P=3\\.9[5-9] bar|^A P=4\\.0[0-5] bar", "after_ms": 34000, "before_ms": 40000 },
+      { "match": "^VF1: frecuencia por potenciómetro" },
+      { "match": "^M P=[0-9.]+ bar  B1 ON  42\\.0 Hz  B2 ON  42\\.0 Hz", "after_ms": 60000, "before_ms": 70000 },
+      { "match": "^Modo 0", "after_ms": 70000 }
+    ],
+    "scene": {
+      "state": [
+        { "at_ms": 38000, "VF1.running": true, "VF2.running": true, "H1.lit": true, "H2.lit": true, "H4.lit": true },
+        { "at_ms": 65000, "VF1.running": true, "VF2.running": true, "H1.lit": false },
+        { "at_ms": 74000, "KM1.closed": false, "KM2.closed": false, "VF1.powered": false }
+      ]
+    }
+  }
+}

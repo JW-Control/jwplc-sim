@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../../schema/jwsim-test-1.json",
+  "$comment": "Falla: en automático, a los 30 s el variador de B1 se detiene con STOP de su teclado (no confirma la marcha): el JWPLC la bloquea (E1M), H3 rojo parpadea y B2 pasa a líder. Con SA1 en 0 se repone.",
+  "sketch": "sketch/presion_constante",
+  "scene": "03-presion-constante.jwsim",
+  "until_ms": 60000,
+  "actions": [
+    { "at_ms": 0, "device": "RED1", "action": "consumo", "value": 60 },
+    { "at_ms": 1000, "device": "SA1", "action": "position", "value": 1 },
+    { "at_ms": 30000, "device": "VF1", "action": "stop", "value": true },
+    { "at_ms": 30100, "device": "VF1", "action": "stop", "value": false },
+    { "at_ms": 50000, "device": "SA1", "action": "position", "value": 0 }
+  ],
+  "expect": {
+    "console": [
+      { "match": "^ALARMA E1M", "after_ms": 32000, "before_ms": 36000 },
+      { "match": "^Bomba líder: B2" }
+    ],
+    "scene": {
+      "state": [
+        { "at_ms": 28000, "VF1.running": true },
+        { "at_ms": 45000, "VF1.running": false, "VF2.running": true, "KM1.closed": false }
+      ]
+    }
+  }
+}

@@ -74,6 +74,38 @@ cableable si se usan menos cilindros. En 3D, la placa de cilindros es la del
 banco neumático (`buildCylinder` con `lab`: sin patas), montada en el frente
 del tablero; sus cables a los equipos de la placa van por dentro.
 
+## Módulo de presión constante (v1, rama `feature/alpha20-revisiones-modulos-presionK`)
+
+Foto de un módulo de presión constante de Autotec con el JWPLC Basic en
+lugar del LOGO! 8. Proyecto `03-presion-constante`, generado con
+`node scripts/laboratorio/presion-constante.mjs` (equipos y cables de fábrica
+del catálogo más los cables banana del ejemplo, ya tendidos).
+
+| Zona | Equipos |
+|---|---|
+| Riel de arriba | L1 red 230 VAC, ID1 diferencial 30 mA, Q1 C6 (mando y fuente), Q2/Q3 C10 (variadores), PS1 24 VDC, JWPLC Basic, relés de interfaz K1-K4 |
+| Riel de abajo | VF1, KM1, KM2, potenciómetro RP1, VF2 (como en la foto), barra de tierra XE1 |
+| Caja izquierda | Pilotos H1 ámbar (automático), H2 verde/H3 rojo (B1), H4 verde/H5 rojo (B2), H6 rojo (alarma) |
+| Caja derecha | SA1 selector M-0-A, SB1 MARCHA (NA), SB2 PARO (NC) |
+| Bornes banana | Barras de +24 V y 0 V, entradas y salidas del PLC, bobinas de K1-K4, contacto de K3/K4, RA-RC de cada variador, 13-14 de cada contactor, pares de pilotos y mandos |
+| Al lado | Bombas M1, M2, transmisor PT1 (RS-485, dir. 3) y la red RED1 (sin edificio) |
+
+De fábrica: red → ID1 → Q1/Q2/Q3; Q2 → KM1 → VF1 → M1 (igual VF2); bobinas
+de KM1/KM2 a 230 VAC por el contacto 11-14 de K1/K2; bus RS-485 JWPLC → VF1
+(dir. 1) → VF2 (dir. 2) → PT1; RP1 en 10V-AVI-ACM de VF1; PE de fuente,
+variadores y motores a XE1.
+
+El JWPLC Basic no tiene entrada analógica: la presión llega por RS-485 (PT1)
+y la frecuencia se manda por RS-485 (Pr.02.00 = 3). En manual el PLC
+escribe Pr.02.00 = 1 en VF1 (frecuencia del potenciómetro) y le pasa a VF2
+la frecuencia que lee de VF1 (2102H): un potenciómetro en AVI de dos
+variadores a la vez no lo resuelve el simulador (VF2 queda en 0 Hz). El
+programa es C++ (Modbus RTU y PI, como la arquitectura 01), no Ladder.
+
+En 3D: `board.place` del catálogo fija el lugar de cada equipo (esquina
+inferior izquierda); en un laboratorio la red de agua (`building-water`) no
+dibuja el edificio y sus bombas van como equipos de campo junto al banco.
+
 ## Pasos
 
 1. [x] Catálogo del módulo (`lab-kits.js`).
@@ -89,6 +121,7 @@ del tablero; sus cables a los equipos de la placa van por dentro.
 8. [x] Banco electroneumático con o sin PLC: el PLC como módulo de mesa
    intercambiable y relés en el banco.
 9. [ ] Bastidor modular.
+10. [x] Módulo de presión constante (`03-presion-constante`).
 
 ## Bitácora
 
@@ -234,3 +267,10 @@ del tablero; sus cables a los equipos de la placa van por dentro.
   X1/X2 al costado. Verificado: relé de 4 contactos (31-34 y 41-42),
   secuencia Ladder y paro, resaltado de la barra +24 V. E2E banco-3d y
   3d-armar PASS; el proyecto 02 valida.
+- 2026-12-04 (rama `feature/alpha20-revisiones-modulos-presionK`): módulo
+  de presión constante (foto de Autotec, JWPLC en lugar del LOGO! 8). Kit
+  `presion-constante` en `lab-kits.js`, proyecto `03-presion-constante` con
+  su sketch y dos pruebas (`jwsim-cli test` PASS: automático a 4,0 bar con
+  apoyo, manual a 42 Hz con el potenciómetro al 70 %, selector a 0 abre los
+  contactores; STOP en VF1 → E1M y B2 líder). E2E nuevo `e2e-lab-presion`
+  (abre en 3D, automático, manual, pestañas sin errores) PASS.

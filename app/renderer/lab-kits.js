@@ -283,7 +283,166 @@
     ],
   };
 
-  const KITS = { [TABLERO_MANDO.kind]: TABLERO_MANDO, [ELECTRONEUMATICO.kind]: ELECTRONEUMATICO };
+  // ------------------------------------------------------------ presión constante
+  // Módulo de presión constante (foto del pedido, 2026-12-04): dos variadores
+  // de frecuencia con su contactor de línea, termomagnéticos, cuatro relés de
+  // interfaz, el JWPLC Basic en lugar del LOGO! 8, a la izquierda la columna
+  // de pilotos (ámbar, verde, rojo, verde, rojo, rojo) y a la derecha la
+  // botonera (selector M-0-A, marcha, paro y potenciómetro). La potencia, el
+  // bus RS-485 (JWPLC, VF1, VF2 y el transmisor PT1) y el potenciómetro a AVI
+  // de VF1 vienen de fábrica; entradas, salidas, mandos, pilotos, bobinas de los
+  // relés, relé de falla de cada variador y auxiliar de cada contactor salen a
+  // bornes banana. Las bombas (M1, M2), el transmisor y la red del edificio
+  // van al lado del banco.
+  const PC_PILOTS = [
+    ["H1", "amarillo", "Automático", 1.24],
+    ["H2", "verde", "B1 marcha", 1.11],
+    ["H3", "rojo", "B1 falla", 0.98],
+    ["H4", "verde", "B2 marcha", 0.85],
+    ["H5", "rojo", "B2 falla", 0.72],
+    ["H6", "rojo", "Alarma", 0.59],
+  ];
+  const PC_PIL_X = 0.09;
+  const PC_BTN_X = 1.91;
+  // Mandos de la botonera: [id, contacto, altura, color del borne, leyenda].
+  const PC_BUTTONS = [
+    ["SA1", "13", "14", 1.19, "negro", "M"],
+    ["SA1", "23", "24", 1.12, "negro", "A"],
+    ["SB1", "13", "14", 0.99, "verde", "NO"],
+    ["SB2", "11", "12", 0.86, "rojo", "NC"],
+  ];
+  const PC_RELAYS = ["K1", "K2", "K3", "K4"];
+  const PC_BUS = [1, 2, 3, 4];
+  const PRESION_CONSTANTE = {
+    kind: "presion-constante",
+    name: "Módulo de presión constante",
+    description:
+      "Módulo prearmado de dos bombas con variador de frecuencia (VF1, VF2) y contactor de línea (KM1, KM2), termomagnéticos, diferencial, cuatro relés de interfaz, JWPLC Basic, transmisor de presión RS-485, selector M-0-A, marcha, paro, potenciómetro y seis pilotos. La potencia y el bus RS-485 vienen de fábrica; entradas, salidas, mandos, pilotos, relés, falla de los variadores y auxiliares de los contactores salen a bornes banana.",
+    devices: [
+      { id: "L1", type: "jwsim/power-230vac" },
+      { id: "ID1", type: "jwsim/rcd", params: { In: "25", idn: "30" } },
+      { id: "Q1", type: "jwsim/breaker", params: { poles: "2P", In: "6", curve: "C" } },
+      { id: "Q2", type: "jwsim/breaker", params: { poles: "2P", In: "10", curve: "C" } },
+      { id: "Q3", type: "jwsim/breaker", params: { poles: "2P", In: "10", curve: "C" } },
+      { id: "PS1", type: "jwsim/power-24vdc", params: { model: "MDR-60" } },
+      { id: "plc", type: "jwsim/jwplc-basic" },
+      ...PC_RELAYS.map((id) => ({ id, type: "jwsim/relay", params: { coil: "24VDC" } })),
+      { id: "KM1", type: "jwsim/contactor", params: { coil: "230VAC", aux: "10" } },
+      { id: "KM2", type: "jwsim/contactor", params: { coil: "230VAC", aux: "10" } },
+      ...[1, 2].map((n) => ({
+        id: `VF${n}`,
+        type: "jwsim/vfd-el",
+        params: { "02-00": "3: RS-485", "02-01": "3: RS-485, STOP/RESET del teclado habilitado", "09-00": n, "09-01": "1: 9600 bps", "09-04": "6: RTU 8,N,1", "09-02": "1: advertir y parar en rampa", "09-03": 3, "01-09": 3, "01-10": 3, sw2: "AVI (0-10 V)" },
+      })),
+      { id: "XE1", type: "jwsim/earth-bar" },
+      { id: "SA1", type: "jwsim/selector-3", params: { label: "M-0-A" } },
+      { id: "SB1", type: "jwsim/pushbutton-no", params: { label: "MARCHA", color: "verde" } },
+      { id: "SB2", type: "jwsim/pushbutton-nc", params: { label: "PARO", color: "rojo" } },
+      { id: "RP1", type: "jwsim/potentiometer", params: { posicion: 50 } },
+      ...PC_PILOTS.map(([id, color, label]) => ({ id, type: "jwsim/lamp", params: { color, rating: "24VDC", label } })),
+      { id: "PT1", type: "jwsim/pressure-rs485", params: { address: 3, source: "RED1.presion" } },
+      { id: "M1", type: "jwsim/motor-3ph" },
+      { id: "M2", type: "jwsim/motor-3ph" },
+      { id: "RED1", type: "jwsim/building-water", params: { bombas: "M1, M2", qMax: 200, consumo: 120, hidro: 100, presion0: 3, perfil: "fijo" } },
+    ],
+    wiring: [
+      // Red → diferencial → termomagnéticos: Q1 mando y fuente, Q2 VF1, Q3 VF2.
+      { from: "L1.L", to: "ID1.1", color: "marrón" },
+      { from: "L1.N", to: "ID1.3", color: "celeste" },
+      ...["Q1", "Q2", "Q3"].flatMap((q) => [
+        { from: "ID1.2", to: `${q}.1`, color: "marrón" },
+        { from: "ID1.4", to: `${q}.3`, color: "celeste" },
+      ]),
+      { from: "Q1.2", to: "PS1.L", color: "marrón" },
+      { from: "Q1.4", to: "PS1.N", color: "celeste" },
+      { from: "PS1.+V1", to: "plc.24VDC", color: "rojo" },
+      { from: "PS1.-V1", to: "plc.M0", color: "azul" },
+      { from: "PS1.-V1", to: "plc.M1", color: "azul" },
+      // Cada variador por su contactor de línea; bobinas de 230 VAC por un contacto de K1/K2.
+      ...[1, 2].flatMap((n) => [
+        { from: `Q${n + 1}.2`, to: `KM${n}.1`, color: "marrón" },
+        { from: `Q${n + 1}.4`, to: `KM${n}.3`, color: "celeste" },
+        { from: `KM${n}.2`, to: `VF${n}.R`, color: "marrón" },
+        { from: `KM${n}.4`, to: `VF${n}.S`, color: "celeste" },
+        { from: `VF${n}.U`, to: `M${n}.U1`, color: "negro" },
+        { from: `VF${n}.V`, to: `M${n}.V1`, color: "negro" },
+        { from: `VF${n}.W`, to: `M${n}.W1`, color: "negro" },
+        { from: "Q1.2", to: `K${n}.11`, color: "marrón" },
+        { from: `K${n}.14`, to: `KM${n}.A1`, color: "negro" },
+        { from: `KM${n}.A2`, to: "Q1.4", color: "celeste" },
+      ]),
+      // Bus RS-485: JWPLC (maestro) → VF1 (dir. 1) → VF2 (dir. 2) → PT1 (dir. 3).
+      { from: "plc.RS485_A", to: "VF1.SG+", color: "gris" },
+      { from: "plc.RS485_B", to: "VF1.SG-", color: "blanco" },
+      { from: "VF1.SG+", to: "VF2.SG+", color: "gris" },
+      { from: "VF1.SG-", to: "VF2.SG-", color: "blanco" },
+      { from: "VF2.SG+", to: "PT1.A", color: "gris" },
+      { from: "VF2.SG-", to: "PT1.B", color: "blanco" },
+      { from: "PS1.+V2", to: "PT1.+", color: "rojo" },
+      { from: "PT1.-", to: "PS1.-V2", color: "azul" },
+      // Potenciómetro a AVI de VF1 (10V-AVI-ACM); en manual el JWPLC le pasa
+      // a VF2 por RS-485 la frecuencia que lee de VF1.
+      { from: "VF1.+10V", to: "RP1.3", color: "gris" },
+      { from: "RP1.2", to: "VF1.AVI", color: "gris" },
+      { from: "RP1.1", to: "VF1.ACM", color: "gris" },
+      // Tierra de protección.
+      { from: "PS1.PE", to: "XE1.PE1", color: "verde-amarillo" },
+      { from: "VF1.PE", to: "XE1.PE2", color: "verde-amarillo" },
+      { from: "VF2.PE", to: "XE1.PE3", color: "verde-amarillo" },
+      { from: "M1.PE", to: "XE1.PE5", color: "verde-amarillo" },
+      { from: "M2.PE", to: "XE1.PE6", color: "verde-amarillo" },
+    ],
+    board: {
+      w: 2.0,
+      h: 1.4,
+      color: 0xf39a4c,
+      rail: ["L1", "ID1", "Q1", "Q2", "Q3", "PS1", "plc", ...PC_RELAYS, "VF1", "KM1", "KM2", "VF2", "RP1"],
+      railY: 1.0,
+      // Lugar de cada equipo (esquina inferior izquierda, en la placa): arriba
+      // protecciones, fuente, PLC y relés; abajo VF1, KM1, KM2 y VF2 (como en la foto).
+      place: {
+        L1: [0.275, 1.0], ID1: [0.375, 1.0], Q1: [0.475, 1.0], Q2: [0.575, 1.0], Q3: [0.675, 1.0], PS1: [0.775, 1.0],
+        plc: [0.875, 0.95], K1: [1.175, 1.0], K2: [1.25, 1.0], K3: [1.325, 1.0], K4: [1.4, 1.0],
+        VF1: [0.325, 0.55], KM1: [0.625, 0.625], KM2: [0.775, 0.625], RP1: [0.925, 0.625], VF2: [1.15, 0.55], XE1: [1.375, 0.575],
+      },
+    },
+    // Columna de pilotos (izquierda) y botonera (derecha), cada una en su caja.
+    boxes: [
+      { x: PC_PIL_X, y: 0.9, w: 0.12, h: 0.8, d: 0.06 },
+      { x: PC_BTN_X, y: 1.0, w: 0.12, h: 0.44, d: 0.06 },
+    ],
+    controls: {
+      ...Object.fromEntries(PC_PILOTS.map(([id, , , y]) => [id, [PC_PIL_X, y, 0.06]])),
+      SA1: [PC_BTN_X, 1.155, 0.06],
+      SB1: [PC_BTN_X, 0.99, 0.06],
+      SB2: [PC_BTN_X, 0.86, 0.06],
+    },
+    jacks: [
+      // Pilotos: un par al lado de cada uno.
+      { title: "", items: PC_PILOTS.flatMap(([id, , label, y]) => pair(id, "X1", "X2", "rojo", "negro").map((it, k) => ({ ...it, dev: `${id} · ${label}`, x: +(0.18 + k * 0.04).toFixed(4), y }))) },
+      // Botonera: un par por contacto, a su altura.
+      { title: "", items: PC_BUTTONS.flatMap(([id, a, b, y, col, legend]) => pair(id, a, b, "negro", col).map((it, k) => ({ ...it, dev: `${id} · ${legend}`, x: +(1.76 + k * 0.04).toFixed(4), y }))) },
+      // Barras de 24 VDC (unidas por dentro).
+      { title: "+24 VDC", items: PC_BUS.map((k) => ({ end: "PS1.+V1", label: "+24 V", short: "+24", color: "rojo", ...(k > 1 ? { idx: k } : {}), x: +(0.3 + (k - 1) * 0.04).toFixed(4), y: 0.4 })) },
+      { title: "0 VDC", items: PC_BUS.map((k) => ({ end: "PS1.-V1", label: "0 V", short: "0V", color: "azul", ...(k > 1 ? { idx: k } : {}), x: +(0.3 + (k - 1) * 0.04).toFixed(4), y: 0.27 })) },
+      { title: "Entradas PLC", items: row(0.4, 0.52, K8.map((k) => ({ end: `plc.I0_${k}`, label: `I0.${k}`, color: "amarillo" })), 0.04) },
+      {
+        title: "Salidas PLC (relé)",
+        items: [
+          ...row(0.27, 0.52, K8.map((k) => ({ end: `plc.Q0_${k}.1`, label: `Q0.${k}`, color: "rojo" })), 0.068),
+          ...row(0.2, 0.52, K8.map((k) => ({ end: `plc.Q0_${k}.2`, label: `Q0.${k}`, color: "negro" })), 0.068),
+        ],
+      },
+      // Relés de interfaz: bobina de los cuatro; contacto libre de K3 y K4.
+      { title: "Relés · bobina 24 VDC", items: PC_RELAYS.flatMap((id, i) => pair(id, "A1", "A2", "rojo", "azul").map((it, k) => ({ ...it, x: +(1.15 + i * 0.1 + k * 0.04).toFixed(4), y: 0.4 }))) },
+      { title: "K3 · K4 contacto", items: ["K3", "K4"].flatMap((id, i) => pair(id, "11", "14", "negro", "negro").map((it, k) => ({ ...it, x: +(1.15 + i * 0.1 + k * 0.04).toFixed(4), y: 0.27 }))) },
+      // Relé de falla de cada variador (RA-RC cierra con la falla) y auxiliar 13-14 de cada contactor.
+      { title: "Falla VF (RA-RC)", items: ["VF1", "VF2"].flatMap((id, i) => pair(id, "RC", "RA", "negro", "negro").map((it, k) => ({ ...it, x: +(1.15 + i * 0.1 + k * 0.04).toFixed(4), y: 0.14 }))) },
+      { title: "Aux. KM (13-14)", items: ["KM1", "KM2"].flatMap((id, i) => pair(id, "13", "14", "negro", "negro").map((it, k) => ({ ...it, x: +(1.4 + i * 0.1 + k * 0.04).toFixed(4), y: 0.27 }))) },
+    ],
+  };
+
+  const KITS = { [TABLERO_MANDO.kind]: TABLERO_MANDO, [ELECTRONEUMATICO.kind]: ELECTRONEUMATICO, [PRESION_CONSTANTE.kind]: PRESION_CONSTANTE };
 
   // ------------------------------------------------------------ módulos PLC de mesa
   // Maletín inclinado que se apoya en la mesa delante del banco (foto 2 del

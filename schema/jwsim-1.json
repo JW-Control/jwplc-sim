@@ -333,7 +333,8 @@
                 "kind": {
                   "enum": [
                     "tablero-mando",
-                    "electroneumatico"
+                    "electroneumatico",
+                    "presion-constante"
                   ]
                 },
                 "jacks": {

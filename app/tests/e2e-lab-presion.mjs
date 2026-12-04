@@ -1,0 +1,109 @@
+// SPDX-FileCopyrightText: 2026 JW Control
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Prueba E2E del módulo de presión constante del laboratorio virtual
+// (JWPLC_Aprende/extras/laboratorio/03-presion-constante):
+//   ABRE_EN_3D     el banco abre en la Planta 3D con su tablero, pilotos,
+//                  botonera y bornes banana, sin errores de página
+//   AUTOMATICO     SA1 en A: KM1/KM2 cierran, B1 arranca y la red sube; H1 ámbar
+//   MANUAL         SA1 en M y MARCHA: las dos bombas a la frecuencia del potenciómetro
+//   PESTANAS       Programa, Esquema (IEC), Planta 3D y Placa abren sin errores
+// Capturas en build/gates/lab-presion/.
+// En Linux sin pantalla: xvfb-run -a node app/tests/e2e-lab-presion.mjs
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { _electron as electron } from "playwright";
+
+const APP = resolve(import.meta.dirname, "..");
+const ROOT = resolve(APP, "..");
+const OUT = join(ROOT, "build", "gates", "lab-presion");
+mkdirSync(OUT, { recursive: true });
+const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
+const userData = mkdtempSync(join(tmpdir(), "jwsim-ud-"));
+const log = (m) => console.log(`[e2e] ${m}`);
+const criteria = {};
+const errors = [];
+
+createRequire(import.meta.url)("electron");
+const args = [APP, `--user-data-dir=${userData}`];
+if (process.platform === "linux" && process.getuid?.() === 0) args.unshift("--no-sandbox");
+const app = await electron.launch({ args, env: { ...process.env, JWSIM_WORKSPACE: workspace, JWSIM_HOME: join(ROOT, ".jwsim") } });
+const win = await app.firstWindow();
+win.on("pageerror", (e) => errors.push(String(e.stack ?? e)));
+await win.setViewportSize?.({ width: 1600, height: 1000 }).catch(() => {});
+await win.waitForSelector(".monaco-editor .view-lines", { timeout: 60000 });
+const t = (fn, ...a) => win.evaluate(fn, ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await sleep(200);
+  }
+  return false;
+};
+const out = (id) => t((i) => window.jwsimTest.scene.snapshot()?.devices.find((d) => d.id === i)?.outputs ?? {}, id);
+const shot = (name) => win.locator("#view3d").screenshot({ path: join(OUT, `${name}.png`) });
+
+try {
+  await t(() => window.openLabById("03-presion-constante"));
+  await sleep(2500);
+  await t(() => window.jwsimTest.scene.view("3d"));
+  await sleep(2500);
+  const st = await t(() => ({ bench: window.Jwsim3D.bench(), panel: !!window.Jwsim3D.panelAt() }));
+  await shot("01-modulo");
+  // De cerca: el tablero entero y los bornes banana.
+  await t(() => window.Jwsim3D.camera([1.0, 1.55, 1.75], [1.0, 1.45, 0]));
+  await sleep(1200);
+  await shot("01b-tablero");
+  await t(() => window.Jwsim3D.camera([0.95, 1.2, 0.85], [0.95, 1.1, 0]));
+  await sleep(1200);
+  await shot("01c-bornes");
+  await t(() => window.Jwsim3D.camera([1.2, 1.4, 2.6], [1.6, 1.0, 0]));
+  criteria.ABRE_EN_3D = { pass: !!st.panel && !errors.length, detail: JSON.stringify(st) + (errors[0] ?? "") };
+
+  await win.click("#btn-run");
+  const run = await until(() => t(() => window.jwsimTest.status() === "running"), 300000);
+  await sleep(1500);
+  await t(() => window.jwsimTest.scene.act("SA1", "position", 1));
+  const auto = await until(async () => (await out("VF1")).running === true && (await out("KM1")).closed === true, 30000);
+  await sleep(6000);
+  const p = (await out("RED1")).presion;
+  await t(() => window.jwsimTest.scene.view("3d"));
+  await sleep(1500);
+  await shot("02-automatico");
+  criteria.AUTOMATICO = { pass: run && auto, detail: `presión ${p}` };
+
+  await t(() => window.jwsimTest.scene.act("SA1", "position", -1));
+  await sleep(1500);
+  await t(() => window.jwsimTest.scene.act("RP1", "pos", 70));
+  await t(() => window.jwsimTest.scene.act("SB1", "press", true));
+  await sleep(400);
+  await t(() => window.jwsimTest.scene.act("SB1", "press", false));
+  const man = await until(async () => Math.abs(((await out("VF1")).hz ?? 0) - 42) < 0.5 && Math.abs(((await out("VF2")).hz ?? 0) - 42) < 0.5, 40000);
+  await shot("03-manual");
+  criteria.MANUAL = { pass: man, detail: `VF1 ${(await out("VF1")).hz} Hz, VF2 ${(await out("VF2")).hz} Hz` };
+
+  for (const v of ["2d", "3d"]) {
+    await t((x) => window.jwsimTest.scene.view(x), v);
+    await sleep(1500);
+  }
+  for (const tab of ["program", "schematic", "plant", "board"]) {
+    await t((x) => window.JwsimTabs?.select?.(x), tab);
+    await sleep(1500);
+    await win.screenshot({ path: join(OUT, `tab-${tab}.png`) });
+  }
+  criteria.PESTANAS = { pass: !errors.length, detail: errors[0] ?? "sin errores" };
+} catch (err) {
+  criteria.EXCEPCION = { pass: false, detail: String(err.stack ?? err) };
+} finally {
+  await app.close().catch(() => {});
+}
+let ok = true;
+for (const [k, v] of Object.entries(criteria)) {
+  ok &&= v.pass;
+  log(`${v.pass ? "PASS" : "FAIL"} ${k}: ${v.detail}`);
+}
+process.exit(ok ? 0 : 1);

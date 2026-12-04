@@ -2513,7 +2513,10 @@ function rebuild(spec) {
   const onBelt = new Set(
     spec.devices.filter((d) => CONVEYORS.has(d.type) || d.type === "jwsim/feeder").flatMap((d) => [d.params?.tope, d.params?.desvio, d.params?.empujador]).filter((r) => r && Number.isNaN(Number(r))).map((r) => String(r).split(".")[0]),
   );
-  const plant = spec.devices.filter((d) => PLANT.has(d.type) && !(d.type === "jwsim/tank" && onRoof.has(d.id)) && !(CYLINDERS.has(d.type) && onBelt.has(d.id))).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
+  // Laboratorio con red de agua (módulo de presión constante): no se dibuja
+  // el edificio; sus bombas y el transmisor van como equipos de campo junto al banco.
+  const labWater = !!window.JwsimLab?.kitOf?.(spec);
+  const plant = spec.devices.filter((d) => PLANT.has(d.type) && !(labWater && d.type === "jwsim/building-water") && !(d.type === "jwsim/tank" && onRoof.has(d.id)) && !(CYLINDERS.has(d.type) && onBelt.has(d.id))).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
   let x = 0;
   const huds = [];
   V.panel = null;
@@ -2890,6 +2893,9 @@ function rebuild(spec) {
   const items = [];
   if (traffic) items.push({ id: "semaforo", label: "Semáforo", model: buildTrafficLight(["rojo", "amarillo", "verde"].map((c) => ({ id: lampsBy(c).id, hex: LAMP_HEX[c] }))), w: 0.7 });
   const pumpIds = new Set(plant.filter((q) => q.type === "jwsim/sand-filter").map((q) => String(q.params?.bomba ?? "").split(".")[0]));
+  if (labWater)
+    for (const q of spec.devices.filter((d) => d.type === "jwsim/building-water"))
+      for (const id of String(q.params?.bombas ?? "").split(/[\s,;]+/)) if (id) pumpIds.add(id.split(".")[0]);
   for (const d of field) items.push({ id: d.id, label: d.id, model: buildField(d, pumpIds.has(d.id) ? "pump" : null), w: d.type === "jwsim/sensor-photoelectric" ? 1.3 : FIELD.motor.has(d.type) ? 0.8 : 0.6 });
   // Cada equipo de campo va junto a la planta con la que trabaja (la que lo
   // nombra en sus parámetros o a la que mide); el resto, en la fila de campo.
@@ -5113,6 +5119,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       layout[m.id] = [q25(lx), q25(ly)];
       lx += m.w + 0.03;
     }
+    // Lugar fijo de fábrica (esquina inferior izquierda) cuando el módulo lo da.
+    for (const [id, xy] of Object.entries(kit.board.place ?? {})) layout[id] = xy;
     const door = {};
     for (const [id, xy] of Object.entries(kit.controls ?? {})) door[id] = xy;
     return { size: [bw, kit.board.h], layout, door };
