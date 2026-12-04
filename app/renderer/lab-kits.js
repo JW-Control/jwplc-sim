@@ -368,16 +368,17 @@
     w("X1E.4A", "X1F.1A", "azul");
     return out;
   };
-  // Con terminales (como la foto): bajo los termomagnéticos, su riel de
-  // borneras pegado (X1 de la puerta y X3 del transmisor, sin canaleta en
-  // medio); canaleta; riel de borneras de las bombas (X2); canaleta; abajo
-  // variadores y contactores. Las canaletas no tapan rieles ni borneras.
+  // Con terminales, como el tablero de Autotec: arriba la fila de protecciones,
+  // fuente, JWPLC y relés; al medio variadores y contactores; abajo una sola
+  // tira de borneras (mando X1, transmisor X3, bombas X2) con la barra de
+  // tierra. Entre fila y fila una canaleta: cada cable baja o sube a la
+  // canaleta de al lado sin pasar por encima de otro riel.
   const PC_PLACE_T = {
-    L1: [0.275, 1.08], ID1: [0.375, 1.08], Q1: [0.475, 1.08], Q2: [0.575, 1.08], Q3: [0.675, 1.08], PS1: [0.775, 1.08],
-    plc: [0.875, 1.03], K1: [1.175, 1.08], K2: [1.25, 1.08], K3: [1.325, 1.08], K4: [1.4, 1.08],
-    X1A: [0.3, 0.95], X1B: [0.3275, 0.95], X1C: [0.355, 0.95], X1D: [0.3825, 0.95], X1E: [0.41, 0.95], X1F: [0.4375, 0.95], X3A: [0.55, 0.95],
-    X2A: [0.375, 0.8], X2B: [1.2, 0.8], X2C: [0.775, 0.8],
-    VF1: [0.325, 0.4], KM1: [0.625, 0.475], KM2: [0.775, 0.475], RP1: [0.925, 0.475], VF2: [1.15, 0.4], XE1: [1.375, 0.4],
+    L1: [0.275, 1.015], ID1: [0.375, 1.015], Q1: [0.475, 1.015], Q2: [0.575, 1.015], Q3: [0.675, 1.015], PS1: [0.775, 1.015],
+    plc: [0.875, 0.94], K1: [1.175, 1.015], K2: [1.25, 1.015], K3: [1.325, 1.015], K4: [1.4, 1.015],
+    VF1: [0.325, 0.5], KM1: [0.625, 0.575], KM2: [0.775, 0.575], RP1: [0.925, 0.575], VF2: [1.15, 0.5],
+    X1A: [0.3, 0.32], X1B: [0.3275, 0.32], X1C: [0.355, 0.32], X1D: [0.3825, 0.32], X1E: [0.41, 0.32], X1F: [0.4375, 0.32],
+    X3A: [0.4875, 0.32], X2A: [0.5375, 0.32], X2B: [0.565, 0.32], X2C: [0.5925, 0.32], XE1: [0.65, 0.3325],
   };
   const PC_MODES = {
     banana: { devices: [], wiring: pcField(false) },

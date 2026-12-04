@@ -5325,8 +5325,26 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const tbTop = yTb + 0.04;
     if (loBot - tbTop >= 0.07) ducts.push(Math.max(tbTop + 0.035, loBot - 0.05));
     // Laboratorio: las canaletas solo bajo el riel (a la derecha van los mandos).
-    const dx2 = kit ? Math.min(hx2, Math.max(...items.map((a) => a.cx + a.m.w / 2)) + 0.04) : hx2;
+    // Con dos canaletas o más, otra vertical a cada lado las une (por ahí pasa
+    // el cable de una fila a otra, sin cruzar los rieles).
+    const vert = kit && ducts.length >= 2;
+    const dx2 = kit ? Math.min(hx2, Math.max(...items.map((a) => a.cx + a.m.w / 2)) + (vert ? 0.1 : 0.04)) : hx2;
     for (const y of ducts) duct(y, dx2 - hx1, (hx1 + dx2) / 2);
+    if (vert) {
+      const yHi = Math.max(...ducts) + 0.03;
+      const yLo = Math.min(...ducts) - 0.03;
+      for (const x of [hx1 + 0.025, dx2 - 0.025]) {
+        ductRects.push({ x1: x - 0.025, x2: x + 0.025, y1: yLo, y2: yHi });
+        const v = box(0.05, yHi - yLo, 0.06, new THREE.MeshStandardMaterial({ map: slots.clone(), roughness: 0.7 }));
+        v.material.map.rotation = Math.PI / 2;
+        v.material.map.repeat.set((yHi - yLo) * 8, 1);
+        v.material.map.needsUpdate = true;
+        v.position.set(x, (yHi + yLo) / 2, zf + 0.03);
+        const vl = box(0.054, yHi - yLo, 0.006, mat(0xb9bfc6));
+        vl.position.set(x, (yHi + yLo) / 2, zf + 0.063);
+        g.add(v, vl);
+      }
+    }
     for (const r of rows) {
       const x1 = Math.min(...r.items.map((a) => a.cx - a.m.w / 2)) - 0.03;
       const x2 = Math.max(...r.items.map((a) => a.cx + a.m.w / 2)) + 0.03;
@@ -5334,7 +5352,13 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       rail.position.set((x1 + x2) / 2, r.y, zf + 0.004);
       g.add(rail);
     }
-    g.userData.board = { rails: rows.length, ducts: ducts.length };
+    g.userData.board = {
+      rails: rows.length,
+      ducts: ducts.length,
+      // Para pruebas: qué hay en cada riel y dónde van las canaletas (m, en la placa).
+      rows: rows.map((r) => ({ y: +(r.y - PLATE.bottom).toFixed(4), bot: +(Math.min(...r.items.map(bot)) - PLATE.bottom).toFixed(4), top: +(Math.max(...r.items.map(top)) - PLATE.bottom).toFixed(4), ids: r.items.map((a) => a.m.group.userData.panelDev) })),
+      ductY: ducts.map((y) => +(y - PLATE.bottom).toFixed(4)),
+    };
     // La bornera de salida sube a la canaleta más cercana sobre ella.
     yTbDuct = ducts.filter((y) => y > yTb + 0.05).sort((p, q) => p - q)[0] ?? yLow;
     // Cada borne sale a la canaleta más cercana hacia su lado.
@@ -7606,6 +7630,8 @@ window.Jwsim3D = {
     const v = new THREE.Vector3();
     return [...V.objects.values()].flatMap((o) => o.model.pumps ?? []).map((pm) => (pm.rotor.getWorldPosition(v), [v.x, v.y, v.z]));
   },
+  /** Para pruebas: rieles y canaletas del tablero armado a mano. */
+  board: () => V.panel?.group?.userData.board ?? null,
   /** Para pruebas: posición del tablero en la escena (centro de su base). */
   panelAt() {
     const g = V.panel?.group;

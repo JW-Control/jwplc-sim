@@ -84,7 +84,8 @@ del catálogo más los cables banana del ejemplo, ya tendidos).
 | Zona | Equipos |
 |---|---|
 | Riel de arriba | L1 red 230 VAC, ID1 diferencial 30 mA, Q1 C6 (mando y fuente), Q2/Q3 C10 (variadores), PS1 24 VDC, JWPLC Basic, relés de interfaz K1-K4 |
-| Riel de abajo | VF1, KM1, KM2, potenciómetro RP1, VF2 (como en la foto), barra de tierra XE1 |
+| Riel del medio | VF1, KM1, KM2, potenciómetro RP1, VF2 (como en la foto); con banana también la barra de tierra XE1 |
+| Riel de abajo (con terminales) | Borneras X1A-X1F (mando y pilotos), X3A (PT1), X2A/X2B (bombas), X2C (PE) y la barra de tierra XE1 |
 | Caja izquierda | Pilotos H1 ámbar (automático), H2 verde/H3 rojo (B1), H4 verde/H5 rojo (B2), H6 rojo (alarma) |
 | Caja derecha | SA1 selector M-0-A, SB1 MARCHA (NA), SB2 PARO (NC) |
 | Bornes banana | Barras de +24 V y 0 V, entradas y salidas del PLC, bobinas de K1-K4, contacto de K3/K4, RA-RC de cada variador, 13-14 de cada contactor, pares de pilotos y mandos |
@@ -303,3 +304,14 @@ dibuja el edificio y sus bombas van como equipos de campo junto al banco.
   (transmisor) pegado a ellos, canaleta, riel de X2 (bombas), canaleta y
   abajo variadores y contactores. Las canaletas quedan entre rieles y ya no
   tapan rieles ni borneras.
+- 2026-12-04 (presión constante, 5): el orden anterior cruzaba cables (el
+  JWPLC bajaba hasta el riel de X1 sin canaleta en medio y los cables de los
+  termomagnéticos pasaban por encima de las borneras). Ahora, con
+  terminales: arriba protecciones, fuente, JWPLC y relés; canaleta;
+  variadores, contactores y potenciómetro; canaleta; una sola tira de
+  borneras (X1 mando, X3 transmisor, X2 bombas) con la barra de tierra;
+  canaleta. En un laboratorio con dos canaletas o más, una vertical a cada
+  lado las une. Cada cable va a la canaleta de al lado sin cruzar otro riel.
+  `Jwsim3D.board()` (para pruebas) da rieles y canaletas; `e2e-lab-presion`
+  suma TABLERO_ORDENADO (una canaleta entre cada par de rieles, ninguna los
+  tapa).
