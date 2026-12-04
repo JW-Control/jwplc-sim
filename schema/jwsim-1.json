@@ -244,6 +244,11 @@
               "ref": {
                 "type": "boolean",
                 "description": "Se dibuja como referencia: un tramo corto en cada borne con su destino, sin el recorrido largo."
+              },
+              "lab": {
+                "type": "array",
+                "items": { "type": "integer", "minimum": 1 },
+                "description": "Laboratorio: en qué borne banana va cada punta (1 o 2, la fila paralela del mismo borne)."
               }
             }
           }
@@ -329,6 +334,25 @@
                   "enum": [
                     "tablero-mando",
                     "electroneumatico"
+                  ]
+                },
+                "jacks": {
+                  "type": "object",
+                  "description": "Editor de bornes: lugar y rótulo propios de cada borne banana, por su clave (borne del equipo; el de la fila paralela con «#2»): { x, y, short }.",
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "x": { "type": "number" },
+                      "y": { "type": "number" },
+                      "short": { "type": "string" }
+                    }
+                  }
+                },
+                "plc": {
+                  "description": "Módulo PLC que se apoya en la mesa del banco (JwsimLab.PLC_MODULES) o «ninguno» (el banco se usa con sus relés). Sin el campo, el de fábrica del banco.",
+                  "enum": [
+                    "jwplc-basic",
+                    "ninguno"
                   ]
                 }
               },

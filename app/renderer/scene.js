@@ -851,7 +851,7 @@
     }
     if ("closed" in o) opts.push({ kind: "welded", label: "Contactos soldados" });
     const short = dev.type.split("/")[1];
-    const burnt = { lamp: "Lámpara quemada", buzzer: "Zumbador quemado", relay: "Bobina cortada", contactor: "Bobina cortada", "solenoid-valve": "Bobina cortada", "solenoid-valve-2": "Bobinas cortadas", motor: "Bobinado abierto", "motor-1ph": "Bobinado abierto", "motor-3ph": "Bobinado abierto", "motor-2v": "Bobinado abierto", "vfd-el": "Variador dañado" }[short] ??
+    const burnt = { lamp: "Lámpara quemada", buzzer: "Zumbador quemado", relay: "Bobina cortada", "relay-4": "Bobina cortada", contactor: "Bobina cortada", "solenoid-valve": "Bobina cortada", "solenoid-valve-2": "Bobinas cortadas", motor: "Bobinado abierto", "motor-1ph": "Bobinado abierto", "motor-3ph": "Bobinado abierto", "motor-2v": "Bobinado abierto", "vfd-el": "Variador dañado" }[short] ??
       (short?.startsWith("sensor-") ? "Sensor dañado" : null);
     if (burnt) opts.push({ kind: "burnt", label: burnt });
     // Carcasa metálica con borne PE: el aislamiento puede fallar (fuga a la carcasa).
@@ -1898,7 +1898,7 @@
   }
 
   function nextId(type) {
-    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", buzzer: "HA", relay: "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", ssr: "K", breaker: "Q", rcd: "Q", "earth-bar": "XE", transformer: "TR", igniter: "EI", "kuka-kr60": "R", feedthrough: "X", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD" }[type.split("/")[1]] ?? "D";
+    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "pushbutton-latch": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", fuse: "F", buzzer: "HA", relay: "K", "relay-4": "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", ssr: "K", breaker: "Q", rcd: "Q", "earth-bar": "XE", transformer: "TR", igniter: "EI", "kuka-kr60": "R", feedthrough: "X", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD" }[type.split("/")[1]] ?? "D";
     for (let n = 1; ; n++) if (!devById(`${prefix}${n}`)) return `${prefix}${n}`;
   }
 
@@ -2133,13 +2133,15 @@
     return { added };
   }
 
-  function addWire(from, to, forced = null) {
+  function addWire(from, to, forced = null, lab = null) {
     if (from === to || from.split(".")[0] === to.split(".")[0] && from === to) return false;
     if (S.spec.wiring.some((w) => (w.from === from && w.to === to) || (w.from === to && w.to === from))) return false;
     pushHistory();
     // El color se fija al crear (según el polo de las puntas; negro para el mando).
     const color = forced ?? poleColor(from, S.staticPoles) ?? poleColor(to, S.staticPoles) ?? "negro";
-    S.spec.wiring.push({ from, to, color });
+    // Laboratorio: en qué borne banana va cada punta (1 o la fila paralela 2).
+    const li = Array.isArray(lab) ? lab.map((n) => Math.max(1, Math.round(Number(n) || 1))) : null;
+    S.spec.wiring.push({ from, to, color, ...(li && li.some((n) => n > 1) ? { lab: li } : {}) });
     S.sel = { kind: "wire", id: S.spec.wiring.length - 1 };
     changed();
     return true;
@@ -2381,13 +2383,14 @@
         ...(locked ? { locked: true } : {}),
         ...(loose ? { loose: true } : {}),
       })),
-      wiring: S.spec.wiring.map(({ from, to, color, points, cable, ref }) => ({
+      wiring: S.spec.wiring.map(({ from, to, color, points, cable, ref, lab }) => ({
         from,
         to,
         ...(color ? { color } : {}),
         ...(points?.length ? { points } : {}),
         ...(cable && cableById(cable) ? { cable } : {}),
         ...(ref ? { ref: true } : {}),
+        ...(Array.isArray(lab) && lab.some((n) => n > 1) ? { lab } : {}),
       })),
       // Cables multipolares (solo dibujo: el simulador usa from/to de cada hilo).
       ...(cablesOf().length ? { cables: cablesOf().map(({ id, label, ref }) => ({ id, ...(label ? { label } : {}), ...(ref ? { ref: true } : {}) })) } : {}),
@@ -2405,7 +2408,7 @@
       ...(p.pneuBoards?.length ? { pneuBoards: p.pneuBoards } : {}),
       ...(p.pieces?.length ? { pieces: p.pieces } : {}),
       // Laboratorio virtual: módulo prearmado (lab-kits.js), cableado en 3D.
-      ...(p.lab?.kind ? { lab: { kind: p.lab.kind } } : {}),
+      ...(p.lab?.kind ? { lab: { kind: p.lab.kind, ...(p.lab.plc ? { plc: p.lab.plc } : {}), ...(p.lab.jacks && Object.keys(p.lab.jacks).length ? { jacks: p.lab.jacks } : {}) } } : {}),
     };
     return Object.keys(out).length ? out : null;
   }
@@ -3690,9 +3693,10 @@
    * del proyecto; un equipo con el mismo id y tipo también se reutiliza, y
    * uno con el mismo id y otro tipo impide ponerlo (se avisa).
    */
-  function insertKit(kind) {
+  function insertKit(kind, plcMod = null) {
     if (S.running) return { error: "Detenga la simulación para poner un módulo" };
-    const kit = window.JwsimLab?.KITS?.[kind];
+    const lab0 = { kind, ...(plcMod ? { plc: plcMod } : {}) };
+    const kit = window.JwsimLab?.compose?.(kind, lab0);
     if (!kit) return { error: `módulo desconocido: ${kind}` };
     if (S.spec.plant3d?.lab?.kind && S.spec.plant3d.lab.kind !== kind) return { error: "El proyecto ya tiene otro módulo de laboratorio" };
     const plc = S.spec.devices.find((d) => d.type === "jwsim/jwplc-basic");
@@ -3729,10 +3733,71 @@
       if (S.spec.wiring.some((q) => (q.from === from && q.to === to) || (q.from === to && q.to === from))) continue;
       S.spec.wiring.push({ from, to, ...(w.color ? { color: w.color } : {}) });
     }
-    S.spec.plant3d = { ...(S.spec.plant3d ?? {}), lab: { kind } };
+    S.spec.plant3d = { ...(S.spec.plant3d ?? {}), lab: { kind, ...(kit.plc ? { plc: kit.plc } : {}) } };
     S.fitted = false;
     changed();
     fit();
+    return { ok: true };
+  }
+  /**
+   * Laboratorio: cambia el módulo PLC de la mesa (JwsimLab.PLC_MODULES, o
+   * «ninguno»: el banco se usa con sus relés). Se quitan los cables del PLC
+   * anterior (los de fábrica y los banana) y se ponen los de fábrica del nuevo.
+   */
+  function setLabPlc(plcMod) {
+    if (S.running) return { error: "Detenga la simulación para cambiar el módulo PLC" };
+    const L = window.JwsimLab;
+    const lab = S.spec.plant3d?.lab;
+    if (!lab?.kind || !L?.plcOptions?.(lab.kind).some((o) => o.id === plcMod)) return { error: `módulo PLC desconocido: ${plcMod}` };
+    const old = L.compose(lab.kind, lab);
+    if (old.plc === plcMod) return { ok: true };
+    const next = L.compose(lab.kind, { ...lab, plc: plcMod });
+    const plc = S.spec.devices.find((d) => d.type === "jwsim/jwplc-basic");
+    const idOf = (id) => (id === "plc" && plc ? plc.id : id);
+    const end = (e) => `${idOf(e.slice(0, e.indexOf(".")))}${e.slice(e.indexOf("."))}`;
+    pushHistory();
+    // Fuera los cables del módulo anterior (el JWPLC queda en el esquema: es la placa del proyecto).
+    const gone = new Set((old.module?.devices ?? []).map((d) => idOf(d.id)));
+    S.spec.wiring = S.spec.wiring.filter((w) => !gone.has(w.from.slice(0, w.from.indexOf("."))) && !gone.has(w.to.slice(0, w.to.indexOf("."))));
+    for (const k of next.module?.devices ?? []) {
+      const id = idOf(k.id);
+      if (devById(id)) continue;
+      S.spec.devices.push({ id, type: k.type, ...(k.params ? { params: structuredClone(k.params) } : {}), x: 0, y: 0 });
+    }
+    for (const w of next.module?.wiring ?? []) {
+      const from = end(w.from);
+      const to = end(w.to);
+      if (!S.spec.wiring.some((q) => (q.from === from && q.to === to) || (q.from === to && q.to === from))) S.spec.wiring.push({ from, to, ...(w.color ? { color: w.color } : {}) });
+    }
+    S.spec.plant3d = { ...S.spec.plant3d, lab: { ...lab, plc: plcMod } };
+    if (S.sel?.kind === "wire") S.sel = null;
+    changed();
+    return { ok: true };
+  }
+  /**
+   * Editor de bornes del laboratorio: lugar ({ x, y } en metros, en el plano
+   * del borne) y rótulo propios de un borne banana, por su clave (JwsimLab.jackKey);
+   * null lo devuelve al de fábrica. Se guarda en plant3d.lab.jacks.
+   */
+  function setLabJack(key, patch) {
+    if (S.running) return { error: "Detenga la simulación para editar los bornes" };
+    const lab = S.spec.plant3d?.lab;
+    if (!lab?.kind) return { error: "El proyecto no tiene un módulo de laboratorio" };
+    const jacks = { ...(lab.jacks ?? {}) };
+    if (patch === null) delete jacks[key];
+    else {
+      const cur = { ...(jacks[key] ?? {}) };
+      for (const k of ["x", "y"]) if (Number.isFinite(patch?.[k])) cur[k] = Math.round(patch[k] * 1000) / 1000;
+      if (typeof patch?.short === "string") {
+        if (patch.short.trim()) cur.short = patch.short.trim().slice(0, 12);
+        else delete cur.short;
+      }
+      jacks[key] = cur;
+    }
+    pushHistory();
+    S.spec.plant3d = { ...S.spec.plant3d, lab: { ...lab, ...(Object.keys(jacks).length ? { jacks } : { jacks: undefined }) } };
+    if (!Object.keys(jacks).length) delete S.spec.plant3d.lab.jacks;
+    changed();
     return { ok: true };
   }
   /** Quita el cable entre dos bornes (en cualquier sentido). */
@@ -3749,17 +3814,21 @@
 
   const Scene = {
     // Laboratorio virtual: cables banana tendidos en la Planta 3D y módulos prearmados.
-    addWire: (a, b, color = null) => {
+    addWire: (a, b, color = null, opts = null) => {
       if (S.running) return false;
       // El esquema IEC abrirá la hoja de este cable (no la del circuito de 230 VAC).
       // (sin la fuente, la red ni el PLC: están en varias hojas).
       const ids = [a, b].map((e) => e.slice(0, e.indexOf(".")));
       const own = ids.filter((id) => !/\/(power-24vdc|power-230vac|power-3ph|jwplc-basic)$/.test(devById(id)?.type ?? ""));
       window.JwsimIec?.focusDevs?.(own.length ? own : ids);
-      return addWire(a, b, color);
+      return addWire(a, b, color, opts?.lab ?? null);
     },
     removeWire: (a, b) => removeWireBetween(a, b),
-    insertKit: (kind) => insertKit(kind),
+    insertKit: (kind, plcMod) => insertKit(kind, plcMod),
+    setLabPlc: (plcMod) => setLabPlc(plcMod),
+    setLabJack: (key, patch) => setLabJack(key, patch),
+    /** Laboratorio de la escena: { kind, plc } o null. */
+    lab: () => (S.spec.plant3d?.lab ? { ...S.spec.plant3d.lab } : null),
     // Escena del proyecto (campo "scene" del .jwsim).
     load(sc, { preserveView = false } = {}) {
       S.spec = { devices: structuredClone(sc?.devices ?? []), wiring: structuredClone(sc?.wiring ?? []), cables: structuredClone(sc?.cables ?? []), ...(sc?.plant3d ? { plant3d: structuredClone(sc.plant3d) } : {}) };
@@ -3777,6 +3846,43 @@
         return ps.has(e.slice(0, i)) && ren[e.slice(i + 1)] ? `${e.slice(0, i)}.${ren[e.slice(i + 1)]}` : e;
       };
       for (const w of S.spec.wiring) [w.from, w.to] = [fix(w.from), fix(w.to)];
+      // Laboratorio: los relés del banco pasaron de 2 a 4 contactos conmutados
+      // (jwsim/relay → jwsim/relay-4, mismos bornes y más): se actualizan.
+      const kitL = S.spec.plant3d?.lab ? window.JwsimLab?.compose?.(S.spec.plant3d.lab.kind, S.spec.plant3d.lab) : null;
+      for (const k of kitL?.devices ?? []) {
+        const d = devById(k.id);
+        if (d?.type === "jwsim/relay" && k.type === "jwsim/relay-4") d.type = k.type;
+      }
+      // Cables que el banco ya no trae de fábrica (los cablea el alumno): solo
+      // si están todos (un proyecto guardado antes del cambio); así no se
+      // tocan los que el alumno tendió igual a uno de ellos.
+      const sig = (w) => `${w.from}|${w.to}|${w.color}`;
+      const retired = new Set((kitL?.retiredWiring ?? []).map(sig));
+      const has = new Set(S.spec.wiring.filter((w) => !w.lab).map(sig));
+      if (retired.size && [...retired].every((k) => has.has(k))) S.spec.wiring = S.spec.wiring.filter((w) => w.lab || !retired.has(sig(w)));
+      // Fusibles (2026-12-04): un proyecto sin ellos los recibe con sus cables
+      // de fábrica, y lo que iba a la barra +24 V pasa a la salida de F1.
+      const fm = kitL?.fuseMigration;
+      if (fm && !devById(fm.marker)) {
+        const pair = (w) => [w.from, w.to].sort().join("|");
+        let cx = 0;
+        for (const d of S.spec.devices) if (!isBlockMember(d.id)) cx = Math.max(cx, (d.x ?? 0) + symbolFor(d).w);
+        cx = snap(cx + 120);
+        for (const k of kitL.devices) {
+          if (devById(k.id)) continue;
+          S.spec.devices.push({ id: k.id, type: k.type, ...(k.params ? { params: structuredClone(k.params) } : {}), x: cx, y: 0 });
+          cx = snap(cx + symbolFor({ type: k.type, params: k.params ?? {} }).w + 80);
+        }
+        const drop = new Set(fm.drop.map(pair));
+        const factory = new Set(kitL.wiring.map(pair));
+        S.spec.wiring = S.spec.wiring.filter((w) => !drop.has(pair(w)));
+        for (const w of S.spec.wiring) {
+          if (factory.has(pair(w))) continue;
+          for (const k of ["from", "to"]) if (fm.ends[w[k]]) w[k] = fm.ends[w[k]];
+        }
+        const now = new Set(S.spec.wiring.map(pair));
+        for (const w of kitL.wiring) if (!now.has(pair(w))) S.spec.wiring.push({ ...w });
+      }
       S.snap = null;
       S.sel = null;
       S.fitted = false;
@@ -3869,6 +3975,8 @@
     view: () => S.view,
     undo,
     redo,
+    canUndo: () => !S.running && S.undoStack.length > 0,
+    canRedo: () => !S.running && S.redoStack.length > 0,
     copy,
     paste,
     duplicate,

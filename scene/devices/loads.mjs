@@ -102,6 +102,38 @@ export const relay = {
   },
 };
 
+/**
+ * Relé auxiliar de cuatro contactos conmutados (base de 14 pines, el de los
+ * bancos didácticos): 11-12-14, 21-22-24, 31-32-34 y 41-42-44.
+ * @type {import("../../sdk/jwsim-device.js").DeviceDefinition}
+ */
+export const relay4 = {
+  type: "jwsim/relay-4",
+  version: "1.0.0",
+  name: "Relé auxiliar 4 contactos",
+  category: "Maniobra",
+  description: "Relé enchufable con cuatro contactos conmutados (11-12-14, 21-22-24, 31-32-34 y 41-42-44), con tiempos de atraque y caída.",
+  parameters: relay.parameters,
+  terminals: ["A1", "A2", ...[1, 2, 3, 4].flatMap((k) => [`${k}1`, `${k}2`, `${k}4`])].map((id) => ({ id })),
+  electrical: (p) => ({
+    loads: [{ id: "coil", a: "A1", b: "A2", rating: String(p.coil), coil: true }],
+    contacts: Object.fromEntries([1, 2, 3, 4].flatMap((k) => [[`${k}1-${k}4`, [`${k}1`, `${k}4`]], [`${k}1-${k}2`, [`${k}1`, `${k}2`]]])),
+  }),
+  create(ctx) {
+    const k = new Delay(ms(ctx.params.pullInMs), ms(ctx.params.dropOutMs));
+    return {
+      update(t, inp) {
+        const on = k.step(t, inp.loads.coil.on);
+        return {
+          contacts: Object.fromEntries([1, 2, 3, 4].flatMap((n) => [[`${n}1-${n}4`, on], [`${n}1-${n}2`, !on]])),
+          outputs: { energized: inp.loads.coil.on, closed: on },
+          nextEventNs: earliest(k.next),
+        };
+      },
+    };
+  },
+};
+
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const contactor = {
   type: "jwsim/contactor",

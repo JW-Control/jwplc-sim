@@ -68,7 +68,7 @@ export function setupCaminar({ V, host, canvas }) {
       <span>W A S D o flechas: caminar · Mayús: correr</span>
       <span>Rueda: alejar cámara / volver a 1.ª persona</span>
       <span>Doble Espacio: flotar y volar (Espacio sube, C/Ctrl baja)</span>
-      <span>Clic: accionar lo que está en la mira</span>
+      <span>Clic: accionar lo que está en la mira o cablear (borne → borne)</span>
       <span>Esc: soltar el mouse · Esc otra vez: salir</span>
       <span class="vw-where" id="vw-where"></span>
       <button type="button" id="vw-exit">Salir</button>
@@ -316,6 +316,8 @@ export function setupCaminar({ V, host, canvas }) {
     (e) => {
       if (!st.active || e.__walk || V.folioOpen || e.target !== canvas) return;
       if (!locked()) {
+        // Sin captura: un clic sobre un borne banana o un cable cablea (como fuera de Caminar).
+        if (e.button === 0 && (V.labJackAt?.(e.clientX, e.clientY) || V.labCordAt?.(e.clientX, e.clientY))) return;
         if (e.button === 0) {
           // Primer clic: captura el mouse (si el sistema lo permite) y, sin captura, arrastra para mirar.
           canvas.requestPointerLock?.()?.catch?.(() => {});
@@ -359,7 +361,8 @@ export function setupCaminar({ V, host, canvas }) {
     (e) => {
       if (!st.active || typing(e)) return;
       if (e.key === "Escape") {
-        if (!locked()) stop();
+        // Con un cable banana en curso, Esc lo suelta (scene3d.js) y no sale de Caminar.
+        if (!locked() && !V.lab?.from && !V.lab?.cord) stop();
         return;
       }
       const k = e.code;
@@ -466,13 +469,36 @@ export function setupCaminar({ V, host, canvas }) {
     step(model, dt, st.keys);
     place(model);
     if ((st.frame = (st.frame ?? 0) + 1) % 30 === 0) labelsDepth(true); // rótulos nuevos tras reconstruir
-    const aim = aimed();
+    const run = !!window.JwsimScene?.running?.();
+    const tg = $("vw-target");
+    // Laboratorio: borne banana en la mira (se ilumina como con el mouse).
+    const r = canvas.getBoundingClientRect();
+    const jk = locked() && V.labJackAt ? V.labJackAt(r.left + r.width / 2, r.top + r.height / 2) : null;
+    if ((jk?.key ?? null) !== (V.lab?.hover ?? null) && V.lab) {
+      V.lab.hover = jk?.key ?? null;
+      V.paintLab?.();
+    }
+    if (jk) {
+      V.setHighlight?.(null);
+      tg.hidden = false;
+      tg.textContent = run
+        ? `${jk.label} · detenga la simulación para cablear`
+        : V.lab.from
+          ? V.lab.from === jk.key
+            ? `${jk.label} · clic: soltar`
+            : `Clic: cable banana ${V.lab.from.split("#")[0]} → ${jk.end}`
+          : `Clic: cable banana desde ${jk.label} (${jk.end})`;
+      tg.classList.toggle("warn", run);
+      $("vw-where").textContent = where(model);
+      return true;
+    }
+    const cd = locked() && !V.lab?.from && V.labCordAt ? V.labCordAt(r.left + r.width / 2, r.top + r.height / 2) : null;
+    const aim = cd ? null : aimed();
     V.setHighlight?.(aim);
     const h = locked() ? aim : null;
-    const tg = $("vw-target");
-    tg.hidden = !h;
-    const run = !!window.JwsimScene?.running?.();
-    if (h?.door) tg.textContent = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
+    tg.hidden = !h && !cd;
+    if (cd) tg.textContent = `Clic: elegir el cable ${cd.from} → ${cd.to} (Supr lo quita)`;
+    else if (h?.door) tg.textContent = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
     else if (h?.folio) tg.textContent = "Clic: abrir planos del tablero";
     else if (h && !run) tg.textContent = `${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : ""} · Inicia la simulación para accionar`;
     else if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
@@ -537,7 +563,7 @@ export function setupCaminar({ V, host, canvas }) {
     state: () => ({ active: st.active, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch, dist: st.dist, fly: st.fly, vy: st.vy }),
     /** Para pruebas: coloca al caminante (coordenadas del edificio) y su vista. */
     put(x, z, yaw = st.yaw, pitch = st.pitch, y = null) {
-      const model = building();
+      const model = activeTarget();
       if (!model) return null;
       if (!st.active) start();
       Object.assign(st, { x, z, yaw, pitch, fly: false, vy: 0, dist: 0 });
@@ -546,9 +572,30 @@ export function setupCaminar({ V, host, canvas }) {
       return st.y;
     },
     aimed: () => aimed()?.id ?? null,
+    /** Para pruebas: se para a `dist` m delante de un borne banana y lo mira (la mira en el borne). */
+    __mirarBorne(key, dist = 0.7) {
+      const model = activeTarget();
+      const j = V.panel?.labJacks?.find((q) => q.key === key);
+      if (!model || !j) return false;
+      if (!st.active) start();
+      const g = model.group;
+      g.updateMatrixWorld(true);
+      const w = j.mesh.getWorldPosition(new THREE.Vector3());
+      const n = new THREE.Vector3(0, 0, 1).transformDirection(j.mesh.parent.matrixWorld);
+      const p = g.worldToLocal(w.clone());
+      const back = g.worldToLocal(w.clone().addScaledVector(n, dist));
+      Object.assign(st, { x: back.x, z: back.z, fly: true, vy: 0, dist: 0 });
+      st.y = Math.max(0, back.y - EYE + 0.15);
+      const d = p.sub(new THREE.Vector3(st.x, st.y + EYE, st.z));
+      st.yaw = Math.atan2(-d.x, -d.z);
+      st.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+      place(model);
+      V.camera.updateMatrixWorld(true);
+      return true;
+    },
     /** Para pruebas: un paso de `dt` segundos con esas teclas apretadas. */
     __paso(dt, keys) {
-      const model = building();
+      const model = activeTarget();
       if (model && st.active) {
         step(model, dt, new Set(keys));
         place(model);

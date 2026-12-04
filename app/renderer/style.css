@@ -8776,6 +8776,83 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
   opacity: 1;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
+/* Laboratorio: selector del módulo PLC de la mesa (abajo a la izquierda). */
+.view3d-labplc {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+  background: var(--surface-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  opacity: 0.94;
+  z-index: 3;
+}
+.view3d-labplc[hidden],
+.armando .view3d-labplc {
+  display: none;
+}
+.view3d-labplc select {
+  font-size: 12px;
+}
+.view3d-labplc [hidden] {
+  display: none;
+}
+.view3d-labplc button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* Editor de bornes del laboratorio. */
+.view3d-labedit {
+  position: absolute;
+  left: 12px;
+  bottom: 56px;
+  width: 260px;
+  padding: 8px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  background: var(--surface-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  z-index: 3;
+}
+.view3d-labedit[hidden],
+.showcase .view3d-labedit {
+  display: none;
+}
+.view3d-labedit p {
+  margin: 4px 0 6px;
+  color: var(--text-muted, #667);
+}
+.view3d-labedit .le-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+.view3d-labedit .le-row > span {
+  width: 52px;
+  flex: none;
+}
+.view3d-labedit .le-row input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+.view3d-labedit .le-foot {
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.view3d-labedit .le-foot > span {
+  width: auto;
+}
 .showcase > :not(canvas):not(.view3d-show):not(.view3d-brand) {
   visibility: hidden;
 }
@@ -8816,4 +8893,39 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
     opacity: 0;
     transform: translateY(8px);
   }
+}
+
+/* Planta 3D: contador de FPS, chico y tenue (no tapa ni recibe clics). */
+.view3d-fps {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 5;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.22);
+  color: rgba(255, 255, 255, 0.8);
+  font: 10px/1.4 ui-monospace, Consolas, monospace;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Planta 3D: aviso de falla (cortocircuito, fusible fundido). */
+.view3d-fault {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  max-width: min(720px, 80%);
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: rgba(180, 24, 28, 0.94);
+  color: #fff;
+  font: 600 13px/1.35 system-ui, sans-serif;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+.view3d-fault[hidden] {
+  display: none;
 }

@@ -913,8 +913,9 @@ function buildCylinder(_p, _spec, count = 1, boardCfg = null) {
   const yTop = yBottom + PH;
   const panel = box(PW, PH, 0.025, alu);
   panel.position.set(PW / 2, yBottom + PH / 2, -0.025);
-  g.add(panel);
-  for (let sy = yBottom + 0.05; sy <= yTop - 0.05 + 1e-6; sy += 0.1) {
+  // Laboratorio: los cilindros van directo sobre el tablero (sin placa ranurada propia).
+  if (!onLab) g.add(panel);
+  for (let sy = yBottom + 0.05; !onLab && sy <= yTop - 0.05 + 1e-6; sy += 0.1) {
     const slot = box(PW - 0.1, 0.0125, 0.006, mat(0x8a929c));
     slot.position.set(PW / 2, +sy.toFixed(4), -0.011);
     g.add(slot);
@@ -1210,6 +1211,107 @@ function normalizeLabels(root) {
 }
 
 /**
+ * Laboratorio: selector del módulo PLC que va en la mesa del banco
+ * (JwsimLab.plcOptions: JWPLC Basic, otros a futuro, o sin PLC con relés).
+ * Solo se ve con un banco que admite módulos.
+ */
+function setupLabPlc(canvas) {
+  const host = canvas.parentElement;
+  const box = document.createElement("label");
+  box.className = "view3d-labplc";
+  box.hidden = true;
+  box.title = "Módulo PLC de la mesa: cambiarlo quita los cables banana del PLC anterior";
+  box.innerHTML = `<span class="lp-plc">Módulo PLC</span><select id="view3d-labplc" class="lp-plc"></select><button type="button" id="view3d-labedit" class="small" title="Editor de bornes: arrastre un borne para moverlo; elíjalo para cambiar su rótulo">Editar bornes</button>`;
+  host.append(box);
+  const sel = box.querySelector("select");
+  const editBtn = box.querySelector("#view3d-labedit");
+  // Panel del editor de bornes (arriba a la izquierda, bajo «Caminar»).
+  const ed = document.createElement("div");
+  ed.className = "view3d-labedit";
+  ed.hidden = true;
+  host.append(ed);
+  V.labEdit = { on: false, sel: null };
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  V.labPlcUi = () => {
+    const kit = V.panel?.kit;
+    const opts = kit ? (window.JwsimLab?.plcOptions?.(kit.kind) ?? []) : [];
+    box.hidden = !kit;
+    if (!kit) {
+      V.labEdit.on = false;
+      V.labEditUi();
+      return;
+    }
+    for (const el of box.querySelectorAll(".lp-plc")) el.hidden = !opts.length;
+    if (opts.length) {
+      sel.innerHTML = opts.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join("");
+      sel.value = kit.plc ?? opts[0].id;
+    }
+    V.labEditUi();
+  };
+  V.labEditUi = () => {
+    editBtn.classList.toggle("on", V.labEdit.on);
+    editBtn.textContent = V.labEdit.on ? "Terminar edición" : "Editar bornes";
+    ed.hidden = !V.labEdit.on;
+    if (!V.labEdit.on) return;
+    const j = (V.panel?.labJacks ?? []).find((q) => q.key === V.labEdit.sel);
+    const n = Object.keys(window.JwsimScene?.lab?.()?.jacks ?? {}).length;
+    ed.innerHTML =
+      `<b>Editor de bornes</b><p>Arrastre un borne para moverlo (paso 5 mm). Elíjalo para cambiar su rótulo o su lugar exacto.</p>` +
+      (j
+        ? `<div class="le-row"><span>Borne</span><code>${esc(j.key)}</code></div>` +
+          `<label class="le-row"><span>Rótulo</span><input data-le="short" maxlength="12" value="${esc(j.short)}"></label>` +
+          `<label class="le-row"><span>X (m)</span><input data-le="x" type="number" step="0.005" value="${+j.x.toFixed(3)}"></label>` +
+          `<label class="le-row"><span>Y (m)</span><input data-le="y" type="number" step="0.005" value="${+j.y.toFixed(3)}"></label>` +
+          `<div class="le-row"><button type="button" class="small" data-le-act="reset" ${j.edited ? "" : "disabled"}>Restablecer</button></div>`
+        : `<p class="le-none">Ningún borne elegido.</p>`) +
+      `<div class="le-row le-foot"><span>${n} borne${n === 1 ? "" : "s"} cambiado${n === 1 ? "" : "s"}</span><button type="button" class="small" data-le-act="copy" ${n ? "" : "disabled"}>Copiar disposición</button><button type="button" class="small" data-le-act="all" ${n ? "" : "disabled"}>Restablecer todo</button></div>`;
+  };
+  editBtn.addEventListener("click", () => {
+    V.labEdit.on = !V.labEdit.on;
+    V.lab.from = null;
+    V.lab.cord = null;
+    if (!V.labEdit.on) V.labEdit.sel = null;
+    V.paintLab?.();
+    V.labEditUi();
+  });
+  ed.addEventListener("change", (e) => {
+    const k = e.target?.dataset?.le;
+    if (!k || !V.labEdit.sel) return;
+    const v = e.target.value;
+    const r = window.JwsimScene?.setLabJack?.(V.labEdit.sel, k === "short" ? { short: v } : { [k]: Number(v) });
+    if (r?.error) window.consoleWrite?.(`[jwsim] ${r.error}\n`, "fatal");
+  });
+  ed.addEventListener("click", async (e) => {
+    const act = e.target?.dataset?.leAct;
+    if (!act) return;
+    const Sc = window.JwsimScene;
+    if (act === "reset" && V.labEdit.sel) Sc?.setLabJack?.(V.labEdit.sel, null);
+    else if (act === "all") for (const k of Object.keys(Sc?.lab?.()?.jacks ?? {})) Sc?.setLabJack?.(k, null);
+    else if (act === "copy") {
+      const txt = JSON.stringify(Sc?.lab?.()?.jacks ?? {}, null, 2);
+      try {
+        await navigator.clipboard.writeText(txt);
+        window.consoleWrite?.(`[jwsim] Laboratorio: disposición de los bornes copiada (plant3d.lab.jacks).\n`, "sys");
+      } catch {
+        window.consoleWrite?.(`${txt}\n`, "sys");
+      }
+    }
+  });
+  sel.addEventListener("change", () => {
+    const r = window.JwsimScene?.setLabPlc?.(sel.value);
+    if (r?.error) {
+      window.consoleWrite?.(`[jwsim] ${r.error}
+`, "fatal");
+      V.labPlcUi();
+      return;
+    }
+    const name = sel.selectedOptions[0]?.textContent ?? sel.value;
+    window.consoleWrite?.(`[jwsim] Laboratorio: módulo PLC «${name}». Los cables banana del PLC anterior se quitaron.
+`, "sys");
+  });
+}
+
+/**
  * Modo «Presentación» (para mostrarle la planta a un cliente): la cámara gira
  * despacio alrededor de la planta, sin rótulos ni botones, con la marca abajo.
  * Cualquier clic, rueda o tecla lo termina.
@@ -1442,6 +1544,7 @@ function init() {
   new ResizeObserver(resize).observe(canvas.parentElement);
   setupPicking(canvas);
   setupShowcase(canvas);
+  setupLabPlc(canvas);
   V.armarUi = setupArmar({ V, refresh: () => window.Jwsim3D.show(true) });
   V.walk = setupCaminar({ V, host: canvas.parentElement, canvas });
   V.ready = true;
@@ -1503,24 +1606,23 @@ function setupPicking(canvas) {
     // Una clavija enchufada (va por delante): cuenta como su borne.
     const plugs = (V.panel?.cords ?? []).flatMap((c) => c.plugs ?? []);
     const po = plugs.length ? pickIn(e, plugs.map((q) => q.mesh)) : null;
-    if (po) return js.find((j) => j.end === plugs.find((q) => q.mesh === po)?.end) ?? null;
-    // Punto del frente del tablero bajo el puntero (coordenadas del tablero).
+    if (po) return js.find((j) => j.key === plugs.find((q) => q.mesh === po)?.end) ?? null;
+    // Punto del plano de cada borne bajo el puntero (el tablero o la cara
+    // inclinada del maletín del PLC): el borne más cercano dentro de su contorno.
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, V.camera);
-    const board = js[0].mesh.parent?.parent;
-    if (!board) return null;
-    board.updateWorldMatrix(true, false);
-    const local = ray.ray.clone().applyMatrix4(board.matrixWorld.clone().invert());
-    if (Math.abs(local.direction.z) < 1e-6) return null;
-    const tz = (0.012 - local.origin.z) / local.direction.z;
-    if (tz < 0) return null;
-    const px = local.origin.x + local.direction.x * tz;
-    const py = local.origin.y + local.direction.y * tz;
     let best = null;
     let bd = 0.0135; // radio del contorno del borne
+    const inv = new THREE.Matrix4();
     for (const j of js) {
-      const d = Math.hypot(j.x - px, j.y - py);
+      const jg = j.group ?? j.mesh.parent;
+      jg.updateWorldMatrix(true, false);
+      const local = ray.ray.clone().applyMatrix4(inv.copy(jg.matrixWorld).invert());
+      if (Math.abs(local.direction.z) < 1e-6) continue;
+      const tz = (0.012 - local.origin.z) / local.direction.z;
+      if (tz < 0) continue;
+      const d = Math.hypot(local.origin.x + local.direction.x * tz, local.origin.y + local.direction.y * tz);
       if (d < bd) {
         bd = d;
         best = j;
@@ -1567,14 +1669,41 @@ function setupPicking(canvas) {
   V.lab = { from: null, cord: null, hover: null };
   const jackHiMat = new THREE.MeshBasicMaterial({ color: 0x00d9ff });
   const cordHiMat = new THREE.MeshBasicMaterial({ color: 0x00d9ff });
+  // Bornes unidos por dentro con el elegido: mismo tono, más tenue.
+  const jackLinkMat = new THREE.MeshBasicMaterial({ color: 0x5c8e98 });
+  /**
+   * Puntas unidas por dentro con un borne: las otras filas del mismo punto
+   * (filas en paralelo, barras de 24 V) y lo cableado de fábrica (p. ej. la
+   * barra de +24 V con el +24V del módulo PLC). Recorre los cables de fábrica
+   * del banco, también a través de bornes que no salen a banana.
+   */
+  const linkedEnds = (end) => {
+    const kit = window.JwsimLab?.kitOf?.(window.JwsimScene?.specForView?.());
+    const adj = new Map();
+    const add = (a, b) => adj.set(a, [...(adj.get(a) ?? []), b]);
+    for (const w of kit?.wiring ?? []) {
+      add(w.from, w.to);
+      add(w.to, w.from);
+    }
+    const seen = new Set([end]);
+    const todo = [end];
+    while (todo.length) for (const n of adj.get(todo.pop()) ?? []) if (!seen.has(n)) seen.add(n), todo.push(n);
+    return seen;
+  };
   const paintLab = () => {
-    for (const j of V.panel?.labJacks ?? []) {
+    const jacks = V.panel?.labJacks ?? [];
+    const selKey = V.lab.from ?? (V.labEdit?.on ? V.labEdit.sel : null);
+    const selEnd = selKey ? jacks.find((j) => j.key === selKey)?.end : null;
+    const linked = selEnd ? linkedEnds(selEnd) : null;
+    for (const j of jacks) {
       j.mesh.userData.base ??= j.mesh.material;
-      j.mesh.material = j.end === V.lab.from ? jackHiMat : j.mesh.userData.base;
+      const sel = j.key === V.lab.from || (V.labEdit?.on && j.key === V.labEdit.sel);
+      const link = !sel && !!linked?.has(j.end);
+      j.mesh.material = sel ? jackHiMat : link ? jackLinkMat : j.mesh.userData.base;
       if (j.halo) {
-        const on = j.end === V.lab.from || j.end === V.lab.hover;
+        const on = sel || link || j.key === V.lab.hover;
         j.halo.visible = on;
-        if (on) j.halo.material = j.end === V.lab.from ? JACK_HALO.from : JACK_HALO.hover;
+        if (on) j.halo.material = sel ? JACK_HALO.from : j.key === V.lab.hover ? JACK_HALO.hover : JACK_HALO.link;
       }
     }
     for (const c of V.panel?.cords ?? []) {
@@ -1586,6 +1715,9 @@ function setupPicking(canvas) {
     }
   };
   V.paintLab = paintLab;
+  // Caminar: borne o cable banana en un punto de la pantalla (la mira o el puntero).
+  V.labJackAt = (clientX, clientY) => jackHit({ clientX, clientY });
+  V.labCordAt = (clientX, clientY) => cordHit({ clientX, clientY });
   const labJackClick = (j, e) => {
     const Sc = window.JwsimScene;
     V.lab.cord = null;
@@ -1593,18 +1725,99 @@ function setupPicking(canvas) {
       showTip(e, "Detenga la simulación para cablear", true);
       return;
     }
-    if (!V.lab.from || V.lab.from === j.end) {
-      V.lab.from = V.lab.from === j.end ? null : j.end;
+    if (!V.lab.from || V.lab.from === j.key) {
+      V.lab.from = V.lab.from === j.key ? null : j.key;
       paintLab();
       if (V.lab.from) showTip(e, `Cable banana desde ${j.label} (${j.end}) · clic en otro borne (Esc cancela)`);
       return;
     }
-    const a = (V.panel?.labJacks ?? []).find((q) => q.end === V.lab.from);
+    const a = (V.panel?.labJacks ?? []).find((q) => q.key === V.lab.from);
     V.lab.from = null;
     paintLab();
-    const ok = a && Sc?.addWire?.(a.end, j.end, window.JwsimLab?.cordColor?.(a.color) ?? null);
+    const ok = a && Sc?.addWire?.(a.end, j.end, window.JwsimLab?.cordColor?.(a.color) ?? null, { lab: [a.idx, j.idx] });
     if (!ok) showTip(e, "Ya hay un cable entre esos dos bornes", true);
   };
+  /**
+   * Editor de bornes: elige el borne y, si se arrastra, lo mueve por su plano
+   * (el tablero o la cara del maletín) con paso de 5 mm; al soltar se guarda
+   * en el proyecto (plant3d.lab.jacks).
+   */
+  const labJackDrag = (j, e) => {
+    const Sc = window.JwsimScene;
+    V.labEdit.sel = j.key;
+    paintLab();
+    V.labEditUi?.();
+    if (Sc?.running?.()) return;
+    const parent = j.group.parent;
+    const inv = new THREE.Matrix4();
+    const at = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      ptr.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ptr, V.camera);
+      parent.updateWorldMatrix(true, false);
+      const local = ray.ray.clone().applyMatrix4(inv.copy(parent.matrixWorld).invert());
+      if (Math.abs(local.direction.z) < 1e-6) return null;
+      const t = -local.origin.z / local.direction.z;
+      if (t < 0) return null;
+      const snap = (v) => Math.round(v / 0.005) * 0.005;
+      return [snap(local.origin.x + local.direction.x * t), snap(local.origin.y + local.direction.y * t)];
+    };
+    const p0 = at(e);
+    if (!p0) return;
+    const off = [j.group.position.x - p0[0], j.group.position.y - p0[1]];
+    let moved = null;
+    V.controls.enabled = false;
+    const move = (ev) => {
+      const p = at(ev);
+      if (!p) return;
+      moved = [+(p[0] + off[0]).toFixed(3), +(p[1] + off[1]).toFixed(3)];
+      j.group.position.set(moved[0], moved[1], j.group.position.z);
+      showTip(ev, `${j.label} · x ${moved[0].toFixed(3)} · y ${moved[1].toFixed(3)} m`);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      V.controls.enabled = true;
+      tip.hidden = true;
+      if (moved && (Math.abs(moved[0] - j.x) > 1e-4 || Math.abs(moved[1] - j.y) > 1e-4)) Sc?.setLabJack?.(j.key, { x: moved[0], y: moved[1] });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  // Ctrl+Z deshace y Ctrl+Y (o Ctrl+Mayús+Z) rehace también en la Planta 3D:
+  // cables banana, bornes movidos, módulo PLC, lo armado… (el mismo historial
+  // del esquema).
+  window.addEventListener("keydown", (e) => {
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (!ctrl || e.altKey) return;
+    const k = e.key.toLowerCase();
+    const isUndo = k === "z" && !e.shiftKey;
+    const isRedo = k === "y" || (k === "z" && e.shiftKey);
+    if (!isUndo && !isRedo) return;
+    if (document.getElementById("view3d")?.hidden || !V.visible) return;
+    if (e.target?.closest?.("input, textarea, select, [contenteditable], .monaco-editor")) return;
+    if (document.querySelector("#unsaved-modal:not([hidden]), #start:not([hidden])")) return;
+    const Sc = window.JwsimScene;
+    e.preventDefault();
+    if (Sc?.running?.()) {
+      if (V.lastPtr) showTip(V.lastPtr, "Detenga la simulación para deshacer o rehacer", true);
+      return;
+    }
+    const can = isUndo ? Sc?.canUndo?.() : Sc?.canRedo?.();
+    V.lab.from = null;
+    V.lab.cord = null;
+    // La vista se rearma con el proyecto como quedó (sin mover la cámara).
+    V.keepCamera = true;
+    try {
+      if (isUndo) Sc?.undo?.();
+      else Sc?.redo?.();
+      window.Jwsim3D?.show?.(true);
+    } finally {
+      V.keepCamera = false;
+    }
+    V.labEditUi?.();
+    if (V.lastPtr) showTip(V.lastPtr, can === false ? (isUndo ? "Nada para deshacer" : "Nada para rehacer") : isUndo ? "Deshecho (Ctrl+Z)" : "Rehecho (Ctrl+Y)", can === false);
+  });
   window.addEventListener("keydown", (e) => {
     if (!V.lab.from && !V.lab.cord) return;
     if (document.getElementById("view3d")?.hidden) return;
@@ -1793,23 +2006,28 @@ function setupPicking(canvas) {
       tip.hidden = true;
       return;
     }
+    V.lastPtr = { clientX: e.clientX, clientY: e.clientY };
     // Laboratorio: ayuda sobre bornes y cables banana.
-    const jh = !V.walking && !V.diagOn ? jackHit(e) : null;
-    if ((jh?.end ?? null) !== V.lab.hover) {
-      V.lab.hover = jh?.end ?? null;
+    // En Caminar con el mouse capturado, la mira la resuelve scene3d-caminar.js.
+    const walkLock = V.walking && !!document.pointerLockElement;
+    const jh = !walkLock && !V.diagOn ? jackHit(e) : null;
+    if (!walkLock && (jh?.key ?? null) !== V.lab.hover) {
+      V.lab.hover = jh?.key ?? null;
       paintLab();
     }
-    const ch = jh || V.walking ? null : cordHit(e);
+    const ch = jh || (V.walking && document.pointerLockElement) ? null : cordHit(e);
     if (jh || ch) {
       setHighlight(null);
       const run = !!window.JwsimScene?.running?.();
       const msg = jh
-        ? run
+        ? V.labEdit?.on
+          ? `${jh.label} (${jh.key}) · arrastre para moverlo`
+          : run
           ? `${jh.label} (${jh.end}) · detenga la simulación para cablear`
           : V.lab.from
-            ? V.lab.from === jh.end
+            ? V.lab.from === jh.key
               ? `${jh.label} · clic de nuevo para soltar`
-              : `${jh.label} (${jh.end}) · clic: cable banana desde ${V.lab.from}`
+              : `${jh.label} (${jh.end}) · clic: cable banana desde ${V.lab.from.split("#")[0]}`
             : `${jh.label} (${jh.end})`
         : `Cable banana ${ch.from} → ${ch.to} · clic para elegirlo, Supr para quitarlo`;
       showTip(e, msg, run && !!jh);
@@ -1891,13 +2109,20 @@ function setupPicking(canvas) {
       if (e.button !== 0) return;
       // Laboratorio: clic en un borne banana y en otro tiende el cable; clic
       // en un cable lo elige (Supr lo quita).
-      const jk = !V.walking ? jackHit(e) : null;
+      const jk = jackHit(e);
+      // Editor de bornes: clic elige el borne y arrastrarlo lo mueve en su plano.
+      if (V.labEdit?.on) {
+        if (!jk) return;
+        e.stopImmediatePropagation();
+        labJackDrag(jk, e);
+        return;
+      }
       if (jk && !termHit(e)) {
         e.stopImmediatePropagation();
         labJackClick(jk, e);
         return;
       }
-      const cd = !V.walking && !jk ? cordHit(e) : null;
+      const cd = !jk ? cordHit(e) : null;
       if (cd) {
         e.stopImmediatePropagation();
         V.lab.from = null;
@@ -2293,6 +2518,7 @@ function rebuild(spec) {
   let x = 0;
   const huds = [];
   V.panel = null;
+  queueMicrotask(() => V.labPlcUi?.());
   V.pneuBoards = [];
   V.field = [];
   V.hits = [];
@@ -2308,7 +2534,7 @@ function rebuild(spec) {
   if (!plant.some((d) => d.type === "jwsim/building-water") && spec.devices.some((d) => d.type === "jwsim/jwplc-basic")) {
     // Sin planta y solo con equipos de riel y de frente (las prácticas del
     // curso): banco de trabajo en vez de tablero. plant3d.banco lo fuerza.
-    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|transformer|igniter|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
+    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|transformer|igniter|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|relay-4|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-latch|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
     // Laboratorio virtual: el módulo prearmado se arma como banco sobre la mesa.
     const kit = window.JwsimLab?.kitOf?.(spec) ?? null;
     const bench = kit ? true : spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
@@ -2320,7 +2546,7 @@ function rebuild(spec) {
     if (pp && Number.isFinite(pp.x) && Number.isFinite(pp.z)) placeAt(panel.group, pp);
     align(panel.group, spec.plant3d?.panel);
     armTag(panel.group, "panel", "panel");
-    const tag = label(kit ? `Laboratorio · ${kit.name}` : bench ? "Banco de trabajo" : "Tablero");
+    const tag = label(kit ? `Laboratorio · ${kit.name}${kit.plcModules ? ` · ${kit.module ? kit.module.short : "sin PLC"}` : ""}` : bench ? "Banco de trabajo" : "Tablero");
     tag.position.set(0, panel.bottom + panel.H + 0.2, 0);
     panel.group.add(tag);
     V.root.add(panel.group);
@@ -2347,6 +2573,7 @@ function rebuild(spec) {
   }
   for (const b of spec.plant3d?.pneuBoards ?? []) {
     if (!b || typeof b !== "object") continue;
+    if (labPneu && b.id === "LAB") continue; // la del laboratorio es parte del tablero
     const devs = Object.keys(b.layout ?? {})
       .filter((id) => plantCylMap.has(id) && !assignedCyl.has(id))
       .map((id) => plantCylMap.get(id));
@@ -2629,6 +2856,9 @@ function rebuild(spec) {
       const L = rackInfo.cfg.lab;
       for (const q of rackDevs) V.armIndex.delete(`dev:${q.id}`);
       V.pneuBoards = V.pneuBoards.filter((b) => b !== model.group);
+      // Es parte del tablero: no se elige ni se mueve en «Armar».
+      delete model.group.userData.arm;
+      delete model.group.userData.pneu;
       V.panel.hinge.add(model.group);
       model.group.scale.setScalar(L.scale);
       model.group.rotation.set(0, 0, 0);
@@ -4773,6 +5003,7 @@ const JACK_HIT_MAT = new THREE.MeshBasicMaterial({ visible: false });
 const JACK_HALO = {
   hover: new THREE.MeshBasicMaterial({ color: 0xff5a1f, depthTest: false, transparent: true, opacity: 0.95 }),
   from: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.95 }),
+  link: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.2 }),
 };
 function buildPanel(spec, { bench = false, kit = null } = {}) {
   const g = new THREE.Group();
@@ -4782,7 +5013,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const devOfType = (id) => devs.find((d) => d.id === id)?.type ?? "";
   const mounted = new Set(devs.filter((d) => d.mount).map((d) => d.mount));
   const lift = devs.some((d) => d.type === "jwsim/lift");
-  const door = of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null));
+  const door = of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "pushbutton-latch", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null));
   // Banco: los mandos van en filas de hasta 8 al frente del tablero didáctico.
   const benchCols = Math.max(1, Math.min(8, door.length));
   const benchRows = Math.max(1, Math.ceil(door.length / benchCols));
@@ -4858,7 +5089,16 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
   const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc", "transformer"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
-  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay"), ...of("feedthrough"), ...of("igniter")].map(withId);
+  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "relay-4", "timer-relay", "ssr", "level-relay"), ...of("feedthrough"), ...of("igniter")].map(withId);
+  // Laboratorio con módulo PLC de mesa (lab-kits.js, PLC_MODULES): el PLC no
+  // va en el riel del banco sino en su maletín sobre la mesa; sin módulo (el
+  // banco se usa con sus relés) no se dibuja.
+  const modModels = [];
+  if (kit?.plcModules) {
+    const modTypes = new Set(["jwsim/jwplc-basic", ...(kit.module?.devices ?? []).map((d) => d.type)]);
+    for (const r of [row1, row2])
+      for (let i = r.length - 1; i >= 0; i--) if (modTypes.has(devOfType(r[i].id))) modModels.unshift(...r.splice(i, 1));
+  }
   const gap = 0.025;
   const rowW = (r) => r.reduce((a, m) => a + m.w + gap, -gap);
   // Tablero armado a mano (modo Armar › Tablero): medidas propias y el lugar
@@ -5168,10 +5408,15 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // Puerta armada a mano: centro de cada mando, en metros desde la esquina inferior izquierda de la puerta.
     const dxy = DOOR?.[d.id];
     if (Array.isArray(dxy)) [cx, cy] = [Number(dxy[0]), Number(dxy[1])];
-    doorAt.set(d.id, { cx, cy });
+    // Laboratorio: un tercer valor saca el mando hacia adelante (va en una botonera).
+    const cz = Array.isArray(dxy) ? Number(dxy[2]) || 0 : 0;
+    doorAt.set(d.id, { cx, cy, cz });
     // Cada mando es un grupo (se arrastra entero en «Armar el tablero»).
     const dg = new THREE.Group();
-    dg.position.set(cx, cy, 0);
+    dg.position.set(cx, cy, cz);
+    // Laboratorio: un cuarto valor agranda el mando (p. ej. el piloto del banco).
+    const cs = Array.isArray(dxy) ? Number(dxy[3]) || 1 : 1;
+    if (cs !== 1) dg.scale.setScalar(cs);
     if (!bench) {
       dg.userData.doorDev = d.id;
       dg.userData.panelSize = [0.075, 0.075];
@@ -5255,7 +5500,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       btn.add(glyph);
       dg.add(btn);
       hits.push({ mesh: btn, id: d.id });
-      controls.push({ id: d.id, action: "press", kind: "push", mesh: btn, z0: 0.027 });
+      controls.push({ id: d.id, action: "press", kind: "push", mesh: btn, z0: 0.027, latch: t === "pushbutton-latch" });
     }
     // Por dentro de la puerta: los bloques de contacto del mando, con sus cables.
     const blk = box(0.05, 0.05, 0.04, PM.white);
@@ -5301,29 +5546,104 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const jackAt = new Map();
   const labJacks = [];
   const cords = [];
+  // Maletín del módulo PLC (coordenadas del frente del tablero: x desde su
+  // borde izquierdo, y desde la mesa, z hacia adelante): cuerpo con la cara
+  // de arriba inclinada hacia el alumno, con los bornes; atrás, el PLC parado
+  // en su riel. modBox sirve para que los cables banana pasen por encima.
+  let modBox = null;
+  let modFace = null;
+  if (kit?.module) {
+    const B = kit.module.box;
+    const mg = new THREE.Group();
+    mg.position.set(B.x, 0, B.z);
+    mg.userData.focusId = modModels[0]?.id ?? "plc";
+    const shell = mat(B.color ?? 0x2a2f36, { roughness: 0.55, metalness: 0.2 });
+    const prof = new THREE.Shape([new THREE.Vector2(-B.d / 2, 0), new THREE.Vector2(B.d / 2, 0), new THREE.Vector2(B.d / 2, B.hf), new THREE.Vector2(-B.d / 2, B.hb)]);
+    const bodyG = new THREE.ExtrudeGeometry(prof, { depth: B.w, bevelEnabled: false });
+    bodyG.rotateY(-Math.PI / 2);
+    bodyG.translate(B.w / 2, 0, 0);
+    mg.add(new THREE.Mesh(bodyG, shell));
+    // Cara inclinada: x a lo ancho, y subiendo hacia atrás, z su normal.
+    const beta = Math.atan2(B.hb - B.hf, B.d);
+    const L = Math.hypot(B.hb - B.hf, B.d);
+    const fg = new THREE.Group();
+    // La cara va 3 mm por encima del cuerpo: si coinciden, las dos superficies
+    // se pelean al girar la vista (parpadea entre blanco y negro, con rayas).
+    fg.position.set(-B.w / 2, B.hf + 0.003 * Math.cos(beta), B.d / 2 + 0.003 * Math.sin(beta));
+    fg.rotation.x = beta - Math.PI / 2;
+    const face = box(B.w - 0.02, L - 0.014, 0.003, mat(0xdfe3e8, { roughness: 0.6 }));
+    face.position.set(B.w / 2, L / 2, -0.0015);
+    fg.add(face);
+    mg.add(fg);
+    // Rótulo al frente del maletín.
+    const brand = plate(B.w * 0.8, B.hf * 0.62, kit.module.name.toUpperCase(), { bg: "rgba(0,0,0,0)", fg: "#e8ecf0", font: "bold 64px sans-serif", px: 1024 });
+    brand.position.set(0, B.hf / 2, B.d / 2 + 0.001);
+    mg.add(brand);
+    // Atrás: soporte con su riel y el PLC parado encima del cuerpo.
+    const pm = modModels[0] ?? null;
+    const ph = pm?.h ?? 0.2;
+    const standH = B.hb + 0.03 + ph;
+    const stand = box(B.w, standH, 0.014, shell);
+    stand.position.set(0, standH / 2, -B.d / 2 - 0.007);
+    const railS = box(Math.min(B.w - 0.04, (pm?.w ?? 0.28) + 0.06), 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
+    railS.position.set(0, B.hb + 0.03 + ph / 2, -B.d / 2 + 0.004);
+    mg.add(stand, railS);
+    if (pm) {
+      pm.group.position.set(0, B.hb + 0.03 + ph / 2, -B.d / 2 + 0.008);
+      pm.group.userData.panelDev = pm.id;
+      pm.group.userData.panelSize = [pm.w, pm.h];
+      mg.add(pm.group);
+      // Del pie del PLC salen los cables a los bornes, por dentro del maletín.
+      const wireK = mat(0x1d2025, { roughness: 0.6 });
+      for (let k = 0; k < 6; k++) {
+        const x = -pm.w / 2 + 0.03 + k * ((pm.w - 0.06) / 5);
+        mg.add(run([[x, B.hb + 0.03, -B.d / 2 + 0.03], [x, B.hb + 0.006, -B.d / 2 + 0.035], [x * 0.9, B.hb - 0.02, -B.d / 2 + 0.05]], 0.0028, wireK));
+      }
+    }
+    // Cable de alimentación del maletín: baja por atrás y va al pie del banco.
+    const cordK = mat(0x1d2025, { roughness: 0.6 });
+    const bx = B.x - B.w / 2 + 0.04;
+    hinge.add(run([[bx, 0.05, B.z - B.d / 2 - 0.015], [bx, 0.006, B.z - B.d / 2 - 0.05], [bx - 0.05, 0.006, 0.06], [bx - 0.06, 0.02, 0.012]], 0.004, cordK));
+    hinge.add(mg);
+    mg.updateMatrix();
+    fg.updateMatrix();
+    modFace = { group: fg, toHinge: new THREE.Matrix4().multiplyMatrices(mg.matrix, fg.matrix) };
+    modBox = { x1: B.x - B.w / 2, x2: B.x + B.w / 2, z1: B.z - B.d / 2 - 0.02, z2: B.z + B.d / 2, zBack: B.z - B.d / 2, d: B.d, hf: B.hf, hb: B.hb, standH, zs: B.z };
+  }
+  /** Alto del maletín en (x, z) del frente del tablero (null: no está ahí). */
+  const modTop = (x, z) => {
+    const M = 0.015;
+    const b = modBox;
+    if (!b || x < b.x1 - M || x > b.x2 + M || z < b.z1 - M || z > b.z2 + M) return null;
+    if (z < b.zBack) return b.standH;
+    return b.hf + ((b.hb - b.hf) * Math.min(b.d, Math.max(0, b.zs + b.d / 2 - z))) / b.d;
+  };
   if (kit) {
     const holeM = mat(0x0d0f12, { roughness: 0.9 });
     const nutM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
-    for (const grp of kit.jacks ?? []) {
-      const first = grp.items[0];
+    // Bornes de un grupo en su plano (el tablero o la cara del maletín):
+    // x, y en el plano (it.x/it.y en el tablero, it.u/it.v en el maletín).
+    const addJacks = (grp, parent, toHinge) => {
+      const its = grp.items.map((it) => ({ ...it, x: it.x ?? it.u, y: it.y ?? it.v }));
+      const first = its[0];
       if (first && grp.title) {
         const tw = Math.max(0.1, grp.title.length * 0.0145);
         const tt = plate(tw, 0.028, grp.title.toUpperCase(), { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 44px sans-serif", px: Math.round(tw * 2560) });
-        const ys = Math.max(...grp.items.map((it) => it.y));
-        tt.position.set(first.x - 0.014 + tw / 2, ys + (grp.items.some((it) => it.dev) ? 0.058 : 0.04), 0.004);
-        hinge.add(tt);
+        const ys = Math.max(...its.map((it) => it.y));
+        tt.position.set(first.x - 0.014 + tw / 2, grp.titleY ?? ys + (its.some((it) => it.dev) ? 0.058 : 0.04), 0.004);
+        parent.add(tt);
       }
       // Nombre del equipo sobre sus bornes (SB1 sobre 13 y 14).
       const byDev = new Map();
-      for (const it of grp.items) if (it.dev) byDev.set(`${it.dev}@${it.y}`, [...(byDev.get(`${it.dev}@${it.y}`) ?? []), it]);
-      for (const [key, its] of byDev) {
-        const xs = its.map((it) => it.x);
+      for (const it of its) if (it.dev) byDev.set(`${it.dev}@${it.y}`, [...(byDev.get(`${it.dev}@${it.y}`) ?? []), it]);
+      for (const [key, dv] of byDev) {
+        const xs = dv.map((it) => it.x);
         const w = Math.max(0.05, Math.max(...xs) - Math.min(...xs) + 0.03);
         const dl = plate(w, 0.024, key.split("@")[0], { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 84px sans-serif", px: Math.round(w * 5120) });
-        dl.position.set((Math.min(...xs) + Math.max(...xs)) / 2, its[0].y + 0.026, 0.004);
-        hinge.add(dl);
+        dl.position.set((Math.min(...xs) + Math.max(...xs)) / 2, dv[0].y + 0.026, 0.004);
+        parent.add(dl);
       }
-      for (const it of grp.items) {
+      for (const it of its) {
         const jg = new THREE.Group();
         jg.position.set(it.x, it.y, 0);
         const hex = window.JwsimLab?.jackHex?.(it.color) ?? 0x23272d;
@@ -5347,14 +5667,80 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         halo.renderOrder = 6;
         jg.add(body, nut, hole, hit, halo);
         const tl = plate(0.05, 0.02, it.short ?? it.label, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 64px sans-serif" });
-        tl.position.set(0, -0.02, 0.003);
+        tl.position.set(0, it.up ? 0.02 : -0.02, 0.003);
         jg.add(tl);
         jg.userData.focusId = it.end.slice(0, it.end.indexOf("."));
-        hinge.add(jg);
-        jackAt.set(it.end, { x: it.x, y: it.y, color: it.color, label: it.label });
-        labJacks.push({ end: it.end, mesh: body, hit, halo, x: it.x, y: it.y, label: it.label, color: it.color });
+        parent.add(jg);
+        // Marco del borne en el frente del tablero: punto, normal (hacia
+        // donde sale la clavija) y «abajo» en su plano (hacia donde cae el cable).
+        const p = new THREE.Vector3(it.x, it.y, 0);
+        const n = new THREE.Vector3(0, 0, 1);
+        const dn = new THREE.Vector3(0, -1, 0);
+        if (toHinge) {
+          p.applyMatrix4(toHinge);
+          n.transformDirection(toHinge);
+          dn.transformDirection(toHinge);
+        }
+        // Clave del borne: su borne de equipo; el de la fila paralela, «#2».
+        const key = window.JwsimLab?.jackKey?.(it) ?? it.end;
+        jackAt.set(key, { key, end: it.end, x: p.x, y: p.y, p, n, dn, color: it.color, label: it.label, parent, lx: it.x, ly: it.y });
+        labJacks.push({ key, end: it.end, idx: it.idx ?? 1, mesh: body, hit, halo, group: jg, x: it.x, y: it.y, short: it.short ?? "", label: it.label, color: it.color, face: parent !== hinge, edited: !!it.edited });
+      }
+    };
+    for (const grp of kit.jacks ?? []) addJacks(grp, hinge, null);
+    if (modFace) for (const grp of kit.module.jacks ?? []) addJacks(grp, modFace.group, modFace.toHinge);
+  }
+  // Laboratorio: símbolos pintados (palancas y bobinas de los relés) y cajas
+  // (la botonera, con sus pulsadores por delante).
+  if (kit) {
+    const inkM = mat(0x1a1d21, { roughness: 0.8 });
+    const seg2 = (a, b) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const m = box(0.0028, len, 0.001, inkM);
+      m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.0015);
+      m.rotation.z = Math.atan2(b[1] - a[1], b[0] - a[0]) - Math.PI / 2;
+      hinge.add(m);
+    };
+    for (const dc of kit.decals ?? []) {
+      if (dc.line) seg2(dc.line[0], dc.line[1]);
+      if (dc.rect) {
+        const [x, y, w, h] = dc.rect;
+        seg2([x - w / 2, y - h / 2], [x + w / 2, y - h / 2]);
+        seg2([x - w / 2, y + h / 2], [x + w / 2, y + h / 2]);
+        seg2([x - w / 2, y - h / 2], [x - w / 2, y + h / 2]);
+        seg2([x + w / 2, y - h / 2], [x + w / 2, y + h / 2]);
       }
     }
+    for (const b of kit.boxes ?? []) {
+      const shellB = box(b.w, b.h, b.d - 0.004, mat(0x3a3f46, { roughness: 0.6 }));
+      shellB.position.set(b.x, b.y, (b.d - 0.004) / 2);
+      const lid = box(b.w - 0.008, b.h - 0.008, 0.004, mat(0xe6e8eb, { roughness: 0.5 }));
+      lid.position.set(b.x, b.y, b.d - 0.002);
+      hinge.add(shellB, lid);
+    }
+  }
+  // Fusibles del banco: portafusible de riel con su tapa (clic: reponer) y una
+  // ventana que se pone roja cuando el fusible se funde.
+  const fuses = [];
+  for (const f of kit?.fuses ?? []) {
+    const fg = new THREE.Group();
+    fg.position.set(f.x, f.y, 0);
+    fg.userData.focusId = f.id;
+    const baseF = box(0.036, 0.1, 0.034, mat(0x2b2f35, { roughness: 0.6 }));
+    baseF.position.set(0, 0, 0.017);
+    const cap = box(0.028, 0.056, 0.012, mat(0x5b6168, { roughness: 0.5 }));
+    cap.position.set(0, -0.012, 0.04);
+    const win = box(0.016, 0.016, 0.004, new THREE.MeshStandardMaterial({ color: 0x2fae4f, emissive: 0x0f5a24, roughness: 0.3 }));
+    win.position.set(0, 0.03, 0.0355);
+    const tag = plate(0.05, 0.026, f.label, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 90px sans-serif", px: 256 });
+    tag.position.set(0, 0.07, 0.003);
+    const sub = plate(0.1, 0.018, f.sub ?? "", { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 52px sans-serif", px: 512 });
+    sub.position.set(0, -0.066, 0.003);
+    fg.add(baseF, cap, win, tag, sub);
+    hinge.add(fg);
+    hits.push({ mesh: cap, id: f.id });
+    hits.push({ mesh: baseF, id: f.id });
+    fuses.push({ id: f.id, win, blown: null });
   }
   // Laboratorio electroneumático: bajo cada cilindro su 5/2 biestable con las
   // dos bobinas y las mangueras a las tapas; arriba, la letra del cilindro.
@@ -5364,7 +5750,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const bodyM = mat(0x3d4652, { roughness: 0.5, metalness: 0.3 });
     const coilM = mat(0x1d2025, { roughness: 0.6 });
     const hoseM = mat(0x2f8be0, { roughness: 0.4 });
-    P.cylinders.forEach((vid, i) => {
+    P.cylinders.forEach((_, i) => {
       const cx = P.centers[i];
       const vy = P.valveY;
       const body = box(0.08, 0.026, 0.03, bodyM);
@@ -5374,9 +5760,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         c.position.set(cx + k * 0.052, vy, 0.017);
         return c;
       });
-      const plateV = plate(0.06, 0.014, vid, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 60px sans-serif", px: 192 });
-      plateV.position.set(cx, vy - 0.026, 0.004);
-      hinge.add(body, ...coils, plateV);
+      hinge.add(body, ...coils);
       // Mangueras a las tapas trasera y delantera del cilindro (por debajo).
       const [lx, ly] = P.coords[i];
       const axisY = P.y + ly * s;
@@ -5387,7 +5771,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         hinge.add(run([[sx, vy + 0.013, 0.016], [sx, vy + 0.04, 0.02], [px, capBottom - 0.02, 0.03], [px, capBottom, 0.035]], 0.0035, hoseM));
       }
       const letter = plate(0.07, 0.07, P.letters[i], { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 180px sans-serif", px: 256 });
-      letter.position.set(cx, P.y + P.size[1] * s - 0.05, 0.01);
+      letter.position.set(cx, P.letterY ?? P.y + P.size[1] * s - 0.05, 0.01);
       hinge.add(letter);
     });
   }
@@ -5516,8 +5900,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     };
     // Clavijas ya enchufadas en cada borne banana (la siguiente va encima).
     const stackAt = new Map();
+    const plcId = devs.find((d) => d.type === "jwsim/jwplc-basic")?.id ?? "plc";
+    const kEnd = (e) => (e.startsWith("plc.") ? `${plcId}${e.slice(3)}` : e);
+    const factory = new Set((kit?.wiring ?? []).flatMap((w) => [`${kEnd(w.from)}|${kEnd(w.to)}`, `${kEnd(w.to)}|${kEnd(w.from)}`]));
     // Laboratorio: las puntas del multímetro se apoyan en los bornes banana.
-    for (const [end, j] of jackAt) mark(end, hinge, j.x, j.y, 0.016);
+    for (const [, j] of jackAt) mark(j.end, j.parent, j.lx, j.ly, 0.016);
     // Laboratorio: cada borne banana del PLC o de la fuente está cableado de
     // fábrica por detrás; se ve el cable que sale del borne a la canaleta.
     if (kit) {
@@ -5531,13 +5918,20 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       if (!w?.from || !w?.to) continue;
       const hex = new THREE.Color(API?.wireHex?.(w) ?? "#2a2e35").getHex();
       // Cable banana: de borne a borne, colgando por delante del tablero.
-      const ja = jackAt.get(w.from);
-      const jb = jackAt.get(w.to);
+      // Cada punta en su borne (w.lab: en qué fila, la 1 o la paralela).
+      const kOf = (e, i) => (i > 1 && jackAt.has(`${e}#${i}`) ? `${e}#${i}` : e);
+      const ka0 = kOf(w.from, Number(w.lab?.[0]) || 1);
+      const kb0 = kOf(w.to, Number(w.lab?.[1]) || 1);
+      const ja = jackAt.get(ka0);
+      const jb = jackAt.get(kb0);
+      // Cable de fábrica entre dos bornes (el maletín del PLC a la fuente del
+      // banco): va por dentro, no es un cable banana.
+      if (ja && jb && factory.has(`${w.from}|${w.to}`)) continue;
       if (ja && jb) {
-        const ka = stackAt.get(w.from) ?? 0;
-        const kb = stackAt.get(w.to) ?? 0;
-        stackAt.set(w.from, ka + 1);
-        stackAt.set(w.to, kb + 1);
+        const ka = stackAt.get(ka0) ?? 0;
+        const kb = stackAt.get(kb0) ?? 0;
+        stackAt.set(ka0, ka + 1);
+        stackAt.set(kb0, kb + 1);
         cords.push(bananaCord(ja, jb, hex, w, ka, kb));
         continue;
       }
@@ -5688,7 +6082,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const hy = (py) => py - y0;
       for (const a of at.values()) obstacles.push({ x1: hx(a.cx - a.m.w / 2), x2: hx(a.cx + a.m.w / 2), y1: hy(a.y - a.m.h / 2), y2: hy(a.y + a.m.h / 2), z: 0.085 });
       for (const r of ductRects) obstacles.push({ x1: hx(r.x1), x2: hx(r.x2), y1: hy(r.y1), y2: hy(r.y2), z: 0.068 });
-      for (const [, c] of doorAt) obstacles.push({ x1: c.cx - 0.05, x2: c.cx + 0.05, y1: c.cy - 0.05, y2: c.cy + 0.05, z: 0.075 });
+      for (const [, c] of doorAt) obstacles.push({ x1: c.cx - 0.05, x2: c.cx + 0.05, y1: c.cy - 0.05, y2: c.cy + 0.05, z: 0.075 + (c.cz ?? 0) });
+      for (const b of kit?.boxes ?? []) obstacles.push({ x1: b.x - b.w / 2, x2: b.x + b.w / 2, y1: b.y - b.h / 2, y2: b.y + b.h / 2, z: b.d + 0.01 });
       if (kit?.pneu) {
         const P = kit.pneu;
         obstacles.push({ x1: P.x, x2: P.x + P.size[0] * P.scale, y1: P.y, y2: P.y + P.size[1] * P.scale, z: 0.07 });
@@ -5708,7 +6103,13 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   function bananaCord(a, b, hex, w, ka = 0, kb = 0) {
     const cg = new THREE.Group();
     const m = mat(hex, { roughness: 0.55 });
-    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    const V3 = THREE.Vector3;
+    // Marco de cada borne: punto, normal y «abajo» de su plano (tablero o maletín).
+    const fr = (j) => (j.p ? j : { p: new V3(j.x, j.y, 0), n: new V3(0, 0, 1), dn: new V3(0, -1, 0) });
+    const A = fr(a);
+    const B = fr(b);
+    const on = (J, z, down) => J.p.clone().addScaledVector(J.n, z).addScaledVector(J.dn, down);
+    const d = A.p.distanceTo(B.p);
     const zf0 = 0.02;
     const STEP = 0.03; // largo de una clavija apilada
     const out = 0.025 + d * 0.04;
@@ -5716,10 +6117,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const zb = zf0 + kb * STEP;
     // El cable sale de costado de la clavija (atrás queda el enchufe para otra),
     // baja y cuelga en U entre las dos clavijas; lo que llega a la mesa queda
-    // apoyado sobre ella, hacia adelante (no la atraviesa).
+    // apoyado sobre ella, hacia adelante (no la atraviesa), y pasa por encima
+    // del maletín del módulo PLC.
     const FLOOR = 0.004; // tablero sobre la mesa: y = 0 es la cara de la mesa
-    const pa = new THREE.Vector3(a.x, a.y - 0.03, za + 0.03);
-    const pb = new THREE.Vector3(b.x, b.y - 0.03, zb + 0.03);
+    const pa = on(A, za + 0.03, 0.03);
+    const pb = on(B, zb + 0.03, 0.03);
     // Holgura justa: cuelga un poco más cuanto más lejos están los bornes.
     const drop = Math.min(0.03 + d * 0.2, 0.45);
     const mid = [];
@@ -5737,37 +6139,44 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const x = pa.x + (pb.x - pa.x) * u;
       // Por delante de los equipos, canaletas y mandos que haya detrás.
       z = Math.max(z, clearOf(x, y));
-      mid.push(new THREE.Vector3(x, y, z));
+      const top = modTop(x, z);
+      if (top != null) y = Math.max(y, top + 0.012);
+      mid.push(new V3(x, y, z));
     }
-    // Se separa del tablero de a poco antes de un equipo y vuelve de a poco.
+    // Se separa del tablero de a poco antes de un equipo y vuelve de a poco
+    // (y sube y baja de a poco sobre el maletín).
     const SLOPE = 0.6 * (d / N + 0.002);
     for (let i = 1; i < mid.length; i++) mid[i].z = Math.max(mid[i].z, mid[i - 1].z - SLOPE);
     for (let i = mid.length - 2; i >= 0; i--) mid[i].z = Math.max(mid[i].z, mid[i + 1].z - SLOPE);
-    const pts = [new THREE.Vector3(a.x, a.y - 0.007, za + 0.022), new THREE.Vector3(a.x, a.y - 0.018, za + 0.026), pa, ...mid, pb, new THREE.Vector3(b.x, b.y - 0.018, zb + 0.026), new THREE.Vector3(b.x, b.y - 0.007, zb + 0.022)];
+    if (modBox) {
+      const SY = 1.5 * (d / N + 0.002);
+      for (let i = 1; i < mid.length; i++) mid[i].y = Math.max(mid[i].y, mid[i - 1].y - SY);
+      for (let i = mid.length - 2; i >= 0; i--) mid[i].y = Math.max(mid[i].y, mid[i + 1].y - SY);
+    }
+    const pts = [on(A, za + 0.022, 0.007), on(A, za + 0.026, 0.018), pa, ...mid, pb, on(B, zb + 0.026, 0.018), on(B, zb + 0.022, 0.007)];
     const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
     const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(64, Math.round(curve.getLength() * 260)), 0.0026, 8, false), m);
     cg.add(tube);
     // Clavijas: punta (o el enchufe de la de abajo), cuerpo del color del cable y,
-    // atrás, el enchufe hembra donde se apila la siguiente.
+    // atrás, el enchufe hembra donde se apila la siguiente (en el eje del borne).
     const holeM = mat(0x0d0f12, { roughness: 0.9 });
     const plugs = [];
-    for (const [p, z, end] of [[a, za, w.from], [b, zb, w.to]]) {
+    const Y = new V3(0, 1, 0);
+    for (const [J, z, end] of [[A, za, a.key ?? w.from], [B, zb, b.key ?? w.to]]) {
       const plug = cyl(0.0058, 0.026, m, 14);
-      plug.rotation.x = Math.PI / 2;
-      plug.position.set(p.x, p.y, z + 0.012);
       const grip = cyl(0.0068, 0.012, m, 14);
-      grip.rotation.x = Math.PI / 2;
-      grip.position.set(p.x, p.y, z + 0.026);
       const back = cyl(0.0024, 0.002, holeM, 10);
-      back.rotation.x = Math.PI / 2;
-      back.position.set(p.x, p.y, z + 0.0325);
+      for (const [q, dz] of [[plug, 0.012], [grip, 0.026], [back, 0.0325]]) {
+        q.quaternion.setFromUnitVectors(Y, J.n);
+        q.position.copy(on(J, z + dz, 0));
+      }
       cg.add(plug, grip, back);
       for (const q of [plug, grip, back]) plugs.push({ mesh: q, end });
     }
     hinge.add(cg);
     return { group: cg, meshes: [tube], plugs, from: w.from, to: w.to, mat: m };
   }
-  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
+  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, fuses, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
 }
 
 // Electrobomba y válvulas de la sala de bombas. Eje de la bomba a lo largo de z
@@ -6975,6 +7384,39 @@ function folioFrame() {
   fa.set(V.folioLift);
 }
 
+/**
+ * Aviso de falla en la Planta 3D (cortocircuito, fusible fundido, cruce…):
+ * cada falla nueva de la simulación aparece arriba, en rojo, unos segundos.
+ */
+function faultAlert() {
+  // Solo con la simulación en marcha (una vista previa detenida no avisa).
+  if (!window.JwsimScene?.running?.()) {
+    V.faultSeen = 0;
+    return;
+  }
+  const fs = V.snap?.faults ?? [];
+  if (fs.length < (V.faultSeen ?? 0)) V.faultSeen = 0; // simulación nueva o rearme
+  if (fs.length === (V.faultSeen ?? 0)) return;
+  const fresh = fs.slice(V.faultSeen ?? 0);
+  V.faultSeen = fs.length;
+  if (!V.faultEl) {
+    V.faultEl = document.createElement("div");
+    V.faultEl.className = "view3d-fault";
+    V.faultEl.setAttribute("role", "alert");
+    document.getElementById("view3d")?.append(V.faultEl);
+  }
+  const f = fresh.find((x) => x.type === "fuse") ?? fresh[0];
+  const fix = f.type === "fuse"
+    ? "Detenga la simulación, corrija el cableado y vuelva a ejecutar (el fusible se repone con clic en él o con Rearmar)."
+    : "Detenga la simulación, corrija el cableado y vuelva a ejecutar (o use Rearmar).";
+  // Sin la lista de bornes unidos (queda en el panel de fallas del esquema).
+  V.faultEl.textContent = `⚠ ${String(f.message).replace(/\s*\([^()]*\)\s*$/, "")}. ${fix}`.replace(/\.\./g, ".");
+  V.faultEl.hidden = false;
+  clearTimeout(V.faultT);
+  V.faultT = setTimeout(() => V.faultEl && (V.faultEl.hidden = true), 9000);
+  window.JwsimSound?.click?.("contactor", false);
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   if (!V.visible) {
@@ -6983,8 +7425,20 @@ function frame(now) {
   }
   doorFrame();
   folioFrame();
+  faultAlert();
   V.frames.push(now);
   while (V.frames.length && now - V.frames[0] > 1000) V.frames.shift();
+  // Contador de cuadros por segundo: discreto, abajo a la derecha (cada 0,5 s).
+  if (now - (V.fpsAt ?? 0) > 500) {
+    V.fpsAt = now;
+    if (!V.fpsEl) {
+      V.fpsEl = document.createElement("div");
+      V.fpsEl.className = "view3d-fps";
+      V.fpsEl.setAttribute("aria-hidden", "true");
+      document.getElementById("view3d")?.append(V.fpsEl);
+    }
+    V.fpsEl.textContent = `${V.frames.length} FPS`;
+  }
   checkQuality(now);
   const running = !!window.JwsimScene?.isRunning?.();
   // Tiempo simulado desde la última instantánea (extrapolación).
@@ -7131,6 +7585,13 @@ function frame(now) {
       l.lens.material.color.setHex(lit ? l.hex : (l.off ?? dimHex(l.hex)));
     }
     for (const k of V.panel.mods ?? []) k.update(outOf(k.id));
+    for (const f of V.panel.fuses ?? []) {
+      const b = !!outOf(f.id).blown;
+      if (f.blown === b) continue;
+      f.blown = b;
+      f.win.material.color.setHex(b ? 0xd8282d : 0x2fae4f);
+      f.win.material.emissive.setHex(b ? 0x7a0d10 : 0x0f5a24);
+    }
     for (const k of V.panel.contactors ?? []) {
       const on = !!outOf(k.id).closed;
       if (k.on === on) continue;
@@ -7143,7 +7604,8 @@ function frame(now) {
     }
     if (V.panel.lock) V.panel.lock.visible = !!(running && V.snap?.lockedOut);
     for (const c of V.panel.controls ?? []) {
-      const on = !!window.JwsimScene?.actionState?.(c.id, c.action);
+      // Con enclavamiento queda hundido mientras está enclavado.
+      const on = !!window.JwsimScene?.actionState?.(c.id, c.action) || (c.latch && !!V.snap?.devices.find((d) => d.id === c.id)?.outputs?.latched);
       if (c.kind === "push") c.mesh.position.z = c.z0 - (on ? 0.007 : 0);
       else c.mesh.rotation.z = on ? -0.6 : 0.6;
     }
@@ -7186,6 +7648,7 @@ window.Jwsim3D = {
     V.camera.position.set(...pos);
     V.controls.target.set(...target);
     V.controls.update();
+    V.userMoved = true;
   },
   /** Para pruebas: punto de pantalla (px del cliente) de un mando o equipo clicable. */
   screenOf(id) {
@@ -7222,9 +7685,11 @@ window.Jwsim3D = {
     if (visible) {
       const spec = window.JwsimScene?.specForView?.() ?? { devices: [] };
       // El tablero muestra todos los equipos eléctricos: cualquier alta o baja rearma la planta.
-      const lay = JSON.stringify([spec.devices.map((d) => (PLANT.has(d.type) || SENSORS.has(d.type) ? [d.id, d.type, d.x, d.params, d.p3] : [d.id, d.type, d.params?.color, d.params?.label, d.p3])), spec.plant3d ?? null]);
+      // (los bornes movidos con el editor del laboratorio no reencuadran la vista)
+      const p3v = spec.plant3d?.lab?.jacks ? { ...spec.plant3d, lab: { ...spec.plant3d.lab, jacks: undefined } } : (spec.plant3d ?? null);
+      const lay = JSON.stringify([spec.devices.map((d) => (PLANT.has(d.type) || SENSORS.has(d.type) ? [d.id, d.type, d.x, d.params, d.p3] : [d.id, d.type, d.params?.color, d.params?.label, d.p3])), p3v]);
       // Laboratorio: cada cable banana se ve al tenderlo (rearma el banco).
-      const sig = `${lay}|${spec.plant3d?.lab ? JSON.stringify((spec.wiring ?? []).map((w) => [w.from, w.to, w.color])) : ""}`;
+      const sig = `${lay}|${spec.plant3d?.lab ? JSON.stringify([(spec.wiring ?? []).map((w) => [w.from, w.to, w.color, w.lab]), spec.plant3d.lab.jacks ?? null]) : ""}`;
       if (sig !== V.sig) {
         // Mismo banco con otro cable: se rearma sin mover la cámara.
         V.keepOnce = !!spec.plant3d?.lab && V.lay === lay;
@@ -7351,10 +7816,10 @@ window.Jwsim3D = {
   contactorsClosed: () => (V.panel?.contactors ?? []).filter((k) => k.on).map((k) => k.id),
   lampsLit: () => (V.panel?.lamps ?? []).filter((l) => l.lens.material.emissive.getHex() !== 0).map((l) => l.id),
   /** Laboratorio virtual (pruebas): módulo, bornes banana, cables banana y estado del cableado en curso. */
-  lab: () => (V.panel?.kit ? { kind: V.panel.kit.kind, jacks: V.panel.labJacks.map((j) => j.end), cords: V.panel.cords.map((c) => `${c.from} ${c.to}`), from: V.lab?.from ?? null, cord: V.lab?.cord ?? null, hover: V.lab?.hover ?? null } : null),
+  lab: () => (V.panel?.kit ? { kind: V.panel.kit.kind, jacks: V.panel.labJacks.map((j) => j.key), edit: V.labEdit?.on ? { sel: V.labEdit.sel } : null, cords: V.panel.cords.map((c) => `${c.from} ${c.to}`), from: V.lab?.from ?? null, cord: V.lab?.cord ?? null, hover: V.lab?.hover ?? null } : null),
   /** Punto de pantalla de un borne banana (pruebas). */
   jackScreen(end) {
-    const j = V.panel?.labJacks?.find((q) => q.end === end);
+    const j = V.panel?.labJacks?.find((q) => q.key === end) ?? V.panel?.labJacks?.find((q) => q.end === end);
     if (!j) return null;
     const v = new THREE.Vector3();
     j.mesh.getWorldPosition(v);

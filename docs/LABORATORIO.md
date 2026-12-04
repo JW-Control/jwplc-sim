@@ -27,6 +27,18 @@ lee bien aunque los cables se hayan tendido en 3D.
 - Un cable entre dos bornes banana se dibuja como cable banana (colgando por
   delante del tablero); cualquier otro (los de fábrica) va por detrás, como
   en el tablero normal.
+- Módulos PLC de mesa: un banco puede no traer PLC propio
+  (`plcModules` en su entrada del catálogo). El PLC es entonces un módulo
+  aparte (`JwsimLab.PLC_MODULES`): un maletín inclinado que se apoya en la
+  mesa, con el PLC parado atrás en su riel y sus entradas, salidas y 24 V a
+  bornes banana en la cara inclinada. Se elige con
+  `plant3d.lab.plc` (`"jwplc-basic"` o `"ninguno"`; sin el campo, el de
+  fábrica del banco) y, en la Planta 3D, con el selector «Módulo PLC»
+  (abajo a la izquierda). Al cambiarlo se quitan los cables del PLC anterior
+  (los de fábrica y los banana) y se ponen los de fábrica del nuevo; el
+  JWPLC sigue en el esquema (es la placa del proyecto), sin cables. Otro PLC
+  se agrega como otra entrada de `PLC_MODULES` (equipos, cables de fábrica,
+  medidas del maletín y bornes en coordenadas de la cara: `u`, `v`).
 
 ## Tablero de mando (v1)
 
@@ -48,7 +60,10 @@ entrada analógica.
 |---|---|
 | Placa ranurada (arriba) | Cilindros de doble efecto A, B, C, D (Y1-Y4, 5/2 biestables, escala 0,5) con su válvula, mangueras y finales de carrera a0/a1 (A0…D1) |
 | Bajo cada cilindro | Bornes banana A+ y A- (bobinas, verdes) y a0, a1 (finales, negros) |
-| Abajo | Riel (red, termomagnético, fuente, PLC), bornes 24 VDC, entradas y salidas del PLC, botonera (emergencia, marcha, paro, piloto) |
+| Bajo cada cilindro | Dos filas iguales de bornes A+, A-, a0, a1, en paralelo por dentro |
+| Centro | Relés K1-K4 en matriz 2×2: arriba NO NC NO NC, abajo los comunes (11, 21), a la derecha la bobina A1-A2; palancas y bobina dibujadas |
+| Derecha | Botonera vertical (emergencia, paro NC, pulsador con enclavamiento, marcha NA) con un par de bornes por pulsador; piloto H1; bornes 24 VDC |
+| Mesa | Módulo PLC JWPLC Basic (maletín con entradas, salidas y 24 V a bornes banana) o ninguno (lógica con los relés) |
 | Al lado | Compresor CP1 y unidad de mantenimiento FR1 |
 
 De fábrica: alimentación como el tablero de mando; retorno de cada bobina
@@ -71,7 +86,9 @@ del tablero; sus cables a los equipos de la placa van por dentro.
 5. [x] Menú Laboratorio (inicio) con `JWPLC_Aprende/extras/laboratorio/`.
 6. [x] Proyecto `01-tablero-mando` con su programa de prueba de E/S (Ladder).
 7. [x] Banco electroneumático A-B-C-D (`02-electroneumatico`).
-8. [ ] Bastidor modular.
+8. [x] Banco electroneumático con o sin PLC: el PLC como módulo de mesa
+   intercambiable y relés en el banco.
+9. [ ] Bastidor modular.
 
 ## Bitácora
 
@@ -156,3 +173,112 @@ del tablero; sus cables a los equipos de la placa van por dentro.
   Verificado en la app: compila con la cadena OpenPLC; SB1 enciende H1 en el
   tablero; en el neumático marcha hace el ciclo con el piloto encendido y
   paro a mitad retrae los tres cilindros.
+- 2026-12-04: pedido del jefe: el banco electroneumático con las dos
+  opciones, con el JWPLC y sin él, y el PLC como módulo que se pone en la
+  mesa (como en la foto 2), para sumar otros PLC con el mismo banco. El
+  banco pierde el PLC del riel y sus bornes y gana cuatro relés auxiliares
+  (K1-K4) con sus bornes; el JWPLC va en un maletín sobre la mesa. Los
+  cables banana se tienden entre planos distintos (tablero y cara inclinada)
+  y pasan por encima del maletín. Verificado en la app: cable por clic de
+  A+ (tablero) a Q0.0 (maletín); «Sin PLC» quita el maletín, sus bornes y
+  sus cables; con relés (SB1 → K1, K1 → A+, a1 → A-) el cilindro A sale y
+  vuelve; de vuelta al JWPLC la secuencia Ladder A+ B+ C+ C- B- A- completa
+  y el paro retrae. El tablero de mando sigue con su PLC propio (es un
+  entrenador de PLC).
+- 2026-12-04 (2): pedidos del jefe sobre el banco electroneumático. Tablero
+  más bajo (1,25 m; las letras pegadas a los cilindros). Cilindros montados
+  directo en el tablero, sin placa ranurada propia, y fijos: en «Armar» ya no
+  se eligen ni se mueven (una placa «LAB» guardada antes se ignora). Relés en
+  matriz 2×2 con NO/NC, comunes y bobina. Botonera vertical en su caja con un
+  equipo nuevo, `jwsim/pushbutton-latch` (pulsador con enclavamiento: cada
+  pulsación cambia su estado y lo guarda). Bornes de cada cilindro en dos
+  filas en paralelo: el cable guarda en qué fila va cada punta
+  (`wiring[].lab`). Editor de bornes en la Planta 3D («Editar bornes»):
+  arrastrar mueve un borne en su plano (paso 5 mm), el panel cambia su
+  rótulo y su X/Y, restablece y copia la disposición; se guarda en
+  `plant3d.lab.jacks`. Verificado en la app: cable por clic a la fila 2
+  (`lab: [2, 1]`), enclavamiento (H1 apagado, encendido tras una pulsación,
+  apagado tras otra), Armar solo lista tablero, CP1 y FR1, editor (mover y
+  renombrar K1 14), secuencia Ladder completa. E2E banco-3d, 3d-armar,
+  arquitecturas e iec PASS.
+- 2026-12-04 (3): barras de 24 VDC (una fila de 12 bornes +24 V y otra de
+  12 de 0 V bajo los relés, unidas por dentro, como el bastidor de la foto);
+  el cable guarda en qué borne de la barra va (`lab`). La cara del maletín
+  del PLC parpadeaba entre blanco y negro con rayas al girar la vista: estaba
+  en el mismo plano que el cuerpo; ahora va 3 mm por encima. Letras de los
+  cilindros más abajo (tablero de 1,20 m). En la botonera, entre los bornes
+  de cada pulsador, el símbolo de su contacto (NA abierto, NC cerrado, con el
+  accionamiento) y la leyenda «ES · NC», «SB3 · NO enclav.», etc.
+- 2026-12-04 (4): Ctrl+Z deshace y Ctrl+Y (o Ctrl+Mayús+Z) rehace en la
+  Planta 3D, con el mismo historial del esquema (50 pasos): cables banana,
+  bornes movidos o renombrados en el editor, cambio de módulo PLC y lo
+  armado. La cámara no se mueve. Con el foco en un campo de texto el atajo
+  sigue siendo el del campo; durante la simulación avisa que hay que
+  detenerla. `JwsimScene.canUndo()`/`canRedo()` nuevos. El ayudante de
+  pruebas `Jwsim3D.camera()` ahora marca la cámara como movida por el
+  usuario (antes un cambio de tamaño la reencuadraba en las pruebas).
+  Verificado: 2 cables → Ctrl+Z 1 → 0 → Ctrl+Y 1 → Ctrl+Mayús+Z 2; módulo
+  y borne movido se deshacen. E2E banco-3d y 3d-armar PASS.
+- 2026-12-04 (5): cilindros, válvulas y letras 2 cm más arriba; filas de
+  bornes de cada cilindro a 0,79 y 0,74 m (antes 0,74 y 0,68, 5 cm entre
+  filas): la caja de la botonera ya no tapa la fila de D. Sin las placas
+  Y1…Y4 bajo las válvulas: basta «Cilindro A…D» y la letra.
+- 2026-12-04 (6): al elegir un borne (cable en curso o editor) se iluminan
+  más tenues los unidos por dentro: el mismo punto en otra fila o barra y lo
+  cableado de fábrica (barra +24 V ↔ +24V del módulo PLC, 0 V ↔ M0/M1).
+  Equipo nuevo `jwsim/relay-4` (relé de 4 contactos conmutados, 11-12-14 a
+  41-42-44); K1-K4 del banco lo usan y un proyecto guardado con
+  `jwsim/relay` se actualiza al abrirlo. Tablero de 1,28 m: cilindros 8 cm
+  más arriba (bornes a 0,87 y 0,82 m), relés de 0,375 m de ancho, botonera
+  corrida a la derecha (caja en x 1,895) y el piloto H1 debajo de ella con
+  X1/X2 al costado. Verificado: relé de 4 contactos (31-34 y 41-42),
+  secuencia Ladder y paro, resaltado de la barra +24 V. E2E banco-3d y
+  3d-armar PASS; el proyecto 02 valida.
+- 2026-12-04 (7): cableado en «Caminar». Con el mouse capturado, la mira
+  ilumina el borne o el cable que tiene delante y la etiqueta dice qué hará
+  el clic («Clic: cable banana desde…», «… → K1.A1»); el clic tiende el
+  cable como fuera de Caminar. Sin captura, un clic sobre un borne o un cable
+  cablea en vez de capturar el mouse. Con un cable en curso, Esc lo suelta
+  sin salir de Caminar. Ayudante de pruebas `walk.__mirarBorne(key)`;
+  `walk.put` y `__paso` sirven también fuera del edificio. Verificado: dos
+  cables sin captura y dos con captura. E2E 3d-caminar, banco-3d y
+  3d-armar PASS.
+- 2026-12-04 (8): barras de 24 VDC con los bornes más espaciados (paso
+  de 4,6 a 7 cm, ocupan el ancho libre hasta los bornes del piloto); las
+  filas siguen a 0,15 y 0,06 m. Piloto H1 ×1,5 (un cuarto valor en `controls` escala el mando)
+  y sus bornes X1/X2 en la columna de los bornes de la botonera, a la altura
+  del piloto. E2E banco-3d PASS.
+- 2026-12-04 (9): contador de FPS en la Planta 3D (abajo a la derecha,
+  texto de 10 px semitransparente, sin clics); usa los cuadros del último
+  segundo que ya medía la vista (`V.frames`) y se refresca cada 0,5 s.
+- 2026-12-04 (10): las dos filas de cada cilindro ya no son copias en
+  paralelo: arriba el + (rojo) y abajo el − (negro) de cada elemento
+  (bobina A+: A+1/A+2, A-: A-1/A-2; final a0/a1: 13/14). Rótulos iguales;
+  la corriente va de arriba hacia abajo. Un cable guardado con `lab` a la
+  fila 2 cae en el borne único (kOf). Resaltado de los bornes unidos más
+  tenue (cuerpo 0x5c8e98, aro al 20 %). Verificado: secuencia Ladder,
+  paro, piloto; E2E banco-3d y 3d-caminar PASS.
+- 2026-12-04 (11): pedido del jefe: el banco ya no trae de fábrica los
+  cables de sensores y alimentación de los cilindros (− de cada bobina a
+  0 V y + de cada final a +24 V); los cablea el alumno desde las barras.
+  Se mantienen L1 → Q1 → PS1 y la alimentación del módulo PLC. Un proyecto
+  guardado con los 16 cables viejos completos los pierde al abrirse
+  (`retiredWiring` del kit); si están solo algunos, no se toca nada.
+  Proyecto 02 y GUIA.md al día. Verificado: secuencia Ladder con el
+  cableado del alumno, paro, piloto y migración; E2E banco-3d y 3d-armar
+  PASS.
+- 2026-12-04 (12): fusibles y aviso de cortocircuito. Equipo nuevo
+  `jwsim/fuse` (scene/devices/panel.mjs): la escena (scene.mjs,
+  `#fuseFor`) funde el primer fusible intacto cuyo abrir hace desaparecer
+  el corto o el cruce, y así la fuente no dispara; se repone con la acción
+  «Reponer» (clic en él) o con Rearmar. Banco 02: F1 (4 A) entre PS1 y la
+  barra +24 V (los bornes de la barra son F1.2) y F2 (2 A) para el módulo
+  PLC (F2.2 → plc.24VDC); en 3D, portafusibles arriba a la izquierda con
+  ventana verde/roja. Aviso rojo en la Planta 3D con cada falla nueva
+  durante la simulación (`.view3d-fault`, 9 s). Un proyecto sin F1 recibe
+  F1/F2 y sus cables, y lo que iba a PS1.+V1 pasa a F1.2
+  (`fuseMigration`). Verificado: corto en la barra → F1 fundido, F2 y PLC
+  en servicio, fuente sin disparar, aviso; tras corregir y ejecutar, F1
+  sano; Ladder completo; migración del proyecto del último commit.
+  Pruebas nuevas scene/tests/fuse.test.mjs; E2E banco-3d, 3d-armar y
+  3d-caminar PASS.

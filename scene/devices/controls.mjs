@@ -50,6 +50,38 @@ export const pushbuttonNC = pushbutton("nc");
 export const pushbuttonNONO = pushbutton("nono");
 export const pushbuttonNONC = pushbutton("nonc");
 
+/**
+ * Pulsador con enclavamiento (push-push): cada pulsación cambia su estado y
+ * lo conserva al soltarlo (13-14 NA cerrado mientras está enclavado).
+ * @type {import("../../sdk/jwsim-device.js").DeviceDefinition}
+ */
+export const pushbuttonLatch = {
+  type: "jwsim/pushbutton-latch",
+  version: "1.0.0",
+  name: "Pulsador con enclavamiento",
+  category: "Mando",
+  description: "Pulsador de 22 mm con enclavamiento: una pulsación lo deja enclavado (13-14 NA cerrado) y la siguiente lo suelta; guarda su último estado.",
+  parameters: [
+    { id: "label", label: "Rótulo", type: "string", default: "Enclav." },
+    { id: "color", label: "Color", type: "enum", options: COLORS, default: "negro" },
+  ],
+  terminals: [{ id: "13" }, { id: "14" }],
+  actions: [{ id: "press", label: "Pulsar", kind: "momentary" }],
+  electrical: () => ({ contacts: { "13-14": ["13", "14"] } }),
+  create: () => {
+    let latched = false;
+    let prev = false;
+    return {
+      update(_t, inp) {
+        const pressed = !!inp.actions.press;
+        if (pressed && !prev) latched = !latched;
+        prev = pressed;
+        return { contacts: { "13-14": latched }, outputs: { pressed, latched } };
+      },
+    };
+  },
+};
+
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const selector2 = {
   type: "jwsim/selector-2",
