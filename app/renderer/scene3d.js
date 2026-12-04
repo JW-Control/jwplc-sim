@@ -1311,7 +1311,7 @@ function setupLabPlc(canvas) {
       V.labPlcUi();
       return;
     }
-    window.consoleWrite?.(`[jwsim] Laboratorio: ${cab.value === "terminales" ? "cables con terminal por canaleta (sin bornes banana)" : "bornes y cables banana"}.\n`, "sys");
+    window.consoleWrite?.(`[jwsim] Laboratorio: ${cab.value === "terminales" ? "tablero con terminales: borneras X1-X3 y el mando cableado de fábrica" : "bornes banana: el mando se cablea con cables banana"}.\n`, "sys");
   });
   sel.addEventListener("change", () => {
     const r = window.JwsimScene?.setLabPlc?.(sel.value);

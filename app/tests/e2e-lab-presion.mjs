@@ -7,7 +7,9 @@
 //   AUTOMATICO     SA1 en A: KM1/KM2 cierran, B1 arranca y la red sube; H1 ámbar
 //   MANUAL         SA1 en M y MARCHA: las dos bombas a la frecuencia del potenciómetro
 //   CABLEADO       con terminales (de fábrica en el proyecto) no hay bornes
-//                  banana; «Cableado» → banana los pone y los cables no cambian
+//                  banana y el mando va por las borneras X1-X3; «Cableado» →
+//                  banana pone los bornes y quita borneras y mando; de vuelta,
+//                  el mismo cableado de antes
 //   PESTANAS       Programa, Esquema (IEC), Planta 3D y Placa abren sin errores
 // Capturas en build/gates/lab-presion/.
 // En Linux sin pantalla: xvfb-run -a node app/tests/e2e-lab-presion.mjs
@@ -72,10 +74,16 @@ try {
   await sleep(2000);
   const j1 = await jacks();
   const w1 = await nWires();
+  const xb = await t(() => window.jwsimTest.scene.spec().devices.some((d) => d.type === "jwsim/feedthrough"));
   await shot("01d-banana");
   await t(() => window.JwsimScene.setLabCableado("terminales"));
   await sleep(2000);
-  criteria.CABLEADO = { pass: j0 === 0 && j1 > 0 && w0 === w1 && (await jacks()) === 0, detail: `bornes ${j0} → ${j1}, cables ${w0} → ${w1}` };
+  const w2 = await nWires();
+  const xt = await t(() => window.jwsimTest.scene.spec().devices.filter((d) => d.type === "jwsim/feedthrough").length);
+  await t(() => window.Jwsim3D.camera([0.95, 1.25, 1.0], [0.85, 1.15, 0]));
+  await sleep(1200);
+  await shot("01e-borneras");
+  criteria.CABLEADO = { pass: j0 === 0 && j1 > 0 && !xb && w2 === w0 && xt === 10 && (await jacks()) === 0, detail: `bornes ${j0} → ${j1} → 0, cables ${w0} → ${w1} → ${w2}, borneras ${xt}` };
   criteria.ABRE_EN_3D = { pass: !!st.panel && !errors.length, detail: JSON.stringify(st) + (errors[0] ?? "") };
 
   await win.click("#btn-run");

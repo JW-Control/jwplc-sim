@@ -283,3 +283,17 @@ dibuja el edificio y sus bombas van como equipos de campo junto al banco.
   cables (`JwsimScene.setLabCableado`, con deshacer). El proyecto 03 abre
   con terminales. E2E `e2e-lab-presion` (CABLEADO: 0 → 72 bornes, 89 → 89
   cables) PASS.
+- 2026-12-04 (presión constante, 3): borneras de paso (pedido del jefe).
+  Cada modo trae sus equipos y cables (`modes` en la entrada del catálogo):
+  con terminales, X1A-X1F (mando de la puerta: +24 V con puente a los
+  mandos, retorno de cada mando a su entrada, pilotos y su 0 V en azules con
+  puente), X2A-X2C (U V W de cada bomba y PE en verde-amarillo) y X3A
+  (transmisor PT1: + − A B), y el mando interno de fábrica (salidas a K1/K2,
+  RA-RC de los variadores, 13-14 de los contactores). Con banana, bombas y
+  PT1 directos y el mando lo cablea el alumno. `setLabCableado` quita los
+  equipos y cables del modo anterior (y los banana al pasar a terminales) y
+  pone los del nuevo. El motor de escena (`scene/scene.mjs`) ahora une los
+  bornes de paso en las conexiones (bus RS-485, sondas) y en la tierra: antes
+  un transmisor o un PE por una bornera quedaba sin conexión. Pruebas:
+  `scene/tests` 228 PASS, arquitecturas 01 y 04 PASS, las dos del módulo y
+  `e2e-lab-presion` PASS.

@@ -326,6 +326,9 @@ export class Scene {
       if (ra !== rb) parent.set(ra, rb);
     };
     for (const [a, b] of this.wires) if (!this.injected.has(`open:${[a, b].sort().join(" ")}`)) join(a, b);
+    // Bornes de paso (siempre cerrados, con su puente): la tierra pasa por ellos.
+    for (const ft of this.devices.values())
+      if (ft.def.type === "jwsim/feedthrough") for (const [a, b] of Object.values(ft.el?.contacts ?? {})) join(`${ft.id}.${a}`, `${ft.id}.${b}`);
     for (const t of earth) join(t, earth[0]);
     return find(`${dev.id}.PE`) === find(earth[0]);
   }
@@ -486,8 +489,11 @@ export class Scene {
       while (parent.has(x) && parent.get(x) !== x) x = parent.get(x);
       return x;
     };
-    for (const [a, b] of this.wires) {
-      if (this.injected.has(`open:${[a, b].sort().join(" ")}`)) continue;
+    const pairs = [...this.wires.filter(([a, b]) => !this.injected.has(`open:${[a, b].sort().join(" ")}`))];
+    // Bornes de paso (siempre cerrados, con su puente): el bus RS-485 y las señales pasan por ellos.
+    for (const ft of this.devices.values())
+      if (ft.def.type === "jwsim/feedthrough") for (const [a, b] of Object.values(ft.el?.contacts ?? {})) pairs.push([`${ft.id}.${a}`, `${ft.id}.${b}`]);
+    for (const [a, b] of pairs) {
       const ra = find(a);
       const rb = find(b);
       if (ra !== rb) parent.set(ra, rb);

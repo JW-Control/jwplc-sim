@@ -6,7 +6,7 @@
 // cables de fábrica salen del catálogo (app/renderer/lab-kits.js) y se le
 // suman los cables banana del programa de ejemplo, ya tendidos.
 //
-//   node scripts/laboratorio/presion-constante.mjs
+//   node scripts/laboratorio/presion-constante.mjs [--banana]
 //
 // E/S del JWPLC Basic:
 //   I0.0 SA1 en M (manual)      Q0.0 K1 → KM1 (contactor de línea de VF1)
@@ -28,7 +28,11 @@ const OUT = join(ROOT, "JWPLC_Aprende", "extras", "laboratorio", "03-presion-con
 
 const ctx = { window: {} };
 vm.runInNewContext(readFileSync(join(ROOT, "app", "renderer", "lab-kits.js"), "utf8"), ctx);
-const kit = ctx.window.JwsimLab.KITS["presion-constante"];
+// Con terminales (como el tablero real): el mando completo viene de fábrica
+// por las borneras X1/X2/X3. Con «--banana», los bornes banana con los cables
+// del ejemplo ya tendidos.
+const CABLEADO = process.argv.includes("--banana") ? "banana" : "terminales";
+const kit = ctx.window.JwsimLab.compose("presion-constante", { cableado: CABLEADO });
 
 // Cables banana: + de la barra de 24 V (rojo), 0 V (azul), entradas (naranja), salidas (negro).
 const P = "PS1.+V1";
@@ -66,10 +70,10 @@ const spec = {
   simulation: { seed: 1, realtimeFactor: 1 },
   scene: {
     devices: JSON.parse(JSON.stringify(kit.devices)),
-    wiring: [...JSON.parse(JSON.stringify(kit.wiring)), ...banana],
+    wiring: [...JSON.parse(JSON.stringify(kit.wiring)), ...(CABLEADO === "banana" ? banana : [])],
     // Con terminales por canaleta, como el tablero real; en la Planta 3D
     // «Cableado» vuelve a los bornes banana.
-    plant3d: { lab: { kind: kit.kind, cableado: "terminales" } },
+    plant3d: { lab: { kind: kit.kind, cableado: CABLEADO } },
   },
 };
 // Lugar de cada símbolo en el esquema: el del normalizador (que no guarda
@@ -83,4 +87,4 @@ for (const d of spec.scene.devices) {
   if (n) Object.assign(d, { x: n.x, y: n.y });
 }
 writeFileSync(OUT, `${JSON.stringify(spec, null, 2)}\n`);
-console.log(`${OUT}: ${spec.scene.devices.length} equipos, ${kit.wiring.length} cables de fábrica, ${banana.length} banana`);
+console.log(`${OUT}: ${CABLEADO}, ${spec.scene.devices.length} equipos, ${spec.scene.wiring.length} cables`);

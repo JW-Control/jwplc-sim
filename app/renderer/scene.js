@@ -3776,16 +3776,41 @@
   }
   /**
    * Cableado del módulo de laboratorio que lo admite (JwsimLab: kit.cableado):
-   * «banana» (bornes y cables banana) o «terminales» (sin bornes banana: los
-   * mismos cables van con terminal por canaleta). Los cables no cambian.
+   * «banana» (bornes banana: el mando lo cablea el alumno) o «terminales»
+   * (tablero real: borneras de paso y el mando completo de fábrica). Cambiar
+   * quita los equipos y cables de fábrica del modo anterior (y, al pasar a
+   * terminales, los cables banana) y pone los del nuevo.
    */
   function setLabCableado(modo) {
     if (S.running) return { error: "Detenga la simulación para cambiar el cableado" };
+    const L = window.JwsimLab;
     const lab = S.spec.plant3d?.lab;
-    const kit = window.JwsimLab?.KITS?.[lab?.kind];
+    const kit = L?.KITS?.[lab?.kind];
     if (!kit?.cableado?.includes(modo)) return { error: `cableado desconocido: ${modo}` };
-    if ((lab.cableado ?? kit.cableado[0]) === modo) return { ok: true };
+    const old = L.compose(lab.kind, lab);
+    if (old.cableado === modo) return { ok: true };
+    const next = L.compose(lab.kind, { ...lab, cableado: modo });
+    const plc = S.spec.devices.find((d) => d.type === "jwsim/jwplc-basic");
+    const idOf = (id) => (id === "plc" && plc ? plc.id : id);
+    const end = (e) => `${idOf(e.slice(0, e.indexOf(".")))}${e.slice(e.indexOf("."))}`;
+    const key = (a, b) => [a, b].sort().join(" ");
     pushHistory();
+    const oldMode = new Set((kit.modes?.[old.cableado]?.wiring ?? []).map((w) => key(end(w.from), end(w.to))));
+    const gone = new Set((kit.modes?.[old.cableado]?.devices ?? []).map((d) => d.id).filter((id) => !next.devices.some((d) => d.id === id)));
+    // Cables banana (entre dos bornes banana): al pasar a terminales se quitan.
+    const jackEnds = new Set(modo === "terminales" ? L.jacksOf(L.compose(lab.kind, { ...lab, cableado: "banana" })).map((j) => end(j.end)) : []);
+    const devOf = (e) => e.slice(0, e.indexOf("."));
+    S.spec.wiring = S.spec.wiring.filter((w) => !oldMode.has(key(w.from, w.to)) && !gone.has(devOf(w.from)) && !gone.has(devOf(w.to)) && !(jackEnds.has(w.from) && jackEnds.has(w.to)));
+    S.spec.devices = S.spec.devices.filter((d) => !gone.has(d.id));
+    for (const k of kit.modes?.[modo]?.devices ?? []) {
+      if (devById(k.id)) continue;
+      S.spec.devices.push({ id: k.id, type: k.type, ...(k.params ? { params: structuredClone(k.params) } : {}), x: 0, y: 0 });
+    }
+    for (const w of kit.modes?.[modo]?.wiring ?? []) {
+      const from = end(w.from);
+      const to = end(w.to);
+      if (!S.spec.wiring.some((q) => key(q.from, q.to) === key(from, to))) S.spec.wiring.push({ from, to, ...(w.color ? { color: w.color } : {}) });
+    }
     S.spec.plant3d = { ...S.spec.plant3d, lab: { ...lab, cableado: modo } };
     if (S.sel?.kind === "wire") S.sel = null;
     changed();

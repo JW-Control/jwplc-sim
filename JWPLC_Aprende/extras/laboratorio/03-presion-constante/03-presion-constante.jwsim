@@ -320,6 +320,106 @@
         },
         "x": 760,
         "y": 1480
+      },
+      {
+        "id": "X1A",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "1-2-3-4",
+          "color": "gris"
+        },
+        "x": 1840,
+        "y": 200
+      },
+      {
+        "id": "X1B",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "sin puente",
+          "color": "gris"
+        },
+        "x": 2100,
+        "y": 200
+      },
+      {
+        "id": "X1C",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "sin puente",
+          "color": "gris"
+        },
+        "x": 4560,
+        "y": 200
+      },
+      {
+        "id": "X1D",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "sin puente",
+          "color": "gris"
+        },
+        "x": 1840,
+        "y": 400
+      },
+      {
+        "id": "X1E",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "1-2-3-4",
+          "color": "azul"
+        },
+        "x": 2100,
+        "y": 400
+      },
+      {
+        "id": "X1F",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "1-2",
+          "color": "azul"
+        },
+        "x": 4560,
+        "y": 400
+      },
+      {
+        "id": "X2A",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "sin puente",
+          "color": "gris"
+        },
+        "x": 960,
+        "y": 420
+      },
+      {
+        "id": "X2B",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "sin puente",
+          "color": "gris"
+        },
+        "x": 1220,
+        "y": 420
+      },
+      {
+        "id": "X2C",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "sin puente",
+          "color": "verde-amarillo"
+        },
+        "x": 1480,
+        "y": 420
+      },
+      {
+        "id": "X3A",
+        "type": "jwsim/feedthrough",
+        "params": {
+          "puente": "sin puente",
+          "color": "gris"
+        },
+        "x": 2360,
+        "y": 420
       }
     ],
     "wiring": [
@@ -409,21 +509,6 @@
         "color": "celeste"
       },
       {
-        "from": "VF1.U",
-        "to": "M1.U1",
-        "color": "negro"
-      },
-      {
-        "from": "VF1.V",
-        "to": "M1.V1",
-        "color": "negro"
-      },
-      {
-        "from": "VF1.W",
-        "to": "M1.W1",
-        "color": "negro"
-      },
-      {
         "from": "Q1.2",
         "to": "K1.11",
         "color": "marrón"
@@ -457,21 +542,6 @@
         "from": "KM2.4",
         "to": "VF2.S",
         "color": "celeste"
-      },
-      {
-        "from": "VF2.U",
-        "to": "M2.U1",
-        "color": "negro"
-      },
-      {
-        "from": "VF2.V",
-        "to": "M2.V1",
-        "color": "negro"
-      },
-      {
-        "from": "VF2.W",
-        "to": "M2.W1",
-        "color": "negro"
       },
       {
         "from": "Q1.2",
@@ -509,26 +579,6 @@
         "color": "blanco"
       },
       {
-        "from": "VF2.SG+",
-        "to": "PT1.A",
-        "color": "gris"
-      },
-      {
-        "from": "VF2.SG-",
-        "to": "PT1.B",
-        "color": "blanco"
-      },
-      {
-        "from": "PS1.+V2",
-        "to": "PT1.+",
-        "color": "rojo"
-      },
-      {
-        "from": "PT1.-",
-        "to": "PS1.-V2",
-        "color": "azul"
-      },
-      {
         "from": "VF1.+10V",
         "to": "RP1.3",
         "color": "gris"
@@ -559,41 +609,72 @@
         "color": "verde-amarillo"
       },
       {
-        "from": "M1.PE",
-        "to": "XE1.PE5",
-        "color": "verde-amarillo"
-      },
-      {
-        "from": "M2.PE",
-        "to": "XE1.PE6",
-        "color": "verde-amarillo"
-      },
-      {
         "from": "PS1.+V1",
-        "to": "SA1.13",
-        "color": "rojo",
-        "lab": [
-          1,
-          1
-        ]
+        "to": "X1A.1A",
+        "color": "rojo"
       },
       {
-        "from": "SA1.13",
+        "from": "X1A.1B",
+        "to": "SA1.13",
+        "color": "rojo"
+      },
+      {
+        "from": "X1A.2B",
         "to": "SA1.23",
         "color": "rojo"
       },
       {
-        "from": "SA1.23",
+        "from": "X1A.3B",
         "to": "SB1.13",
         "color": "rojo"
       },
       {
-        "from": "SB1.13",
+        "from": "X1A.4B",
         "to": "SB2.11",
         "color": "rojo"
       },
       {
-        "from": "SB2.11",
+        "from": "SA1.14",
+        "to": "X1B.1B",
+        "color": "naranja"
+      },
+      {
+        "from": "X1B.1A",
+        "to": "plc.I0_0",
+        "color": "naranja"
+      },
+      {
+        "from": "SA1.24",
+        "to": "X1B.2B",
+        "color": "naranja"
+      },
+      {
+        "from": "X1B.2A",
+        "to": "plc.I0_1",
+        "color": "naranja"
+      },
+      {
+        "from": "SB1.14",
+        "to": "X1B.3B",
+        "color": "naranja"
+      },
+      {
+        "from": "X1B.3A",
+        "to": "plc.I0_2",
+        "color": "naranja"
+      },
+      {
+        "from": "SB2.12",
+        "to": "X1B.4B",
+        "color": "naranja"
+      },
+      {
+        "from": "X1B.4A",
+        "to": "plc.I0_3",
+        "color": "naranja"
+      },
+      {
+        "from": "PS1.+V1",
         "to": "VF1.RC",
         "color": "rojo"
       },
@@ -611,26 +692,6 @@
         "from": "KM1.13",
         "to": "KM2.13",
         "color": "rojo"
-      },
-      {
-        "from": "SA1.14",
-        "to": "plc.I0_0",
-        "color": "naranja"
-      },
-      {
-        "from": "SA1.24",
-        "to": "plc.I0_1",
-        "color": "naranja"
-      },
-      {
-        "from": "SB1.14",
-        "to": "plc.I0_2",
-        "color": "naranja"
-      },
-      {
-        "from": "SB2.12",
-        "to": "plc.I0_3",
-        "color": "naranja"
       },
       {
         "from": "VF1.RA",
@@ -655,11 +716,7 @@
       {
         "from": "PS1.+V1",
         "to": "plc.Q0_0.1",
-        "color": "rojo",
-        "lab": [
-          2,
-          1
-        ]
+        "color": "rojo"
       },
       {
         "from": "plc.Q0_0.1",
@@ -707,43 +764,9 @@
         "color": "negro"
       },
       {
-        "from": "plc.Q0_2.2",
-        "to": "H1.X1",
-        "color": "negro"
-      },
-      {
-        "from": "plc.Q0_3.2",
-        "to": "H2.X1",
-        "color": "negro"
-      },
-      {
-        "from": "plc.Q0_4.2",
-        "to": "H3.X1",
-        "color": "negro"
-      },
-      {
-        "from": "plc.Q0_5.2",
-        "to": "H4.X1",
-        "color": "negro"
-      },
-      {
-        "from": "plc.Q0_6.2",
-        "to": "H5.X1",
-        "color": "negro"
-      },
-      {
-        "from": "plc.Q0_7.2",
-        "to": "H6.X1",
-        "color": "negro"
-      },
-      {
         "from": "PS1.-V1",
         "to": "K1.A2",
-        "color": "azul",
-        "lab": [
-          1,
-          1
-        ]
+        "color": "azul"
       },
       {
         "from": "K1.A2",
@@ -751,34 +774,224 @@
         "color": "azul"
       },
       {
-        "from": "K2.A2",
-        "to": "H1.X2",
-        "color": "azul"
+        "from": "plc.Q0_2.2",
+        "to": "X1C.1A",
+        "color": "violeta"
+      },
+      {
+        "from": "X1C.1B",
+        "to": "H1.X1",
+        "color": "violeta"
       },
       {
         "from": "H1.X2",
-        "to": "H2.X2",
+        "to": "X1E.1B",
         "color": "azul"
+      },
+      {
+        "from": "plc.Q0_3.2",
+        "to": "X1C.2A",
+        "color": "violeta"
+      },
+      {
+        "from": "X1C.2B",
+        "to": "H2.X1",
+        "color": "violeta"
       },
       {
         "from": "H2.X2",
-        "to": "H3.X2",
+        "to": "X1E.2B",
         "color": "azul"
+      },
+      {
+        "from": "plc.Q0_4.2",
+        "to": "X1C.3A",
+        "color": "violeta"
+      },
+      {
+        "from": "X1C.3B",
+        "to": "H3.X1",
+        "color": "violeta"
       },
       {
         "from": "H3.X2",
-        "to": "H4.X2",
+        "to": "X1E.3B",
         "color": "azul"
+      },
+      {
+        "from": "plc.Q0_5.2",
+        "to": "X1C.4A",
+        "color": "violeta"
+      },
+      {
+        "from": "X1C.4B",
+        "to": "H4.X1",
+        "color": "violeta"
       },
       {
         "from": "H4.X2",
-        "to": "H5.X2",
+        "to": "X1E.4B",
         "color": "azul"
       },
       {
+        "from": "plc.Q0_6.2",
+        "to": "X1D.1A",
+        "color": "violeta"
+      },
+      {
+        "from": "X1D.1B",
+        "to": "H5.X1",
+        "color": "violeta"
+      },
+      {
         "from": "H5.X2",
-        "to": "H6.X2",
+        "to": "X1F.1B",
         "color": "azul"
+      },
+      {
+        "from": "plc.Q0_7.2",
+        "to": "X1D.2A",
+        "color": "violeta"
+      },
+      {
+        "from": "X1D.2B",
+        "to": "H6.X1",
+        "color": "violeta"
+      },
+      {
+        "from": "H6.X2",
+        "to": "X1F.2B",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.-V1",
+        "to": "X1E.1A",
+        "color": "azul"
+      },
+      {
+        "from": "X1E.4A",
+        "to": "X1F.1A",
+        "color": "azul"
+      },
+      {
+        "from": "VF1.U",
+        "to": "X2A.1A",
+        "color": "negro"
+      },
+      {
+        "from": "X2A.1B",
+        "to": "M1.U1",
+        "color": "negro"
+      },
+      {
+        "from": "VF1.V",
+        "to": "X2A.2A",
+        "color": "negro"
+      },
+      {
+        "from": "X2A.2B",
+        "to": "M1.V1",
+        "color": "negro"
+      },
+      {
+        "from": "VF1.W",
+        "to": "X2A.3A",
+        "color": "negro"
+      },
+      {
+        "from": "X2A.3B",
+        "to": "M1.W1",
+        "color": "negro"
+      },
+      {
+        "from": "VF2.U",
+        "to": "X2B.1A",
+        "color": "negro"
+      },
+      {
+        "from": "X2B.1B",
+        "to": "M2.U1",
+        "color": "negro"
+      },
+      {
+        "from": "VF2.V",
+        "to": "X2B.2A",
+        "color": "negro"
+      },
+      {
+        "from": "X2B.2B",
+        "to": "M2.V1",
+        "color": "negro"
+      },
+      {
+        "from": "VF2.W",
+        "to": "X2B.3A",
+        "color": "negro"
+      },
+      {
+        "from": "X2B.3B",
+        "to": "M2.W1",
+        "color": "negro"
+      },
+      {
+        "from": "XE1.PE5",
+        "to": "X2C.1A",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "X2C.1B",
+        "to": "M1.PE",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "XE1.PE6",
+        "to": "X2C.2A",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "X2C.2B",
+        "to": "M2.PE",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "PS1.+V2",
+        "to": "X3A.1A",
+        "color": "rojo"
+      },
+      {
+        "from": "X3A.1B",
+        "to": "PT1.+",
+        "color": "rojo"
+      },
+      {
+        "from": "PS1.-V2",
+        "to": "X3A.2A",
+        "color": "azul"
+      },
+      {
+        "from": "X3A.2B",
+        "to": "PT1.-",
+        "color": "azul"
+      },
+      {
+        "from": "VF2.SG+",
+        "to": "X3A.3A",
+        "color": "gris"
+      },
+      {
+        "from": "X3A.3B",
+        "to": "PT1.A",
+        "color": "gris"
+      },
+      {
+        "from": "VF2.SG-",
+        "to": "X3A.4A",
+        "color": "blanco"
+      },
+      {
+        "from": "X3A.4B",
+        "to": "PT1.B",
+        "color": "blanco"
       }
     ],
     "plant3d": {
