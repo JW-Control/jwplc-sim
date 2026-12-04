@@ -1221,10 +1221,11 @@ function setupLabPlc(canvas) {
   box.className = "view3d-labplc";
   box.hidden = true;
   box.title = "Módulo PLC de la mesa: cambiarlo quita los cables banana del PLC anterior";
-  box.innerHTML = `<span class="lp-plc">Módulo PLC</span><select id="view3d-labplc" class="lp-plc"></select><button type="button" id="view3d-labedit" class="small" title="Editor de bornes: arrastre un borne para moverlo; elíjalo para cambiar su rótulo">Editar bornes</button>`;
+  box.innerHTML = `<span class="lp-plc">Módulo PLC</span><select id="view3d-labplc" class="lp-plc"></select><span class="lp-cab">Cableado</span><select id="view3d-labcab" class="lp-cab" title="Bornes y cables banana, o cables con terminal por canaleta como en un tablero real"><option value="banana">Cables banana</option><option value="terminales">Con terminales</option></select><button type="button" id="view3d-labedit" class="small" title="Editor de bornes: arrastre un borne para moverlo; elíjalo para cambiar su rótulo">Editar bornes</button>`;
   host.append(box);
   const sel = box.querySelector("select");
   const editBtn = box.querySelector("#view3d-labedit");
+  const cab = box.querySelector("#view3d-labcab");
   // Panel del editor de bornes (arriba a la izquierda, bajo «Caminar»).
   const ed = document.createElement("div");
   ed.className = "view3d-labedit";
@@ -1242,6 +1243,12 @@ function setupLabPlc(canvas) {
       return;
     }
     for (const el of box.querySelectorAll(".lp-plc")) el.hidden = !opts.length;
+    const modos = window.JwsimLab?.KITS?.[kit.kind]?.cableado ?? [];
+    for (const el of box.querySelectorAll(".lp-cab")) el.hidden = !modos.length;
+    if (modos.length) cab.value = kit.cableado ?? modos[0];
+    // Sin bornes banana no hay nada que editar.
+    editBtn.hidden = !(V.panel?.labJacks ?? []).length;
+    if (editBtn.hidden && V.labEdit.on) V.labEdit.on = false;
     if (opts.length) {
       sel.innerHTML = opts.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join("");
       sel.value = kit.plc ?? opts[0].id;
@@ -1296,6 +1303,15 @@ function setupLabPlc(canvas) {
         window.consoleWrite?.(`${txt}\n`, "sys");
       }
     }
+  });
+  cab.addEventListener("change", () => {
+    const r = window.JwsimScene?.setLabCableado?.(cab.value);
+    if (r?.error) {
+      window.consoleWrite?.(`[jwsim] ${r.error}\n`, "fatal");
+      V.labPlcUi();
+      return;
+    }
+    window.consoleWrite?.(`[jwsim] Laboratorio: ${cab.value === "terminales" ? "cables con terminal por canaleta (sin bornes banana)" : "bornes y cables banana"}.\n`, "sys");
   });
   sel.addEventListener("change", () => {
     const r = window.JwsimScene?.setLabPlc?.(sel.value);

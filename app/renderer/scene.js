@@ -3775,6 +3775,23 @@
     return { ok: true };
   }
   /**
+   * Cableado del módulo de laboratorio que lo admite (JwsimLab: kit.cableado):
+   * «banana» (bornes y cables banana) o «terminales» (sin bornes banana: los
+   * mismos cables van con terminal por canaleta). Los cables no cambian.
+   */
+  function setLabCableado(modo) {
+    if (S.running) return { error: "Detenga la simulación para cambiar el cableado" };
+    const lab = S.spec.plant3d?.lab;
+    const kit = window.JwsimLab?.KITS?.[lab?.kind];
+    if (!kit?.cableado?.includes(modo)) return { error: `cableado desconocido: ${modo}` };
+    if ((lab.cableado ?? kit.cableado[0]) === modo) return { ok: true };
+    pushHistory();
+    S.spec.plant3d = { ...S.spec.plant3d, lab: { ...lab, cableado: modo } };
+    if (S.sel?.kind === "wire") S.sel = null;
+    changed();
+    return { ok: true };
+  }
+  /**
    * Editor de bornes del laboratorio: lugar ({ x, y } en metros, en el plano
    * del borne) y rótulo propios de un borne banana, por su clave (JwsimLab.jackKey);
    * null lo devuelve al de fábrica. Se guarda en plant3d.lab.jacks.
@@ -3826,6 +3843,7 @@
     removeWire: (a, b) => removeWireBetween(a, b),
     insertKit: (kind, plcMod) => insertKit(kind, plcMod),
     setLabPlc: (plcMod) => setLabPlc(plcMod),
+    setLabCableado: (modo) => setLabCableado(modo),
     setLabJack: (key, patch) => setLabJack(key, patch),
     /** Laboratorio de la escena: { kind, plc } o null. */
     lab: () => (S.spec.plant3d?.lab ? { ...S.spec.plant3d.lab } : null),

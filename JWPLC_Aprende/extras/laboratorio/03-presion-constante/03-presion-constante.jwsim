@@ -783,7 +783,8 @@
     ],
     "plant3d": {
       "lab": {
-        "kind": "presion-constante"
+        "kind": "presion-constante",
+        "cableado": "terminales"
       }
     }
   }

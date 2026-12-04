@@ -274,3 +274,12 @@ dibuja el edificio y sus bombas van como equipos de campo junto al banco.
   apoyo, manual a 42 Hz con el potenciómetro al 70 %, selector a 0 abre los
   contactores; STOP en VF1 → E1M y B2 líder). E2E nuevo `e2e-lab-presion`
   (abre en 3D, automático, manual, pestañas sin errores) PASS.
+- 2026-12-04 (presión constante, 2): cableado con terminales (pedido del
+  jefe). `plant3d.lab.cableado` = «banana» o «terminales» en los módulos que
+  lo admiten (`cableado` en su entrada de `lab-kits.js`; hoy solo
+  presión constante). Con terminales no hay bornes banana y los mismos
+  cables van por canaleta con su terminal, como en el tablero real; el
+  selector «Cableado» de la Planta 3D cambia de uno a otro sin tocar los
+  cables (`JwsimScene.setLabCableado`, con deshacer). El proyecto 03 abre
+  con terminales. E2E `e2e-lab-presion` (CABLEADO: 0 → 72 bornes, 89 → 89
+  cables) PASS.

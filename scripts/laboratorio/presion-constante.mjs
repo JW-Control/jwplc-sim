@@ -67,7 +67,9 @@ const spec = {
   scene: {
     devices: JSON.parse(JSON.stringify(kit.devices)),
     wiring: [...JSON.parse(JSON.stringify(kit.wiring)), ...banana],
-    plant3d: { lab: { kind: kit.kind } },
+    // Con terminales por canaleta, como el tablero real; en la Planta 3D
+    // «Cableado» vuelve a los bornes banana.
+    plant3d: { lab: { kind: kit.kind, cableado: "terminales" } },
   },
 };
 // Lugar de cada símbolo en el esquema: el del normalizador (que no guarda

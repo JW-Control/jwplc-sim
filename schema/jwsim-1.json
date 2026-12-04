@@ -349,6 +349,13 @@
                     }
                   }
                 },
+                "cableado": {
+                  "description": "Cómo se cablea el módulo (si lo admite): «banana» (bornes y cables banana, de fábrica) o «terminales» (sin bornes banana: cables con terminal por canaleta, como en un tablero real).",
+                  "enum": [
+                    "banana",
+                    "terminales"
+                  ]
+                },
                 "plc": {
                   "description": "Módulo PLC que se apoya en la mesa del banco (JwsimLab.PLC_MODULES) o «ninguno» (el banco se usa con sus relés). Sin el campo, el de fábrica del banco.",
                   "enum": [

@@ -315,6 +315,8 @@
   const PC_BUS = [1, 2, 3, 4];
   const PRESION_CONSTANTE = {
     kind: "presion-constante",
+    // Admite cableado con terminales (sin bornes banana): plant3d.lab.cableado.
+    cableado: ["banana", "terminales"],
     name: "Módulo de presión constante",
     description:
       "Módulo prearmado de dos bombas con variador de frecuencia (VF1, VF2) y contactor de línea (KM1, KM2), termomagnéticos, diferencial, cuatro relés de interfaz, JWPLC Basic, transmisor de presión RS-485, selector M-0-A, marcha, paro, potenciómetro y seis pilotos. La potencia y el bus RS-485 vienen de fábrica; entradas, salidas, mandos, pilotos, relés, falla de los variadores y auxiliares de los contactores salen a bornes banana.",
@@ -515,7 +517,11 @@
     if (!base) return null;
     const edits = lab?.jacks && typeof lab.jacks === "object" ? lab.jacks : null;
     const mod = plcOf(base, lab);
-    if (!base.plcModules) return { ...base, jacks: withEdits(base.jacks, edits, false) };
+    // Cableado con terminales (plant3d.lab.cableado = "terminales"): sin bornes
+    // banana; todos los cables van por canaleta, como en un tablero real.
+    // En el módulo compuesto, cableado es el modo elegido (en KITS, los que admite).
+    if (lab?.cableado === "terminales" && base.cableado) return { ...base, jacks: [], cableado: "terminales" };
+    if (!base.plcModules) return { ...base, jacks: withEdits(base.jacks, edits, false), ...(base.cableado ? { cableado: "banana" } : {}) };
     return {
       ...base,
       jacks: withEdits(base.jacks, edits, false),
