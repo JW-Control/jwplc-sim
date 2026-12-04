@@ -33,6 +33,7 @@
   const LAYOUT = {
     "pushbutton-no": [60, 100, ["13"], ["14"]],
     "pushbutton-nc": [60, 100, ["11"], ["12"]],
+    "pushbutton-latch": [60, 100, ["13"], ["14"]],
     "selector-2": [80, 100, ["13", "21"], ["14", "22"]],
     "selector-3": [80, 100, ["13", "23"], ["14", "24"]],
     "limit-switch": [80, 100, ["13", "21"], ["14", "22"]],
@@ -42,6 +43,7 @@
     lamp: [60, 100, ["X1"], ["X2"]],
     buzzer: [60, 100, ["+"], ["-"]],
     relay: [120, 140, ["A1", "11", "21"], ["A2", "12", "14", "22", "24"]],
+    "relay-4": [200, 140, ["A1", "11", "21", "31", "41"], ["A2", "12", "14", "22", "24", "32", "34", "42", "44"]],
     contactor: [160, 160, ["1", "3", "5", "13", "21", "A1"], ["2", "4", "6", "14", "22", "A2"]],
     "solenoid-valve": [200, 100, ["A1"], ["A2"]],
     motor: [120, 120, ["U1", "U2"], []],
@@ -62,6 +64,7 @@
   const SUBLABELS = {
     contactor: { 1: "L1", 3: "L2", 5: "L3", 2: "T1", 4: "T2", 6: "T3", 13: "NO", 14: "NO", 21: "NC", 22: "NC" },
     relay: { 11: "COM", 21: "COM", 12: "NC", 14: "NO", 22: "NC", 24: "NO" },
+    "relay-4": { 11: "COM", 21: "COM", 31: "COM", 41: "COM", 12: "NC", 14: "NO", 22: "NC", 24: "NO", 32: "NC", 34: "NO", 42: "NC", 44: "NO" },
     "sensor-inductive": { BN: "+", BU: "0V", BK: "OUT" },
     "sensor-photoelectric": { BN: "+", BU: "0V", BK: "OUT" },
     "sensor-cylinder": { BN: "+", BU: "0V", BK: "OUT" },
@@ -410,16 +413,18 @@
     const cy = h / 2;
     switch (short) {
       case "pushbutton-no":
-      case "pushbutton-nc": {
+      case "pushbutton-nc":
+      case "pushbutton-latch": {
         const c = LENS[p.color] ?? LENS.verde;
-        const pr = !!o.pressed;
+        // Enclavado: queda hundido aunque se suelte.
+        const pr = !!o.pressed || !!o.latched;
         return (
           module(w, h) + band(w, 30, 40, "#3a3f46") + terminals(type, lay) +
           `<g class="act" data-action="press" data-kind="momentary">` +
           `<circle cx="${cx}" cy="${cy}" r="17" fill="#2b2f35" stroke="${ink}" stroke-width="1.5"/>` +
           `<circle cx="${cx}" cy="${cy + (pr ? 1.5 : 0)}" r="${pr ? 11.5 : 13}" fill="${c}" stroke="${ink}" stroke-width="1"/>` +
           `<ellipse cx="${cx - 4}" cy="${cy - 5}" rx="5" ry="3" fill="#fff" opacity="${pr ? 0.15 : 0.35}"/></g>` +
-          `<text class="sym-tag" x="${cx}" y="${h - 30}">${short.endsWith("no") ? "NA" : "NC"}</text>`
+          `<text class="sym-tag" x="${cx}" y="${h - 30}">${short === "pushbutton-latch" ? "ENC" : short.endsWith("no") ? "NA" : "NC"}</text>`
         );
       }
       case "selector-2":
@@ -508,7 +513,8 @@
           (on ? `<path d="M${cx + 20} ${cy - 10} q6 10 0 20 M${cx - 20} ${cy - 10} q-6 10 0 20" fill="none" stroke="#ffb020" stroke-width="2"/>` : "") + dmg
         );
       }
-      case "relay": {
+      case "relay":
+      case "relay-4": {
         const on = !!o.closed;
         return (
           // Base enchufable (oscura) con el relé encima (cubierta clara).

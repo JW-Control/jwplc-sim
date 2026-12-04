@@ -8,8 +8,8 @@ import { compressor, serviceUnit } from "./pneumatics.mjs";
 import { buildingWater, pressureRs485 } from "./water.mjs";
 import { lift } from "./lift.mjs";
 import { chlorinator, chlorineRs485, sandFilter } from "./treatment.mjs";
-import { buzzer, contactor, lamp, motor, motor1ph, motor3ph, relay, solenoidValve, solenoidValve2 } from "./loads.mjs";
-import { emergencyStop, limitSwitch, pushbuttonLit, pushbuttonNC, pushbuttonNO, pushbuttonNONC, pushbuttonNONO, selector2, selector3, selectorKey } from "./controls.mjs";
+import { buzzer, contactor, lamp, motor, motor1ph, motor3ph, relay, relay4, solenoidValve, solenoidValve2 } from "./loads.mjs";
+import { emergencyStop, limitSwitch, pushbuttonLit, pushbuttonNC, pushbuttonNO, pushbuttonLatch, pushbuttonNONC, pushbuttonNONO, selector2, selector3, selectorKey } from "./controls.mjs";
 import { jwplcBasic } from "./jwplc-basic.mjs";
 import { power230, power24, power3ph, transformer } from "./supplies.mjs";
 import { igniter } from "./burner.mjs";
@@ -41,6 +41,7 @@ export const builtinDevices = [
   pushbuttonNONO,
   pushbuttonNONC,
   pushbuttonLit,
+  pushbuttonLatch,
   emergencyStop,
   selector2,
   selector3,
@@ -58,6 +59,7 @@ export const builtinDevices = [
   stackLight,
   buzzer,
   relay,
+  relay4,
   timerRelay,
   contactor,
   ssr,
