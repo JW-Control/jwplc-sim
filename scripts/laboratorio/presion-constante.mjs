@@ -4,7 +4,7 @@
 // Proyecto del módulo de presión constante del laboratorio virtual
 // (JWPLC_Aprende/extras/laboratorio/03-presion-constante): los equipos y los
 // cables de fábrica salen del catálogo (app/renderer/lab-kits.js) y se le
-// suman los cables banana del programa de ejemplo, ya tendidos.
+// suman los cables del programa de ejemplo, ya tendidos.
 //
 //   node scripts/laboratorio/presion-constante.mjs [--banana]
 //
@@ -28,9 +28,9 @@ const OUT = join(ROOT, "JWPLC_Aprende", "extras", "laboratorio", "03-presion-con
 
 const ctx = { window: {} };
 vm.runInNewContext(readFileSync(join(ROOT, "app", "renderer", "lab-kits.js"), "utf8"), ctx);
-// Con terminales (como el tablero real): el mando completo viene de fábrica
-// por las borneras X1/X2/X3. Con «--banana», los bornes banana con los cables
-// del ejemplo ya tendidos.
+// Con terminales: borneras de tornillo junto a cada equipo y cables con
+// terminal de horquilla; con «--banana», bornes y cables banana. En los dos
+// van los cables del programa de ejemplo ya tendidos (los mismos bornes).
 const CABLEADO = process.argv.includes("--banana") ? "banana" : "terminales";
 const kit = ctx.window.JwsimLab.compose("presion-constante", { cableado: CABLEADO });
 
@@ -70,9 +70,8 @@ const spec = {
   simulation: { seed: 1, realtimeFactor: 1 },
   scene: {
     devices: JSON.parse(JSON.stringify(kit.devices)),
-    wiring: [...JSON.parse(JSON.stringify(kit.wiring)), ...(CABLEADO === "banana" ? banana : [])],
-    // Con terminales por canaleta, como el tablero real; en la Planta 3D
-    // «Cableado» vuelve a los bornes banana.
+    wiring: [...JSON.parse(JSON.stringify(kit.wiring)), ...banana],
+    // Con borneras y terminales; en la Planta 3D «Cableado» pasa a banana.
     plant3d: { lab: { kind: kit.kind, cableado: CABLEADO } },
   },
 };

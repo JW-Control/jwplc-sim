@@ -6,12 +6,12 @@
 //                  botonera y bornes banana, sin errores de página
 //   AUTOMATICO     SA1 en A: KM1/KM2 cierran, B1 arranca y la red sube; H1 ámbar
 //   MANUAL         SA1 en M y MARCHA: las dos bombas a la frecuencia del potenciómetro
-//   CABLEADO       con terminales (de fábrica en el proyecto) no hay bornes
-//                  banana y el mando va por las borneras X1-X3; «Cableado» →
-//                  banana pone los bornes y quita borneras y mando; de vuelta,
-//                  el mismo cableado de antes
-//   TABLERO_ORDENADO con terminales: tres rieles (mando, potencia,
-//                  borneras) con una canaleta entre cada uno, sin taparlos
+//   CABLEADO       con terminales (el proyecto) hay borneras de tornillo con
+//                  los cables de horquilla del ejemplo; «Cableado» → banana
+//                  pone los mismos bornes en banana y los cables siguen; de
+//                  vuelta, el mismo cableado de antes
+//   TABLERO_ORDENADO con terminales: dos rieles de equipos con una canaleta
+//                  entre ellos, sin taparlos
 //   PESTANAS       Programa, Esquema (IEC), Planta 3D y Placa abren sin errores
 // Capturas en build/gates/lab-presion/.
 // En Linux sin pantalla: xvfb-run -a node app/tests/e2e-lab-presion.mjs
@@ -81,7 +81,7 @@ try {
   await t(() => window.JwsimScene.setLabCableado("terminales"));
   await sleep(2000);
   const w2 = await nWires();
-  const xt = await t(() => window.jwsimTest.scene.spec().devices.filter((d) => d.type === "jwsim/feedthrough").length);
+  const kinds = await t(() => window.Jwsim3D.lab?.()?.cords?.length ?? 0);
   await t(() => window.Jwsim3D.camera([0.8, 1.25, 0.9], [0.8, 1.17, 0]));
   await sleep(1200);
   await shot("01e-borneras");
@@ -91,8 +91,9 @@ try {
   const rows = (bd?.rows ?? []).slice().sort((p, q) => q.y - p.y);
   const between = rows.slice(1).every((r, i) => bd.ductY.some((y) => y < rows[i].bot && y > r.top));
   const clear = bd?.ductY.every((y) => rows.every((r) => y + 0.032 <= r.bot || y - 0.032 >= r.top));
-  criteria.TABLERO_ORDENADO = { pass: rows.length === 3 && between && clear, detail: `rieles ${rows.map((r) => r.ids.length).join("/")}, canaletas ${bd?.ductY.join(" ")}` };
-  criteria.CABLEADO = { pass: j0 === 0 && j1 > 0 && !xb && w2 === w0 && xt === 10 && (await jacks()) === 0, detail: `bornes ${j0} → ${j1} → 0, cables ${w0} → ${w1} → ${w2}, borneras ${xt}` };
+  criteria.TABLERO_ORDENADO = { pass: rows.length === 2 && between && clear, detail: `rieles ${rows.map((r) => r.ids.length).join("/")}, canaletas ${bd?.ductY.join(" ")}` };
+  // Borneras: los mismos bornes que en banana y los cables del alumno siguen al cambiar.
+  criteria.CABLEADO = { pass: j0 > 0 && j1 === j0 && !xb && w1 === w0 && w2 === w0 && kinds === 40, detail: `bornas ${j0}, bornes banana ${j1}, cables ${w0} → ${w1} → ${w2}, del alumno ${kinds}` };
   criteria.ABRE_EN_3D = { pass: !!st.panel && !errors.length, detail: JSON.stringify(st) + (errors[0] ?? "") };
 
   await win.click("#btn-run");

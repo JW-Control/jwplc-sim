@@ -3797,10 +3797,12 @@
     pushHistory();
     const oldMode = new Set((kit.modes?.[old.cableado]?.wiring ?? []).map((w) => key(end(w.from), end(w.to))));
     const gone = new Set((kit.modes?.[old.cableado]?.devices ?? []).map((d) => d.id).filter((id) => !next.devices.some((d) => d.id === id)));
-    // Cables banana (entre dos bornes banana): al pasar a terminales se quitan.
-    const jackEnds = new Set(modo === "terminales" ? L.jacksOf(L.compose(lab.kind, { ...lab, cableado: "banana" })).map((j) => end(j.end)) : []);
+    // Cables del alumno (entre dos bornes): siguen si el modo nuevo tiene los
+    // mismos bornes (banana ↔ borneras); si no tiene bornes, se quitan.
+    const nextEnds = new Set(L.jacksOf(next).map((j) => end(j.end)));
+    const jackEnds = new Set(L.jacksOf(old).map((j) => end(j.end)).filter((e) => !nextEnds.has(e)));
     const devOf = (e) => e.slice(0, e.indexOf("."));
-    S.spec.wiring = S.spec.wiring.filter((w) => !oldMode.has(key(w.from, w.to)) && !gone.has(devOf(w.from)) && !gone.has(devOf(w.to)) && !(jackEnds.has(w.from) && jackEnds.has(w.to)));
+    S.spec.wiring = S.spec.wiring.filter((w) => !oldMode.has(key(w.from, w.to)) && !gone.has(devOf(w.from)) && !gone.has(devOf(w.to)) && !jackEnds.has(w.from) && !jackEnds.has(w.to));
     S.spec.devices = S.spec.devices.filter((d) => !gone.has(d.id));
     for (const k of kit.modes?.[modo]?.devices ?? []) {
       if (devById(k.id)) continue;

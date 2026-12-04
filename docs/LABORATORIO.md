@@ -85,7 +85,7 @@ del catálogo más los cables banana del ejemplo, ya tendidos).
 |---|---|
 | Riel de arriba | L1 red 230 VAC, ID1 diferencial 30 mA, Q1 C6 (mando y fuente), Q2/Q3 C10 (variadores), PS1 24 VDC, JWPLC Basic, relés de interfaz K1-K4 |
 | Riel del medio | VF1, KM1, KM2, potenciómetro RP1, VF2 (como en la foto); con banana también la barra de tierra XE1 |
-| Riel de abajo (con terminales) | Borneras X1A-X1F (mando y pilotos), X3A (PT1), X2A/X2B (bombas), X2C (PE) y la barra de tierra XE1 |
+| Borneras (con terminales) | Arriba +24 V, 0 V, entradas I0 y relés; abajo salidas Q0, RA-RC de VF1/VF2 y 13-14 de KM1/KM2; pilotos y botonera al lado de su caja |
 | Caja izquierda | Pilotos H1 ámbar (automático), H2 verde/H3 rojo (B1), H4 verde/H5 rojo (B2), H6 rojo (alarma) |
 | Caja derecha | SA1 selector M-0-A, SB1 MARCHA (NA), SB2 PARO (NC) |
 | Bornes banana | Barras de +24 V y 0 V, entradas y salidas del PLC, bobinas de K1-K4, contacto de K3/K4, RA-RC de cada variador, 13-14 de cada contactor, pares de pilotos y mandos |
@@ -315,3 +315,17 @@ dibuja el edificio y sus bombas van como equipos de campo junto al banco.
   `Jwsim3D.board()` (para pruebas) da rieles y canaletas; `e2e-lab-presion`
   suma TABLERO_ORDENADO (una canaleta entre cada par de rieles, ninguna los
   tapa).
+- 2026-12-04 (presión constante, 6): «Con terminales» ahora es para que el
+  alumno cablee (pedido del jefe, con dibujo: borneras accesibles junto al
+  equipo, conectadas con terminal y no con banana). Se quitaron las
+  borneras de paso X1-X3 y el mando de fábrica. Cada borne banana pasa a ser
+  una borna de tornillo junto a su equipo (`modes.terminales.jacks`, mismas
+  claves que los bornes banana): arriba +24 V/0 V (con puente), entradas
+  I0 y relés K1-K4; abajo salidas Q0 (C común, Q contacto), RA-RC de los
+  variadores y 13-14 de los contactores; pilotos y botonera en una bornera
+  vertical al lado de su caja. El tornillo de fábrica va por la canaleta al
+  equipo; el del alumno lleva el cable con terminal de horquilla
+  (`forkCord`, hasta dos por tornillo). Las canaletas las fija el módulo
+  (`board.ducts`, y en la placa) y empiezan después de las borneras de los
+  pilotos. Banana ↔ terminales conserva los cables del alumno. El editor de
+  bornes no mueve borneras.

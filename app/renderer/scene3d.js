@@ -1247,7 +1247,8 @@ function setupLabPlc(canvas) {
     for (const el of box.querySelectorAll(".lp-cab")) el.hidden = !modos.length;
     if (modos.length) cab.value = kit.cableado ?? modos[0];
     // Sin bornes banana no hay nada que editar.
-    editBtn.hidden = !(V.panel?.labJacks ?? []).length;
+    // Las borneras (cableado con terminales) no se mueven con el editor.
+    editBtn.hidden = !(V.panel?.labJacks ?? []).length || kit.cableado === "terminales";
     if (editBtn.hidden && V.labEdit.on) V.labEdit.on = false;
     if (opts.length) {
       sel.innerHTML = opts.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join("");
@@ -1744,7 +1745,7 @@ function setupPicking(canvas) {
     if (!V.lab.from || V.lab.from === j.key) {
       V.lab.from = V.lab.from === j.key ? null : j.key;
       paintLab();
-      if (V.lab.from) showTip(e, `Cable banana desde ${j.label} (${j.end}) · clic en otro borne (Esc cancela)`);
+      if (V.lab.from) showTip(e, `${V.panel?.kit?.cableado === "terminales" ? "Cable" : "Cable banana"} desde ${j.label} (${j.end}) · clic en otro borne (Esc cancela)`);
       return;
     }
     const a = (V.panel?.labJacks ?? []).find((q) => q.key === V.lab.from);
@@ -5243,6 +5244,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const yLow = bench ? y0 + H - (oneRail ? 0.525 : 0.975) : y0 + 0.25;
   const yTb = y0 + 0.125;
   let yTbDuct = yLow;
+  let ductYs = []; // canaletas del tablero armado a mano (y en el grupo)
+  const TERM_KIT = kit?.cableado === "terminales";
   // Canaletas horizontales y una vertical a la izquierda (la que recibe el mazo de la puerta).
   const hx1 = -W / 2 + 0.075;
   const hx2 = W / 2 - 0.05;
@@ -5324,16 +5327,21 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // Abajo queda la bornera de salida (hasta yTb + 4 cm): la canaleta de abajo va sobre ella.
     const tbTop = yTb + 0.04;
     if (loBot - tbTop >= 0.07) ducts.push(Math.max(tbTop + 0.035, loBot - 0.05));
+    // El módulo puede fijar sus canaletas (y en la placa): con borneras arriba y abajo.
+    if (Array.isArray(kit?.board?.ducts)) ducts.splice(0, ducts.length, ...kit.board.ducts.map((y) => PLATE.bottom + Number(y)));
     // Laboratorio: las canaletas solo bajo el riel (a la derecha van los mandos).
     // Con dos canaletas o más, otra vertical a cada lado las une (por ahí pasa
     // el cable de una fila a otra, sin cruzar los rieles).
     const vert = kit && ducts.length >= 2;
     const dx2 = kit ? Math.min(hx2, Math.max(...items.map((a) => a.cx + a.m.w / 2)) + (vert ? 0.1 : 0.04)) : hx2;
-    for (const y of ducts) duct(y, dx2 - hx1, (hx1 + dx2) / 2);
+    // Con borneras junto a la caja de pilotos, las canaletas empiezan después de ellas.
+    const dx1 = TERM_KIT ? Math.max(hx1, Math.min(...items.map((a) => a.cx - a.m.w / 2)) - 0.085) : hx1;
+    for (const y of ducts) duct(y, dx2 - dx1, (dx1 + dx2) / 2);
+    ductYs = ducts.slice();
     if (vert) {
       const yHi = Math.max(...ducts) + 0.03;
       const yLo = Math.min(...ducts) - 0.03;
-      for (const x of [hx1 + 0.025, dx2 - 0.025]) {
+      for (const x of [dx1 + 0.025, dx2 - 0.025]) {
         ductRects.push({ x1: x - 0.025, x2: x + 0.025, y1: yLo, y2: yHi });
         const v = box(0.05, yHi - yLo, 0.06, new THREE.MeshStandardMaterial({ map: slots.clone(), roughness: 0.7 }));
         v.material.map.rotation = Math.PI / 2;
@@ -5654,6 +5662,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if (z < b.zBack) return b.standH;
     return b.hf + ((b.hb - b.hf) * Math.min(b.d, Math.max(0, b.zs + b.d / 2 - z))) / b.d;
   };
+  // Cableado con terminales: borneras de tornillo y cable con terminal de horquilla.
+  const TERM = kit?.cableado === "terminales";
+  const TP_STRIP = 0.021; // paso de las bornas
   if (kit) {
     const holeM = mat(0x0d0f12, { roughness: 0.9 });
     const nutM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
@@ -5661,6 +5672,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // x, y en el plano (it.x/it.y en el tablero, it.u/it.v en el maletín).
     const addJacks = (grp, parent, toHinge) => {
       const its = grp.items.map((it) => ({ ...it, x: it.x ?? it.u, y: it.y ?? it.v }));
+      if (TERM) return addStrip(its, parent);
       const first = its[0];
       if (first && grp.title) {
         const tw = Math.max(0.1, grp.title.length * 0.0145);
@@ -5723,6 +5735,128 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         labJacks.push({ key, end: it.end, idx: it.idx ?? 1, mesh: body, hit, halo, group: jg, x: it.x, y: it.y, short: it.short ?? "", label: it.label, color: it.color, face: parent !== hinge, edited: !!it.edited });
       }
     };
+    /**
+     * Borneras de tornillo (cableado con terminales): cada borne es una borna
+     * de paso con dos tornillos; el de su lado feed lleva el cable de fábrica
+     * (por la canaleta, al equipo) y el otro es el del alumno (it.x, it.y es
+     * el centro de la borna). Bornas seguidas del mismo borne van con puente.
+     */
+    function addStrip(its, parent) {
+      const FV = { up: [0, 1], down: [0, -1], left: [-1, 0], right: [1, 0] };
+      const L = 0.05; // largo de la borna (entre los dos tornillos van 2,4 cm)
+      const ZF = 0.036; // frente de la borna
+      const screwM = mat(0xc9ced4, { metalness: 0.75, roughness: 0.3 });
+      const slotM = mat(0x2b2f35, { roughness: 0.6 });
+      const railMat = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
+      const stopM = mat(0x2b2f35, { roughness: 0.6 });
+      const bodyOf = (c) => mat(c === "azul" ? 0x2f6fd0 : 0x9aa3ad, { roughness: 0.55 });
+      // Tiras: bornas seguidas en la misma línea (para el riel, los topes y los rótulos).
+      const runs = [];
+      for (const it of its) {
+        const [fx, fy] = FV[it.feed ?? "up"];
+        const vert = fx !== 0; // bornera vertical (bornas apiladas)
+        const last = runs.at(-1);
+        const near = last && last.vert === vert && (vert ? Math.abs(last.items.at(-1).x - it.x) < 1e-6 && Math.abs(last.items.at(-1).y - it.y) < 0.03 : Math.abs(last.items.at(-1).y - it.y) < 1e-6 && Math.abs(last.items.at(-1).x - it.x) < 0.03);
+        if (near) last.items.push(it);
+        else runs.push({ vert, feed: [fx, fy], items: [it] });
+      }
+      for (const r of runs) {
+        const P = TP_STRIP;
+        const xs = r.items.map((it) => it.x);
+        const ys = r.items.map((it) => it.y);
+        const [a, b] = r.vert ? [Math.min(...ys), Math.max(...ys)] : [Math.min(...xs), Math.max(...xs)];
+        const len = b - a + P + 0.016;
+        const rl = r.vert ? box(0.035, len + 0.02, 0.008, railMat) : box(len + 0.02, 0.035, 0.008, railMat);
+        rl.position.set(r.vert ? r.items[0].x : (a + b) / 2, r.vert ? (a + b) / 2 : r.items[0].y, 0.004);
+        parent.add(rl);
+        for (const e of [a - P / 2 - 0.004, b + P / 2 + 0.004]) {
+          const st = r.vert ? box(L + 0.006, 0.006, ZF + 0.004, stopM) : box(0.006, L + 0.006, ZF + 0.004, stopM);
+          st.position.set(r.vert ? r.items[0].x : e, r.vert ? e : r.items[0].y, (ZF + 0.004) / 2);
+          parent.add(st);
+        }
+        // Rótulo de cada equipo junto a sus bornas (del lado del alumno).
+        const byDev = [];
+        for (const it of r.items) {
+          const g0 = byDev.at(-1);
+          if (g0 && g0.dev === it.dev) g0.items.push(it);
+          else byDev.push({ dev: it.dev, items: [it] });
+        }
+        const [fx, fy] = r.feed;
+        for (const d of byDev) {
+          const dx = d.items.map((it) => it.x);
+          const dy = d.items.map((it) => it.y);
+          const cx = (Math.min(...dx) + Math.max(...dx)) / 2;
+          const cy = (Math.min(...dy) + Math.max(...dy)) / 2;
+          if (r.vert) {
+            const pl = plate(0.06, 0.02, d.dev, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 72px sans-serif" });
+            pl.position.set(cx - fx * (L / 2 + 0.036), cy, 0.003);
+            parent.add(pl);
+          } else {
+            const w = Math.max(0.04, Math.max(...dx) - Math.min(...dx) + P);
+            const pl = plate(w, 0.018, d.dev, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 60px sans-serif", px: Math.round(w * 5120) });
+            pl.position.set(cx, cy - fy * (L / 2 + 0.025), 0.003);
+            parent.add(pl);
+          }
+        }
+        // Puente rojo entre bornas seguidas del mismo borne (+24 V, 0 V).
+        for (let i = 1; i < r.items.length; i++) {
+          const p0 = r.items[i - 1];
+          const p1 = r.items[i];
+          if (p0.end !== p1.end) continue;
+          const br = r.vert ? box(0.005, Math.abs(p1.y - p0.y) + 0.006, 0.004, mat(0xd8282d, { roughness: 0.4 })) : box(Math.abs(p1.x - p0.x) + 0.006, 0.005, 0.004, mat(0xd8282d, { roughness: 0.4 }));
+          br.position.set((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, ZF + 0.002);
+          parent.add(br);
+        }
+      }
+      for (const it of its) {
+        const [fx, fy] = FV[it.feed ?? "up"];
+        const vert = fx !== 0;
+        // El grupo va en el tornillo del alumno, a la altura de su cabeza
+        // (ahí apunta el clic: jackHit mira el plano z = 0,012 del grupo).
+        const sx = it.x - fx * 0.012;
+        const sy = it.y - fy * 0.012;
+        const jg = new THREE.Group();
+        jg.position.set(sx, sy, ZF - 0.008);
+        const body = vert ? box(L, TP_STRIP * 0.92, ZF, bodyOf(it.color)) : box(TP_STRIP * 0.92, L, ZF, bodyOf(it.color));
+        body.position.set(fx * 0.012, fy * 0.012, ZF / 2 - (ZF - 0.008));
+        // Marcador con el rótulo, en el medio.
+        const mk = vert ? plate(0.009, TP_STRIP * 0.8, it.short ?? "", { bg: "#ffffff", fg: "#1a1d21", font: "bold 110px sans-serif" }) : plate(TP_STRIP * 0.85, 0.009, it.short ?? "", { bg: "#ffffff", fg: "#1a1d21", font: "bold 110px sans-serif" });
+        mk.position.set(fx * 0.012, fy * 0.012, 0.0085);
+        jg.add(body, mk);
+        // Dos tornillos: el del alumno (en el origen) y el de fábrica.
+        let head = null;
+        for (const k of [0, 1]) {
+          const h = cyl(0.0042, 0.003, screwM, 14);
+          h.rotation.x = Math.PI / 2;
+          h.position.set(fx * 0.024 * k, fy * 0.024 * k, 0.0095);
+          const sl = box(0.0068, 0.0012, 0.0008, slotM);
+          sl.position.set(fx * 0.024 * k, fy * 0.024 * k, 0.0112);
+          sl.rotation.z = Math.PI / 4;
+          jg.add(h, sl);
+          if (!k) head = h;
+        }
+        const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0095, 0.02, 16), JACK_HIT_MAT);
+        hit.rotation.x = Math.PI / 2;
+        hit.position.z = 0.006;
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.0072, 0.0018, 8, 28), JACK_HALO.hover);
+        halo.position.z = 0.0115;
+        halo.visible = false;
+        halo.renderOrder = 6;
+        jg.add(hit, halo);
+        jg.userData.focusId = it.end.slice(0, it.end.indexOf("."));
+        parent.add(jg);
+        const p = new THREE.Vector3(sx, sy, ZF + 0.004);
+        const n = new THREE.Vector3(0, 0, 1);
+        const dn = new THREE.Vector3(0, -1, 0);
+        // out: hacia donde sale el cable del alumno (lejos del lado de fábrica).
+        const out = new THREE.Vector3(-fx, -fy, 0);
+        // fp: tornillo de fábrica, y hacia dónde sale su cable (al equipo).
+        const fp = { x: it.x + fx * 0.012, y: it.y + fy * 0.012, z: ZF + 0.004, fx, fy };
+        const key = window.JwsimLab?.jackKey?.(it) ?? it.end;
+        jackAt.set(key, { key, end: it.end, x: p.x, y: p.y, p, n, dn, out, fp, term: true, color: it.color, label: it.label, parent, lx: sx, ly: sy, idx: it.idx ?? 1 });
+        labJacks.push({ key, end: it.end, idx: it.idx ?? 1, mesh: head, hit, halo, group: jg, x: sx, y: sy, short: it.short ?? "", label: it.label, color: it.color, face: false, edited: false });
+      }
+    }
     for (const grp of kit.jacks ?? []) addJacks(grp, hinge, null);
     if (modFace) for (const grp of kit.module.jacks ?? []) addJacks(grp, modFace.group, modFace.toHinge);
   }
@@ -5922,6 +6056,19 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // fábrica por detrás; se ve el cable que sale del borne a la canaleta.
     if (kit) {
       for (const [end, j] of jackAt) {
+        // Con terminales: del tornillo de fábrica de la borna sale el cable a
+        // la canaleta de al lado (o, junto a la caja de pilotos o de la
+        // botonera, entra a la caja); los puentes llevan uno solo.
+        if (j.term && (j.idx ?? 1) === 1) {
+          const f = j.fp;
+          const hex = window.JwsimLab?.jackHex?.(j.color) ?? 0x23272d;
+          if (f.fx) hinge.add(run([[f.x, f.y, f.z - 0.006], [f.x + f.fx * 0.01, f.y, f.z - 0.012], [f.x + f.fx * 0.03, f.y, 0.03]], R, wm(hex)));
+          else {
+            const gy = f.y + y0;
+            const toward = ductYs.filter((y) => (y - gy) * f.fy > 0).sort((p, q) => Math.abs(p - gy) - Math.abs(q - gy))[0];
+            if (toward != null) stub({ x: f.x - W / 2, y: gy, z: zf + 0.002 + f.z - 0.006, toY: toward - f.fy * 0.03 }, hex);
+          }
+        }
         if (!at.has(split(end)[0])) continue;
         const p = railEnd(end);
         if (p && !p.hidden) stub(p, window.JwsimLab?.jackHex?.(j.color) ?? 0x23272d);
@@ -5945,7 +6092,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const kb = stackAt.get(kb0) ?? 0;
         stackAt.set(ka0, ka + 1);
         stackAt.set(kb0, kb + 1);
-        cords.push(bananaCord(ja, jb, hex, w, ka, kb));
+        cords.push(ja.term && jb.term ? forkCord(ja, jb, hex, w, ka, kb) : bananaCord(ja, jb, hex, w, ka, kb));
         continue;
       }
       const ends = [w.from, w.to];
@@ -6107,6 +6254,79 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     let z = 0;
     for (const o of obstacles) if (x > o.x1 - M && x < o.x2 + M && y > o.y1 - M && y < o.y2 + M) z = Math.max(z, o.z + M);
     return z;
+  }
+  /**
+   * Cable con terminal de horquilla entre dos bornas (cableado con
+   * terminales): la horquilla queda bajo la cabeza del tornillo, el
+   * manguito aislado sale hacia afuera de la borna y el cable cuelga en una
+   * curva suave por delante del tablero. En un tornillo van hasta dos
+   * horquillas (la segunda encima de la primera).
+   */
+  function forkCord(a, b, hex, w, ka = 0, kb = 0) {
+    const cg = new THREE.Group();
+    const m = mat(hex, { roughness: 0.55 });
+    const V3 = THREE.Vector3;
+    const lugM = mat(0xc9ced4, { metalness: 0.75, roughness: 0.3 });
+    const d = a.p.distanceTo(b.p);
+    const ends = [[a, ka, a.key ?? w.from], [b, kb, b.key ?? w.to]].map(([J, k, end]) => {
+      const z = J.p.z - 0.0035 + k * 0.0014; // bajo la cabeza del tornillo
+      const out = J.out.clone();
+      const side = new V3(-out.y, out.x, 0); // a lo ancho de la horquilla
+      // Si hay dos en el tornillo, la segunda sale un poco girada.
+      const dir = out.clone().addScaledVector(side, k ? 0.35 : 0).normalize();
+      const c = J.p.clone().setZ(z);
+      const tip = c.clone().addScaledVector(dir, 0.011); // fin de la horquilla
+      const sl = tip.clone().addScaledVector(dir, 0.014).add(new V3(0, 0, 0.004)); // fin del manguito
+      return { J, k, end, c, dir, tip, sl, z };
+    });
+    // Recorrido: sale del manguito hacia afuera, se separa del tablero y
+    // cuelga entre las dos bornas (por delante de equipos y canaletas).
+    const [A, B] = ends;
+    const pa = A.sl.clone().addScaledVector(A.dir, 0.02).add(new V3(0, 0, 0.02));
+    const pb = B.sl.clone().addScaledVector(B.dir, 0.02).add(new V3(0, 0, 0.02));
+    const drop = Math.min(0.03 + d * 0.22, 0.4);
+    const N = Math.max(16, Math.round(d * 70));
+    const mid = [];
+    for (let i = 1; i < N; i++) {
+      const u = i / N;
+      const bow = 4 * u * (1 - u);
+      const x = pa.x + (pb.x - pa.x) * u;
+      const y = pa.y + (pb.y - pa.y) * u - drop * bow;
+      let z = pa.z + (pb.z - pa.z) * u + (0.015 + d * 0.03) * Math.sin(Math.PI * u);
+      z = Math.max(z, clearOf(x, y));
+      mid.push(new V3(x, y, z));
+    }
+    const SLOPE = 0.6 * (d / N + 0.002);
+    for (let i = 1; i < mid.length; i++) mid[i].z = Math.max(mid[i].z, mid[i - 1].z - SLOPE);
+    for (let i = mid.length - 2; i >= 0; i--) mid[i].z = Math.max(mid[i].z, mid[i + 1].z - SLOPE);
+    const pts = [A.tip, A.sl, pa, ...mid, pb, B.sl, B.tip];
+    const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(64, Math.round(curve.getLength() * 260)), 0.0022, 8, false), m);
+    cg.add(tube);
+    const plugs = [];
+    const Y = new V3(0, 1, 0);
+    for (const e of ends) {
+      // Horquilla: placa con la ranura abierta hacia el tornillo (dos dientes).
+      const ang = Math.atan2(e.dir.y, e.dir.x);
+      for (const s of [-1, 1]) {
+        const tooth = box(0.011, 0.0028, 0.0009, lugM);
+        tooth.position.copy(e.c).addScaledVector(new V3(-e.dir.y, e.dir.x, 0), s * 0.0032).addScaledVector(e.dir, 0.0035);
+        tooth.rotation.z = ang;
+        cg.add(tooth);
+        plugs.push({ mesh: tooth, end: e.end });
+      }
+      const neck = box(0.006, 0.006, 0.0009, lugM);
+      neck.position.copy(e.c).addScaledVector(e.dir, 0.0095);
+      neck.rotation.z = ang;
+      // Manguito aislado del color del cable.
+      const sleeve = cyl(0.0034, 0.014, m, 12);
+      sleeve.quaternion.setFromUnitVectors(Y, e.sl.clone().sub(e.tip).normalize());
+      sleeve.position.copy(e.tip).lerp(e.sl, 0.5);
+      cg.add(neck, sleeve);
+      for (const q of [neck, sleeve]) plugs.push({ mesh: q, end: e.end });
+    }
+    hinge.add(cg);
+    return { group: cg, meshes: [tube], plugs, from: w.from, to: w.to, mat: m };
   }
   /**
    * Cable banana entre dos bornes (coordenadas del frente del tablero). Las

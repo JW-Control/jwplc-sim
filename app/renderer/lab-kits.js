@@ -314,79 +314,63 @@
   const PC_RELAYS = ["K1", "K2", "K3", "K4"];
   const PC_BUS = [1, 2, 3, 4];
   // Cableado según el modo (plant3d.lab.cableado). Lo que va al campo
-  // (bombas, PE de los motores y transmisor PT1) sale directo en «banana» y
-  // por borneras de paso en «terminales». Con terminales además viene de
-  // fábrica todo el mando, como en el tablero real: la puerta (botonera y
-  // pilotos) por la bornera X1, las bombas por X2 y el transmisor por X3;
-  // lo interno (salidas a K1/K2, falla de los variadores, auxiliares de los
-  // contactores, comunes de 24 V) va directo de borne a borne.
-  const ft = (id, color = "gris", puente = "sin puente") => ({ id, type: "jwsim/feedthrough", params: { puente, color } });
-  const pcField = (via) => {
+  // (bombas, PE de los motores y transmisor PT1) sale directo en los dos.
+  // Con banana el alumno cablea con cables banana en bornes banana; con
+  // terminales, en borneras junto a cada equipo (cableadas de fábrica al
+  // equipo por la canaleta) con cable de terminal de horquilla.
+  const pcField = () => {
     const out = [];
     const w = (from, to, color) => out.push({ from, to, color });
-    const pass = (from, x, to, color) => (via ? (w(from, `${x}A`, color), w(`${x}B`, to, color)) : w(from, to, color));
-    // Bombas: U V W por X2A (M1) y X2B (M2); PE por X2C.
-    [1, 2].forEach((n) => ["U", "V", "W"].forEach((f, k) => pass(`VF${n}.${f}`, `X2${n === 1 ? "A" : "B"}.${k + 1}`, `M${n}.${f}1`, "negro")));
-    pass("XE1.PE5", "X2C.1", "M1.PE", "verde-amarillo");
-    pass("XE1.PE6", "X2C.2", "M2.PE", "verde-amarillo");
-    // Transmisor PT1: + - A B por X3A.
-    pass("PS1.+V2", "X3A.1", "PT1.+", "rojo");
-    pass("PS1.-V2", "X3A.2", "PT1.-", "azul");
-    pass("VF2.SG+", "X3A.3", "PT1.A", "gris");
-    pass("VF2.SG-", "X3A.4", "PT1.B", "blanco");
+    [1, 2].forEach((n) => ["U", "V", "W"].forEach((f) => w(`VF${n}.${f}`, `M${n}.${f}1`, "negro")));
+    w("XE1.PE5", "M1.PE", "verde-amarillo");
+    w("XE1.PE6", "M2.PE", "verde-amarillo");
+    w("PS1.+V2", "PT1.+", "rojo");
+    w("PS1.-V2", "PT1.-", "azul");
+    w("VF2.SG+", "PT1.A", "gris");
+    w("VF2.SG-", "PT1.B", "blanco");
     return out;
   };
-  const pcMando = () => {
-    const out = [];
-    const w = (from, to, color) => out.push({ from, to, color });
-    // Puerta, entradas: +24 V a X1A (puente 1-2-3-4) y de ahí a cada mando;
-    // el retorno de cada mando por X1B a su entrada.
-    w("PS1.+V1", "X1A.1A", "rojo");
-    ["SA1.13", "SA1.23", "SB1.13", "SB2.11"].forEach((t, k) => w(`X1A.${k + 1}B`, t, "rojo"));
-    ["SA1.14", "SA1.24", "SB1.14", "SB2.12"].forEach((t, k) => {
-      w(t, `X1B.${k + 1}B`, "naranja");
-      w(`X1B.${k + 1}A`, `plc.I0_${k}`, "naranja");
-    });
-    // Internas: falla de los variadores (RA-RC) y auxiliar de los contactores, +24 V en guirnalda.
-    const comunes = ["VF1.RC", "VF2.RC", "KM1.13", "KM2.13"];
-    comunes.forEach((t, k) => w(k ? comunes[k - 1] : "PS1.+V1", t, "rojo"));
-    ["VF1.RA", "VF2.RA", "KM1.14", "KM2.14"].forEach((t, k) => w(t, `plc.I0_${k + 4}`, "naranja"));
-    // Salidas: común de cada relé en guirnalda; Q0.0/Q0.1 a las bobinas de K1/K2.
-    K8.forEach((k) => w(k ? `plc.Q0_${k - 1}.1` : "PS1.+V1", `plc.Q0_${k}.1`, "rojo"));
-    w("plc.Q0_0.2", "K1.A1", "negro");
-    w("plc.Q0_1.2", "K2.A1", "negro");
-    w("PS1.-V1", "K1.A2", "azul");
-    w("K1.A2", "K2.A2", "azul");
-    // Pilotos de la puerta: Q0.2…Q0.7 por X1C/X1D; retorno a 0 V por X1E/X1F (azules, con puente).
-    PC_PILOTS.forEach(([id], i) => {
-      const x = i < 4 ? `X1C.${i + 1}` : `X1D.${i - 3}`;
-      w(`plc.Q0_${i + 2}.2`, `${x}A`, "violeta");
-      w(`${x}B`, `${id}.X1`, "violeta");
-      w(`${id}.X2`, i < 4 ? `X1E.${i + 1}B` : `X1F.${i - 3}B`, "azul");
-    });
-    w("PS1.-V1", "X1E.1A", "azul");
-    w("X1E.4A", "X1F.1A", "azul");
-    return out;
-  };
-  // Con terminales, como el tablero de Autotec: arriba la fila de protecciones,
-  // fuente, JWPLC y relés; al medio variadores y contactores; abajo una sola
-  // tira de borneras (mando X1, transmisor X3, bombas X2) con la barra de
-  // tierra. Entre fila y fila una canaleta: cada cable baja o sube a la
-  // canaleta de al lado sin pasar por encima de otro riel.
+  // Con terminales, como el tablero de Autotec y con canaleta entre cada fila:
+  // arriba las borneras de la fuente (+24 V, 0 V), de las entradas del JWPLC
+  // y de los relés; canaleta; protecciones, fuente, JWPLC y relés; canaleta;
+  // variadores, contactores y potenciómetro; canaleta; abajo las borneras de
+  // las salidas del JWPLC, de la falla de los variadores y de los auxiliares
+  // de los contactores. Pilotos y botonera: su bornera al lado de la caja.
   const PC_PLACE_T = {
-    L1: [0.275, 1.015], ID1: [0.375, 1.015], Q1: [0.475, 1.015], Q2: [0.575, 1.015], Q3: [0.675, 1.015], PS1: [0.775, 1.015],
-    plc: [0.875, 0.94], K1: [1.175, 1.015], K2: [1.25, 1.015], K3: [1.325, 1.015], K4: [1.4, 1.015],
-    VF1: [0.325, 0.5], KM1: [0.625, 0.575], KM2: [0.775, 0.575], RP1: [0.925, 0.575], VF2: [1.15, 0.5],
-    X1A: [0.3, 0.32], X1B: [0.3275, 0.32], X1C: [0.355, 0.32], X1D: [0.3825, 0.32], X1E: [0.41, 0.32], X1F: [0.4375, 0.32],
-    X3A: [0.4875, 0.32], X2A: [0.5375, 0.32], X2B: [0.565, 0.32], X2C: [0.5925, 0.32], XE1: [0.65, 0.3325],
+    L1: [0.275, 0.935], ID1: [0.375, 0.935], Q1: [0.475, 0.935], Q2: [0.575, 0.935], Q3: [0.675, 0.935], PS1: [0.775, 0.935],
+    plc: [0.875, 0.86], K1: [1.2, 0.935], K2: [1.275, 0.935], K3: [1.35, 0.935], K4: [1.425, 0.935],
+    VF1: [0.325, 0.425], KM1: [0.625, 0.5], KM2: [0.775, 0.5], RP1: [0.925, 0.5], VF2: [1.15, 0.425], XE1: [1.375, 0.5625],
   };
-  const PC_MODES = {
-    banana: { devices: [], wiring: pcField(false) },
-    terminales: {
-      place: PC_PLACE_T,
-      devices: [ft("X1A", "gris", "1-2-3-4"), ft("X1B"), ft("X1C"), ft("X1D"), ft("X1E", "azul", "1-2-3-4"), ft("X1F", "azul", "1-2"), ft("X2A"), ft("X2B"), ft("X2C", "verde-amarillo"), ft("X3A")],
-      wiring: [...pcMando(), ...pcField(true)],
+  // Canaletas (y en la placa): sobre la fila de arriba, entre filas y bajo los variadores.
+  const PC_DUCTS_T = [1.225, 0.795, 0.355];
+  // Bornera (cada borne: x, y del centro en el frente del tablero; feed: lado
+  // del cable de fábrica). El cable del alumno va al tornillo del otro lado.
+  const TP = 0.021;
+  const strip = (y, x0, items, feed) => items.map((it, i) => ({ ...it, x: +(x0 + i * TP).toFixed(4), y, feed }));
+  const tt = (end, short, dev, color = "gris", idx) => ({ end, short, dev, color, label: `${dev} ${short}`, ...(idx > 1 ? { idx } : {}) });
+  const PC_JACKS_T = [
+    {
+      title: "",
+      items: [
+        ...strip(1.325, 0.7, [...PC_BUS.map((k) => tt("PS1.+V1", "+24", "+24 V", "rojo", k)), ...PC_BUS.map((k) => tt("PS1.-V1", "0V", "0 V", "azul", k))], "down"),
+        ...strip(1.325, 0.9645, K8.map((k) => tt(`plc.I0_${k}`, `I${k}`, "Entradas I0", "amarillo")), "down"),
+        ...strip(1.325, 1.26, [...["K1", "K2"].flatMap((id) => [tt(`${id}.A1`, "A1", id, "rojo"), tt(`${id}.A2`, "A2", id, "azul")]), ...["K3", "K4"].flatMap((id) => [tt(`${id}.A1`, "A1", id, "rojo"), tt(`${id}.A2`, "A2", id, "azul"), tt(`${id}.11`, "11", id), tt(`${id}.14`, "14", id)])], "down"),
+      ],
     },
+    {
+      title: "",
+      items: [
+        ...strip(0.3, 0.35, K8.flatMap((k) => [tt(`plc.Q0_${k}.1`, `C${k}`, "Salidas (C común · Q contacto)", "rojo"), tt(`plc.Q0_${k}.2`, `Q${k}`, "Salidas (C común · Q contacto)")]), "up"),
+        ...strip(0.3, 0.72, [...["VF1", "VF2"].flatMap((id) => [tt(`${id}.RC`, "RC", id), tt(`${id}.RA`, "RA", id)]), ...["KM1", "KM2"].flatMap((id) => [tt(`${id}.13`, "13", id), tt(`${id}.14`, "14", id)])], "up"),
+      ],
+    },
+    // Pilotos: bornera vertical a la derecha de su caja; botonera: a la izquierda de la suya.
+    { title: "", items: PC_PILOTS.flatMap(([id, , , y]) => [["X1", 0.011], ["X2", -0.011]].map(([t, dy]) => ({ ...tt(`${id}.${t}`, t, id, t === "X1" ? "rojo" : "azul"), x: 0.185, y: +(y + dy).toFixed(4), feed: "left" }))) },
+    { title: "", items: PC_BUTTONS.flatMap(([id, a, b, y, , legend]) => [[a, 0.011], [b, -0.011]].map(([t, dy]) => ({ ...tt(`${id}.${t}`, t, `${id} ${legend}`), x: 1.815, y: +(y + dy).toFixed(4), feed: "right" }))) },
+  ];
+  const PC_MODES = {
+    banana: { devices: [], wiring: pcField() },
+    terminales: { place: PC_PLACE_T, ducts: PC_DUCTS_T, jacks: PC_JACKS_T, devices: [], wiring: pcField() },
   };
   const PRESION_CONSTANTE = {
     kind: "presion-constante",
@@ -395,7 +379,7 @@
     modes: PC_MODES,
     name: "Módulo de presión constante",
     description:
-      "Módulo prearmado de dos bombas con variador de frecuencia (VF1, VF2) y contactor de línea (KM1, KM2), termomagnéticos, diferencial, cuatro relés de interfaz, JWPLC Basic, transmisor de presión RS-485, selector M-0-A, marcha, paro, potenciómetro y seis pilotos. La potencia y el bus RS-485 vienen de fábrica; entradas, salidas, mandos, pilotos, relés, falla de los variadores y auxiliares de los contactores salen a bornes banana.",
+      "Módulo prearmado de dos bombas con variador de frecuencia (VF1, VF2) y contactor de línea (KM1, KM2), termomagnéticos, diferencial, cuatro relés de interfaz, JWPLC Basic, transmisor de presión RS-485, selector M-0-A, marcha, paro, potenciómetro y seis pilotos. La potencia y el bus RS-485 vienen de fábrica; entradas, salidas, mandos, pilotos, relés, falla de los variadores y auxiliares de los contactores salen a borneras de tornillo (cable con terminal de horquilla) o a bornes banana.",
     devices: [
       { id: "L1", type: "jwsim/power-230vac" },
       { id: "ID1", type: "jwsim/rcd", params: { In: "25", idn: "30" } },
@@ -584,8 +568,8 @@
     if (!base) return null;
     const edits = lab?.jacks && typeof lab.jacks === "object" ? lab.jacks : null;
     const mod = plcOf(base, lab);
-    // Cableado con terminales (plant3d.lab.cableado = "terminales"): sin bornes
-    // banana; todos los cables van por canaleta, como en un tablero real.
+    // Cableado con terminales (plant3d.lab.cableado = "terminales"): borneras
+    // de tornillo en lugar de bornes banana y cable de terminal de horquilla.
     // En el módulo compuesto, cableado es el modo elegido (en KITS, los que admite).
     if (base.cableado) {
       const modo = lab?.cableado === "terminales" ? "terminales" : "banana";
@@ -593,8 +577,9 @@
       return {
         ...base,
         cableado: modo,
-        jacks: modo === "terminales" ? [] : withEdits(base.jacks, edits, false),
-        board: m.place ? { ...base.board, place: { ...base.board.place, ...m.place } } : base.board,
+        // Con terminales, las borneras del modo (no se mueven con el editor de bornes).
+        jacks: m.jacks ?? withEdits(base.jacks, edits, false),
+        board: { ...base.board, ...(m.place ? { place: { ...base.board.place, ...m.place } } : {}), ...(m.ducts ? { ducts: m.ducts } : {}) },
         devices: [...base.devices, ...m.devices],
         wiring: [...base.wiring, ...m.wiring],
       };
