@@ -368,9 +368,21 @@
     w("X1E.4A", "X1F.1A", "azul");
     return out;
   };
+  // Con terminales (como la foto): bajo los termomagnéticos, su riel de
+  // borneras pegado (X1 de la puerta y X3 del transmisor, sin canaleta en
+  // medio); canaleta; riel de borneras de las bombas (X2); canaleta; abajo
+  // variadores y contactores. Las canaletas no tapan rieles ni borneras.
+  const PC_PLACE_T = {
+    L1: [0.275, 1.08], ID1: [0.375, 1.08], Q1: [0.475, 1.08], Q2: [0.575, 1.08], Q3: [0.675, 1.08], PS1: [0.775, 1.08],
+    plc: [0.875, 1.03], K1: [1.175, 1.08], K2: [1.25, 1.08], K3: [1.325, 1.08], K4: [1.4, 1.08],
+    X1A: [0.3, 0.95], X1B: [0.3275, 0.95], X1C: [0.355, 0.95], X1D: [0.3825, 0.95], X1E: [0.41, 0.95], X1F: [0.4375, 0.95], X3A: [0.55, 0.95],
+    X2A: [0.375, 0.8], X2B: [1.2, 0.8], X2C: [0.775, 0.8],
+    VF1: [0.325, 0.4], KM1: [0.625, 0.475], KM2: [0.775, 0.475], RP1: [0.925, 0.475], VF2: [1.15, 0.4], XE1: [1.375, 0.4],
+  };
   const PC_MODES = {
     banana: { devices: [], wiring: pcField(false) },
     terminales: {
+      place: PC_PLACE_T,
       devices: [ft("X1A", "gris", "1-2-3-4"), ft("X1B"), ft("X1C"), ft("X1D"), ft("X1E", "azul", "1-2-3-4"), ft("X1F", "azul", "1-2"), ft("X2A"), ft("X2B"), ft("X2C", "verde-amarillo"), ft("X3A")],
       wiring: [...pcMando(), ...pcField(true)],
     },
@@ -460,9 +472,6 @@
         L1: [0.275, 1.0], ID1: [0.375, 1.0], Q1: [0.475, 1.0], Q2: [0.575, 1.0], Q3: [0.675, 1.0], PS1: [0.775, 1.0],
         plc: [0.875, 0.95], K1: [1.175, 1.0], K2: [1.25, 1.0], K3: [1.325, 1.0], K4: [1.4, 1.0],
         VF1: [0.325, 0.55], KM1: [0.625, 0.625], KM2: [0.775, 0.625], RP1: [0.925, 0.625], VF2: [1.15, 0.55], XE1: [1.375, 0.575],
-        // Borneras de paso (modo «terminales»): X1 mando de la puerta, X2 bombas, X3 transmisor.
-        X1A: [0.35, 0.3], X1B: [0.3775, 0.3], X1C: [0.405, 0.3], X1D: [0.4325, 0.3], X1E: [0.46, 0.3], X1F: [0.4875, 0.3],
-        X2A: [0.7, 0.3], X2B: [0.7275, 0.3], X2C: [0.755, 0.3], X3A: [0.9, 0.3],
       },
     },
     // Columna de pilotos (izquierda) y botonera (derecha), cada una en su caja.
@@ -584,6 +593,7 @@
         ...base,
         cableado: modo,
         jacks: modo === "terminales" ? [] : withEdits(base.jacks, edits, false),
+        board: m.place ? { ...base.board, place: { ...base.board.place, ...m.place } } : base.board,
         devices: [...base.devices, ...m.devices],
         wiring: [...base.wiring, ...m.wiring],
       };

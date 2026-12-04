@@ -297,3 +297,9 @@ dibuja el edificio y sus bombas van como equipos de campo junto al banco.
   un transmisor o un PE por una bornera quedaba sin conexión. Pruebas:
   `scene/tests` 228 PASS, arquitecturas 01 y 04 PASS, las dos del módulo y
   `e2e-lab-presion` PASS.
+- 2026-12-04 (presión constante, 4): con terminales, disposición como la
+  foto (pedido del jefe: «el riel no lo tapan»). Cada modo puede traer su
+  `place`: bajo los termomagnéticos el riel de X1 (puerta) y X3
+  (transmisor) pegado a ellos, canaleta, riel de X2 (bombas), canaleta y
+  abajo variadores y contactores. Las canaletas quedan entre rieles y ya no
+  tapan rieles ni borneras.
