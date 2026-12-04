@@ -190,10 +190,34 @@
               <div class="io-row" id="outputs"></div>
             </div>
           </div>
-          <!-- Planta 3D con su barra izquierda: el Ladder en vivo (ladder-edit.js ldSide). -->
+          <!-- Planta 3D con paneles laterales (izquierda: Árbol, Etiquetas, Ladder; derecha: Diagnóstico y Armar). -->
           <div class="plant-row" id="plant-row">
           <nav class="plant-rail" aria-label="Paneles izquierdos de la planta">
-            <button class="side-tab-left" id="plant-tab-ladder" type="button"
+            <button class="side-tab-left" id="plant-tab-tree" type="button" data-plant-left="tree"
+              title="Árbol de componentes: ver todo lo que hay, bloquear o editar" aria-label="Árbol de componentes" aria-pressed="true">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 4v14M5 8h5M5 14h5M5 18h5"/>
+                <rect x="10" y="6" width="10" height="4" rx="1"/>
+                <rect x="10" y="12" width="10" height="4" rx="1"/>
+                <rect x="10" y="17" width="8" height="3.5" rx="1"/>
+              </svg>
+            </button>
+            <button class="side-tab-left" id="plant-tab-states" type="button" data-plant-left="states"
+              title="Diagrama de estados: la escena necesita una electroválvula con cilindro"
+              aria-label="Diagrama de estados" aria-pressed="false" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 19V5M3 19h18"/>
+                <path d="M5 15h3l3-7h4l3 7h3"/>
+              </svg>
+            </button>
+            <button class="side-tab-left view3d-labels on" id="view3d-labels" type="button" aria-pressed="true"
+              title="Mostrar u ocultar los rótulos de los equipos" aria-label="Etiquetas">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7a2 2 0 012-2h6l7 7-6 6-7-7V7z"/>
+                <circle cx="8.5" cy="9.5" r="1.2"/>
+              </svg>
+            </button>
+            <button class="side-tab-left" id="plant-tab-ladder" type="button" data-plant-left="ladder"
               title="Ladder en vivo: el programa pintado mientras corre (Ctrl+L)" aria-label="Ladder en vivo" aria-pressed="false" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M3 4v16M21 4v16M3 9h4M10 9h4M17 9h4M7 6v6M10 6v6M3 16h7M15 16h6"/>
@@ -201,7 +225,10 @@
                   </svg>
             </button>
           </nav>
-          <aside class="plant-left" id="plant-left"><div class="plant-left-grip" id="plant-left-grip" role="separator" aria-orientation="vertical" aria-label="Ancho del Ladder" title="Arrastrar para cambiar el ancho (doble clic: restablecer)"></div></aside>
+          <aside class="plant-left" id="plant-left">
+            <section class="plant-left-pane tree-pane" id="plant-tree-pane" data-plant-left="tree"></section>
+            <div class="plant-left-grip" id="plant-left-grip" role="separator" aria-orientation="vertical" aria-label="Ancho del panel izquierdo" title="Arrastrar para cambiar el ancho (doble clic: restablecer)" tabindex="0"></div>
+          </aside>
           <div id="view3d" class="view3d" hidden>
             <canvas id="view3d-canvas"></canvas>
             <div id="view3d-empty" class="view3d-empty">
@@ -215,13 +242,26 @@
               <button data-plant="jwsim/door">+ Puerta</button>
               <button data-plant="jwsim/solenoid-valve-2">+ Cilindro 5/2</button>
             </div>
-            <button class="view3d-labels on" id="view3d-labels" type="button" aria-pressed="true" title="Mostrar u ocultar los rótulos de los equipos">Etiquetas</button>
-            <button class="view3d-diag-btn" id="view3d-diag-btn" type="button" aria-pressed="false" title="Diagnóstico: órdenes de trabajo, multímetro con puntas en los bornes del tablero, bloqueo y reparación">Diagnóstico</button>
-            <!-- Modo Diagnóstico en la planta: el mismo panel del esquema, flotando. -->
-            <div id="view3d-diag" class="view3d-diag" hidden></div>
             <!-- Folio de planos: el esquema IEC sacado del bolsillo de la puerta del tablero. -->
             <div id="view3d-folio" class="view3d-folio" hidden>
-              <header><span>Planos del tablero</span><button id="view3d-folio-close" class="icon" type="button" title="Guardar el plano en el bolsillo" aria-label="Cerrar planos">✕</button></header>
+              <header>
+                <div class="iec-doc-tabs" id="view3d-folio-tabs" role="tablist" aria-label="Documentación del tablero">
+                  <button class="seg active" type="button" data-folio-doc="">Planos del tablero</button>
+                  <button class="seg" type="button" data-folio-doc="pinout">Pinout PLC</button>
+                  <button class="seg" type="button" data-folio-doc="datasheet">Ficha técnica PLC</button>
+                </div>
+                <button id="view3d-folio-close" class="icon" type="button" title="Guardar el plano en el bolsillo" aria-label="Cerrar planos">✕</button>
+              </header>
+            </div>
+            <!-- Frente del controlador del robot (KR C4) junto a la planta: estado y botones. -->
+            <div class="mini-dev" id="mini-dev" hidden>
+              <header><span id="mini-dev-title">KR C4</span><span class="mini-dev-btns"><button id="mini-dev-real" type="button" aria-pressed="false" title="Espejo del robot real: el JWPLC conectado por USB imprime los ejes del KUKA ($AXIS_ACT) y este robot se mueve igual">Robot real</button><button id="mini-dev-min" class="icon" type="button" title="Minimizar" aria-label="Minimizar">–</button></span></header>
+              <div class="mini-dev-espejo" id="mini-dev-espejo" hidden>
+                <select id="espejo-port" title="Puerto COM del JWPLC (cierra antes el Monitor Serie de Arduino)"></select>
+                <button id="espejo-go" type="button">Conectar</button>
+                <span id="espejo-state">El JWPLC debe imprimir «Ejes: {E6AXIS: …}» a 115200.</span>
+              </div>
+              <svg id="mini-dev-svg" viewBox="14 98 496 204" preserveAspectRatio="xMidYMid meet"></svg>
             </div>
             <!-- Mini placa: la pantalla y los LED del JWPLC mientras se mira la planta. -->
             <button class="mini-plc" id="mini-plc" title="Ir a la placa (Ctrl+4)" hidden>
@@ -229,11 +269,38 @@
               <span class="mini-leds"><i data-led="led-pwr"></i>PWR<i data-led="led-run"></i>RUN<i data-led="led-err" class="err"></i>ERR<i data-led="led-buz" class="buz"></i>BUZ</span>
             </button>
           </div>
+          <div class="plant-side-grip" id="plant-side-grip" role="separator" aria-orientation="vertical" aria-label="Ancho del panel derecho de la planta" title="Arrastrar para cambiar el ancho (doble clic: restablecer)" tabindex="0"></div>
+          <aside class="scene-side plant-side" id="plant-side">
+            <section class="side-pane diag-pane view3d-diag" id="view3d-diag" data-plant-right="diag" hidden>
+              <div class="side-title">Diagnóstico</div>
+            </section>
+            <section class="side-pane view3d-build" id="view3d-build" data-plant-right="armar" hidden></section>
+          </aside>
+          <nav class="side-bar plant-side-bar" aria-label="Paneles derechos de la planta">
+            <button class="side-tab view3d-diag-btn" id="view3d-diag-btn" type="button" data-plant-right="diag"
+              title="Diagnóstico: órdenes de trabajo, multímetro con puntas en los bornes del tablero, bloqueo y reparación" aria-label="Diagnóstico" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><rect x="8.5" y="4.5" width="7" height="4" rx="0.5"/><circle cx="12" cy="14" r="3"/><path d="M12 14l1.8-1.8"/></svg>
+            </button>
+            <button class="side-tab view3d-armar" id="view3d-armar" type="button" data-plant-right="armar"
+              title="Armar la planta: agregar piezas, mover (arrastrar), girar (R) y quitar (Supr)" aria-label="Armar" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M17.5 14v7M14 17.5h7"/></svg>
+            </button>
+          </nav>
           </div>
           <div id="scene-view" class="scene-view" hidden>
             <div class="scene-main left-collapsed">
-              <!-- Barra lateral izquierda (tipo Altium): toggle del diagrama de estados. -->
+              <!-- Barra lateral izquierda (tipo Altium): árbol de componentes, diagrama de estados, Ladder y teoría. -->
               <nav class="side-bar side-bar-left" id="scene-left-bar" aria-label="Paneles izquierdos de la escena">
+                <button class="side-tab-left" data-left-pane="tree" id="scene-tab-tree"
+                  title="Árbol de componentes: ver todo lo que hay, bloquear o editar"
+                  aria-label="Árbol de componentes" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 4v14M5 8h5M5 14h5M5 18h5"/>
+                    <rect x="10" y="6" width="10" height="4" rx="1"/>
+                    <rect x="10" y="12" width="10" height="4" rx="1"/>
+                    <rect x="10" y="17" width="8" height="3.5" rx="1"/>
+                  </svg>
+                </button>
                 <button class="side-tab-left" data-left-pane="states" id="scene-tab-states"
                   title="Diagrama de estados: la escena necesita una electroválvula con cilindro"
                   aria-label="Diagrama de estados" aria-pressed="false" disabled>
@@ -258,7 +325,8 @@
                 </button>
               </nav>
               <aside class="scene-left" id="scene-left">
-                <section class="left-pane" id="state-diag-pane" data-left-pane="states"></section>
+                <section class="left-pane tree-pane" id="scene-tree-pane" data-left-pane="tree" hidden></section>
+                <section class="left-pane plant-left-pane" id="state-diag-pane" data-left-pane="states"></section>
                 <section class="left-pane theory-pane theory-body" id="theory-pane" data-left-pane="teoria" hidden></section>
                 <section class="left-pane ld-side-pane" id="ld-side-pane" data-left-pane="ladder" hidden></section>
               </aside>
@@ -287,8 +355,15 @@
                 <!-- Esquema normalizado IEC (iec.js): reemplaza al lienzo mientras se mira. -->
                 <div id="iec-view" class="iec-view" hidden>
                   <svg id="iec-svg" xmlns="http://www.w3.org/2000/svg" aria-label="Esquema normalizado IEC" preserveAspectRatio="xMidYMid meet"></svg>
+                  <div id="iec-doc" class="iec-doc" hidden></div>
                   <div class="iec-tools"><button id="iec-fit" class="icon" title="Ajustar: ver la hoja completa" aria-label="Ajustar">⤢</button>
+                    <div class="iec-doc-tabs iec-doc-tabs-inline" id="iec-doc-tabs" role="tablist" aria-label="Documentación del PLC">
+                      <button class="seg active" type="button" data-folio-doc="">Planos IEC</button>
+                      <button class="seg" type="button" data-folio-doc="pinout">Pinout PLC</button>
+                      <button class="seg" type="button" data-folio-doc="datasheet">Ficha técnica PLC</button>
+                    </div>
                     <div class="iec-sheets" id="iec-sheets" role="tablist" aria-label="Hojas"></div>
+                    <span class="iec-doc-hint" id="iec-doc-hint" hidden>Rueda: desplazar · Ctrl + rueda: zoom</span>
                     <span class="iec-legend"><i class="on"></i>con tensión</span>
                     <span class="iec-export"><select id="iec-colors" title="Color de los conductores" aria-label="Color de los conductores"><option value="iec" selected>Colores IEC 60204-1</option><option value="mono">Negro</option></select><select id="iec-size" title="Tamaño de hoja" aria-label="Tamaño de hoja"><option value="A4" selected>A4</option><option value="A3">A3</option></select><button id="iec-pdf" title="Exportar todas las hojas a PDF (apaisado, sin el estado de la simulación)">⇩ PDF</button></span></div>
                   <div class="iec-empty" id="iec-empty" hidden></div>
@@ -617,7 +692,10 @@
     <script src="scene-symbols.js"></script>
     <script src="../lib/cylinder-sensors.cjs"></script>
     <script src="../lib/scene-arrange.cjs"></script>
+    <script src="lab-kits.js"></script>
     <script src="scene.js"></script>
+    <script src="component-icons.js"></script>
+    <script src="component-tree.js"></script>
     <script src="pneumatic.js"></script>
     <script src="iec.js"></script>
     <script src="diagnostico.js"></script>

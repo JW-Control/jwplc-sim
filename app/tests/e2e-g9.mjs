@@ -18,6 +18,8 @@ import { _electron as electron } from "playwright";
 
 const APP = resolve(import.meta.dirname, "..");
 const ROOT = resolve(APP, "..");
+// Retos de la librería, según su catálogo.
+const RETOS = JSON.parse(readFileSync(join(ROOT, "JWPLC_Aprende", "catalogo.json"), "utf8")).retos.length;
 const OUT = join(ROOT, "build", "gates", "g9");
 mkdirSync(OUT, { recursive: true });
 const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
@@ -50,7 +52,7 @@ const grade = async () => {
 try {
   // ---- EX_LIST
   const opts = await until(() => win.evaluate(() => window.jwsimTest.exercises().map((e) => e.id)), 10000);
-  criteria.EX_LIST = { ok: opts?.length === 10, exercises: opts };
+  criteria.EX_LIST = { ok: opts?.length === RETOS, exercises: opts };
   log(`EX_LIST ${JSON.stringify(criteria.EX_LIST)}`);
 
   // ---- EX_OPEN

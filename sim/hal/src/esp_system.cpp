@@ -11,11 +11,13 @@
 #include "esp_err.h"
 #include "esp_idf_version.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_netif_ip_addr.h"
 #include "esp_partition.h"
 #include "esp_random.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
+#include "esp_mac.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "jwsim/devices.h"
@@ -193,4 +195,20 @@ esp_err_t esp_partition_erase_range(const esp_partition_t *, size_t, size_t) { r
 extern "C" void jwsim_get_mac(uint8_t mac[6]) {
   static const uint8_t kMac[6] = {0x24, 0x0A, 0xC4, 0x4A, 0x57, 0x01};
   for (int i = 0; i < 6; ++i) mac[i] = kMac[i];
+}
+
+// esp_mac.h: MAC de fábrica y las derivadas como en ESP-IDF (STA = base,
+// AP = +1, BT = +2, ETH = +3 en el último byte).
+extern "C" esp_err_t esp_efuse_mac_get_default(uint8_t *mac) {
+  if (!mac) return ESP_ERR_INVALID_ARG;
+  jwsim_get_mac(mac);
+  return ESP_OK;
+}
+
+extern "C" esp_err_t esp_read_mac(uint8_t *mac, esp_mac_type_t type) {
+  if (!mac) return ESP_ERR_INVALID_ARG;
+  jwsim_get_mac(mac);
+  const int off = type == ESP_MAC_WIFI_SOFTAP ? 1 : type == ESP_MAC_BT ? 2 : type == ESP_MAC_ETH ? 3 : 0;
+  mac[5] = static_cast<uint8_t>(mac[5] + off);
+  return ESP_OK;
 }

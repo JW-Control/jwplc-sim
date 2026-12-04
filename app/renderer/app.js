@@ -693,6 +693,8 @@ function loadSketch(sketch) {
   $("build-log").textContent = "";
   $("sb-sketch").textContent = sketch.dir;
   document.title = `${sketch.name} — JWPLC Sim`;
+  window.JwsimScene?.markSaved?.();
+  updateDirtyUi();
   api.watch(sketch.dir);
 }
 
@@ -904,6 +906,7 @@ function renderTabs() {
     }
     tabs.appendChild(t);
   }
+  updateDirtyUi();
   if (!mainFileName()) return;
   if (state.naming) {
     tabs.appendChild(state.naming);
@@ -1727,11 +1730,14 @@ function applyProject(res, { keepSketch = false, preserveView = false } = {}) {
   state.pendingInputs = scene.inputs ?? null;
   for (const [signal, v] of Object.entries(state.pendingInputs ?? {})) renderSignal(signal, !!v);
   window.JwsimScene?.load(scene, { preserveView });
+  // Laboratorio virtual: se cablea en 3D; el esquema se lee en IEC.
+  if (scene.plant3d?.lab?.kind && !preserveView) window.JwsimTabs?.setSchem?.("iec");
   window.updateIoDescriptions?.();
   window.JwsimDiag?.onProject?.();
   api.watchProject?.(res.file);
   showProjectStatus();
   showExercise(res.file);
+  updateDirtyUi();
   if (res.migratedFrom !== null) {
     consoleWrite(`[jwsim] proyecto migrado de la versión ${res.migratedFrom} a la 1; se guardará como v1\n`, "sys");
   }
@@ -1739,11 +1745,13 @@ function applyProject(res, { keepSketch = false, preserveView = false } = {}) {
 
 async function openProject() {
   try {
-    applyProject(await api.openProject());
+    const res = await api.openProject();
+    if (res && (await guardUnsaved("abrir otro proyecto"))) applyProject(res);
   } catch (err) {
     consoleWrite(`[jwsim] ${err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "")}\n`, "fatal");
   }
 }
+window.openProject = openProject;
 
 // Botón «Simular» del OpenPLC Editor (G6 SIMULATE_BUTTON). Si ese proyecto ya
 // está abierto no se recarga: lo que se guardó ya llegó por el vigilante de
@@ -1752,8 +1760,7 @@ async function openFromEditor(target) {
   try {
     const sketch = await api.openPlcProject(target);
     if (state.sketch?.dir === sketch.dir) return;
-    const dirty = [...state.models].some(([name, model]) => model.getValue() !== state.saved.get(name));
-    if (dirty && !confirm(`Hay cambios sin guardar en ${state.sketch.name}. ¿Abrir ${sketch.name} y descartarlos?`)) return;
+    if (!(await guardUnsaved(`abrir ${sketch.name}`))) return;
     loadSketch(sketch);
   } catch (err) {
     consoleWrite(`[jwsim] ${err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "")}
@@ -1779,6 +1786,128 @@ async function saveProjectFile() {
   showProjectStatus();
   consoleWrite(`[jwsim] proyecto guardado: ${res.file}\n`, "sys");
 }
+
+// ------------------------------------------------------- cambios sin guardar
+// Qué hay sin guardar: archivos del sketch (código y notas) y la escena (esquema y planta 3D).
+function dirtyInfo() {
+  const files = [...state.models].filter(([name, m]) => m.getValue() !== state.saved.get(name)).map(([name]) => name);
+  const scene = !!window.JwsimScene?.isDirty?.();
+  return { files, scene, any: files.length > 0 || scene };
+}
+
+// Marca el trabajo sin guardar: ● en el título de la ventana y el botón Guardar resaltado.
+function updateDirtyUi() {
+  if (!state.sketch) return;
+  const d = dirtyInfo();
+  document.title = `${d.any ? "● " : ""}${state.sketch.name} — JWPLC Sim`;
+  const btn = $("btn-save");
+  if (!btn) return;
+  btn.classList.toggle("dirty", d.any);
+  const que = [d.files.length ? `código (${d.files.join(", ")})` : "", d.scene ? "escena" : ""].filter(Boolean).join(" y ");
+  btn.title = d.any ? `Guardar (Ctrl+S): hay cambios sin guardar en ${que}` : "Guardar (Ctrl+S)";
+}
+window.addEventListener("jwsim:scenedirty", updateDirtyUi);
+
+// Guardar (Ctrl+S): el sketch y, si hay un .jwsim abierto o cambios en la escena, también en el .jwsim.
+async function saveCurrent() {
+  if (state.project?.file || window.JwsimScene?.isDirty?.()) return saveProjectFile();
+  return saveSketch();
+}
+
+// Diálogo propio con el estilo de la app (Guardar / No guardar / Cancelar).
+let unsavedModalPromise = null;
+function askUnsavedModal({ nombre, items, accion }) {
+  if (unsavedModalPromise) return unsavedModalPromise;
+  unsavedModalPromise = new Promise((resolve) => {
+    const prevFocus = document.activeElement;
+    const ov = document.createElement("div");
+    ov.id = "unsaved-modal";
+    ov.className = "unsaved";
+    ov.setAttribute("role", "dialog");
+    ov.setAttribute("aria-modal", "true");
+    ov.setAttribute("aria-labelledby", "unsaved-title");
+    const chips = items.map((it) => `<li>${esc(it)}</li>`).join("");
+    ov.innerHTML =
+      `<div class="unsaved-card">` +
+      `<header class="unsaved-head">` +
+      `<img class="app-logo" src="../icon/icon.svg" alt="" width="20" height="20"/>` +
+      `<b>Cambios sin guardar</b>` +
+      `<button type="button" class="icon" data-ans="cancel" title="Cancelar (Esc)" aria-label="Cancelar">✕</button>` +
+      `</header>` +
+      `<div class="unsaved-body">` +
+      `<div class="unsaved-ico" aria-hidden="true">` +
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+      `<path d="M12 3L2.5 19.5h19L12 3z"/><path d="M12 9.5v4.5"/><circle cx="12" cy="16.8" r="0.7" fill="currentColor" stroke="none"/>` +
+      `</svg>` +
+      `</div>` +
+      `<div class="unsaved-copy">` +
+      `<h3 id="unsaved-title">¿Guardar los cambios de «${esc(nombre)}»?</h3>` +
+      `<ul class="unsaved-list">${chips}</ul>` +
+      `<p class="unsaved-note">Si no los guarda, se perderán al ${esc(accion)}.</p>` +
+      `</div>` +
+      `</div>` +
+      `<footer class="unsaved-foot">` +
+      `<button type="button" class="ghost" data-ans="cancel">Cancelar</button>` +
+      `<button type="button" class="unsaved-discard" data-ans="discard">No guardar</button>` +
+      `<button type="button" class="primary" data-ans="save">Guardar</button>` +
+      `</footer>` +
+      `</div>`;
+    const finish = (ans) => {
+      document.removeEventListener("keydown", onKey, true);
+      ov.remove();
+      unsavedModalPromise = null;
+      if (prevFocus?.isConnected) prevFocus.focus?.();
+      resolve(ans);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        finish("cancel");
+      }
+    };
+    ov.addEventListener("pointerdown", (e) => {
+      if (e.target === ov) finish("cancel");
+    });
+    ov.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-ans]");
+      if (btn) finish(btn.dataset.ans);
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(ov);
+    ov.querySelector('[data-ans="save"]')?.focus();
+  });
+  return unsavedModalPromise;
+}
+
+// Antes de reemplazar o cerrar lo que está abierto: si hay cambios sin guardar pregunta
+// Guardar / No guardar / Cancelar. Devuelve true si se puede seguir (guardó o descartó).
+// `accion` completa «…se perderán al <accion>».
+let askBeforeLosing = null;
+async function guardUnsaved(accion) {
+  const d = dirtyInfo();
+  if (!d.any) return true;
+  askBeforeLosing ??= !!(await api.unsavedPrompt?.().catch(() => false));
+  if (!askBeforeLosing) return true;
+  const items = [
+    ...d.files,
+    ...(d.scene ? ["Escena (esquema eléctrico y planta 3D)"] : []),
+  ];
+  const nombre = state.project?.project?.name ?? state.sketch?.name ?? "el proyecto";
+  const r = await askUnsavedModal({ nombre, items, accion });
+  if (r === "discard") return true;
+  if (r !== "save") return false;
+  try {
+    // La escena solo se guarda en un .jwsim (pide dónde si todavía no existe).
+    if (d.scene || state.project?.file) await saveProjectFile();
+    else await saveSketch();
+  } catch (err) {
+    consoleWrite(`[jwsim] no se pudo guardar: ${cleanError(err)}\n`, "fatal");
+    return false;
+  }
+  return !dirtyInfo().any;
+}
+window.guardUnsaved = guardUnsaved;
 
 function onExternalProjectChange({ file, res }) {
   if (!state.project?.file || !res) return;
@@ -2771,6 +2900,7 @@ function fillAfter(el, r, lead = "") {
 }
 
 window.openLessonById = async (id, lang) => {
+  if (!(await guardUnsaved("abrir la lección"))) return;
   try {
     applyProject(await api.openLesson(id, lang));
   } catch (err) {
@@ -2779,6 +2909,7 @@ window.openLessonById = async (id, lang) => {
 };
 
 window.openExerciseById = async (id) => {
+  if (!(await guardUnsaved("abrir el ejercicio"))) return;
   try {
     applyProject(await api.openExercise(id));
   } catch (err) {
@@ -2787,7 +2918,23 @@ window.openExerciseById = async (id) => {
   }
 };
 
+window.openLabById = async (id) => {
+  if (!(await guardUnsaved("abrir el laboratorio"))) return;
+  try {
+    const res = await api.openLab(id);
+    applyProject(res);
+    if (res?.guide) consoleWrite(`${res.guide.trim()}
+`, "sys");
+    // Se arma en la Planta 3D: se abre ahí.
+    window.JwsimTabs?.select?.("plant");
+  } catch (err) {
+    consoleWrite(`[jwsim] ${cleanError(err)}
+`, "fatal");
+  }
+};
+
 window.openArchById = async (id) => {
+  if (!(await guardUnsaved("abrir la arquitectura"))) return;
   try {
     const res = await api.openArch(id);
     applyProject(res);
@@ -2980,15 +3127,20 @@ const SIDE_KEY = "jwsim.scenePane";
 const SIDE_W_KEY = "jwsim.sceneSideW";
 const LEFT_KEY = "jwsim.sceneLeftPane";
 const LEFT_W_KEY = "jwsim.sceneLeftW";
+const PLANT_LEFT_KEY = "jwsim.plantLeftPane";
+const PLANT_LEFT_W_TREE_KEY = "jwsim.plantTreeW";
+const PLANT_LEFT_W_STATES_KEY = "jwsim.plantStatesW";
+const PLANT_RIGHT_W_KEY = "jwsim.plantRightW";
 const SCENE_MIN_STAGE = 260;
 const SCENE_LEFT_DEF = 440;
-const SCENE_LEFT_MIN = 260;
+const SCENE_TREE_DEF = 270;
+const SCENE_LEFT_MIN = 220;
 const SCENE_LEFT_MAX = 680;
 const SCENE_SIDE_MIN = 240;
 const SCENE_SIDE_MAX = 560;
-// Paneles izquierdos disponibles: el diagrama de estados (escena con
-// cilindros) y la teoría de la lección abierta.
-const leftAvail = { states: false, teoria: false, ladder: false };
+// Paneles izquierdos disponibles: árbol de componentes (siempre), diagrama de
+// estados (escena con cilindros), Ladder en vivo y teoría de la lección abierta.
+const leftAvail = { tree: true, states: false, teoria: false, ladder: false };
 const liveSideW = { left: null, right: null };
 
 function scenePaneWidth(side, fallback) {
@@ -3005,8 +3157,9 @@ function clampSideWidths() {
   const rails = 72 + (leftOpen ? 5 : 0) + (sideOpen ? 5 : 0);
   const avail = total > 0 ? Math.max(0, total - rails - SCENE_MIN_STAGE) : 1200;
 
+  const leftDef = main.dataset.leftPane === "tree" ? SCENE_TREE_DEF : SCENE_LEFT_DEF;
   const sideDef = main.dataset.pane === "reto" ? 380 : 340;
-  let lw = leftOpen ? Math.max(SCENE_LEFT_MIN, Math.min(SCENE_LEFT_MAX, scenePaneWidth("left", SCENE_LEFT_DEF))) : 0;
+  let lw = leftOpen ? Math.max(SCENE_LEFT_MIN, Math.min(SCENE_LEFT_MAX, scenePaneWidth("left", leftDef))) : 0;
   let rw = sideOpen ? Math.max(SCENE_SIDE_MIN, Math.min(SCENE_SIDE_MAX, scenePaneWidth("right", sideDef))) : 0;
 
   if (total > 0 && lw + rw > avail) {
@@ -3104,18 +3257,22 @@ function setLeftPane(pane, save = true) {
   const main = document.querySelector(".scene-main");
   const open = pane && leftAvail[pane] ? pane : null;
   main.classList.toggle("left-collapsed", !open);
-  for (const t of document.querySelectorAll(".side-tab-left")) {
+  for (const t of document.querySelectorAll("#scene-left-bar .side-tab-left")) {
     const on = t.dataset.leftPane === open;
     t.classList.toggle("active", on);
     t.setAttribute("aria-pressed", String(on));
   }
-  for (const p of document.querySelectorAll(".left-pane")) p.hidden = p.dataset.leftPane !== open;
+  for (const p of document.querySelectorAll("#scene-left .left-pane")) p.hidden = p.dataset.leftPane !== open;
   main.dataset.leftPane = open ?? "";
   // Media pantalla: los paneles flotan sobre el lienzo, solo uno a la vez.
   if (open && NARROW.matches && !main.classList.contains("side-collapsed")) setScenePane(null, false);
   if (save) storeSet(LEFT_KEY, pane || "none");
   clampSideWidths();
-  window.JwsimStateDiag?.setVisible?.(open === "states");
+  if (document.body.dataset.tab !== "plant") {
+    window.JwsimStateDiag?.setVisible?.(document.body.dataset.tab === "schematic" && open === "states");
+    window.JwsimStateDiag?.resize?.();
+  }
+  if (open === "tree") window.JwsimComponentTree?.refresh?.();
 }
 function setLeftAvailability(hasPneu) {
   leftAvail.states = !!hasPneu;
@@ -3126,26 +3283,44 @@ function setLeftAvailability(hasPneu) {
       ? "Diagrama de estados en vivo (FluidSIM): cilindros, bobinas, sensores y presión"
       : "Diagrama de estados: la escena necesita una electroválvula con cilindro";
   }
+  window.JwsimPlantPane?.setStatesAvailable?.(leftAvail.states);
   const saved = storeGet(LEFT_KEY);
   // Con una lección abierta manda la teoría.
   if (leftAvail.teoria) return;
-  setLeftPane(leftAvail.states && saved === "states" ? "states" : null, false);
+  const pick =
+    saved === "none"
+      ? null
+      : saved === "states" && leftAvail.states
+        ? "states"
+        : saved === "ladder" && leftAvail.ladder
+          ? "ladder"
+          : !NARROW.matches
+            ? "tree"
+            : null;
+  setLeftPane(pick, false);
 }
 function setScenePane(pane, save = true) {
   const main = document.querySelector(".scene-main");
   main.classList.toggle("side-collapsed", !pane);
-  for (const t of document.querySelectorAll(".side-tab")) {
+  for (const t of document.querySelectorAll("#scene-view .side-tab")) {
     const on = t.dataset.pane === pane;
     t.classList.toggle("active", on);
     t.setAttribute("aria-pressed", String(on));
   }
-  for (const p of document.querySelectorAll(".side-pane")) p.hidden = p.dataset.pane !== pane;
+  for (const p of document.querySelectorAll("#scene-side .side-pane")) p.hidden = p.dataset.pane !== pane;
   main.dataset.pane = pane ?? "";
   if (pane && NARROW.matches && !main.classList.contains("left-collapsed")) setLeftPane(null, false);
   if (save) storeSet(SIDE_KEY, pane || "none");
   clampSideWidths();
   if (pane === "add") $("scene-add-filter").focus();
 }
+// Al pasar a media pantalla (p. ej. la ventana a la mitad del monitor) con
+// los dos paneles del esquema abiertos, queda uno solo: en angosto flotan
+// sobre el lienzo y juntos lo tapaban entero.
+NARROW.addEventListener("change", () => {
+  const main = document.querySelector(".scene-main");
+  if (NARROW.matches && main && !main.classList.contains("left-collapsed") && !main.classList.contains("side-collapsed")) setScenePane(null, false);
+});
 function wireSceneSide() {
   const saved = storeGet(SIDE_KEY);
   setScenePane(NARROW.matches || saved === "none" ? null : saved === "add" ? "add" : "props", false);
@@ -3166,9 +3341,9 @@ function wireSceneSide() {
     if (!["program", "schematic"].includes(mainTab())) window.JwsimTabs?.select("program");
     setProgReto(true);
   };
-  for (const t of document.querySelectorAll(".side-tab"))
+  for (const t of document.querySelectorAll("#scene-view .side-tab"))
     t.addEventListener("click", () => setScenePane(document.querySelector(".scene-main").dataset.pane === t.dataset.pane ? null : t.dataset.pane));
-  for (const t of document.querySelectorAll(".side-tab-left"))
+  for (const t of document.querySelectorAll("#scene-left-bar .side-tab-left"))
     t.addEventListener("click", () => {
       if (t.disabled) return;
       setLeftPane(document.querySelector(".scene-main").dataset.leftPane === t.dataset.leftPane ? null : t.dataset.leftPane, true);
@@ -3177,13 +3352,14 @@ function wireSceneSide() {
   // Con el reto abierto no se cambia: el alumno opera la escena mirando los objetivos.
   window.JwsimScenePane = {
     showProps: () => !["", "reto"].includes(document.querySelector(".scene-main").dataset.pane ?? "") && setScenePane("props", false),
+    openProps: () => setScenePane("props", true),
     setLeftAvailability,
     setLeftPane,
     setTheoryAvailable(on) {
       leftAvail.teoria = !!on;
       $("scene-tab-teoria").hidden = !on;
       if (on && !NARROW.matches) setLeftPane("teoria", false);
-      else if (document.querySelector(".scene-main").dataset.leftPane === "teoria") setLeftPane(null, false);
+      else if (document.querySelector(".scene-main").dataset.leftPane === "teoria") setLeftPane("tree", false);
     },
     // Ladder en vivo (ladder-edit.js): la pestaña aparece con un programa
     // Ladder; se reabre si quedó abierta y no manda la teoría.
@@ -3193,10 +3369,211 @@ function wireSceneSide() {
       leftAvail.ladder = on;
       $("scene-tab-ladder").hidden = !on;
       const cur = document.querySelector(".scene-main").dataset.leftPane;
-      if (on && !cur && storeGet(LEFT_KEY) === "ladder" && !NARROW.matches) setLeftPane("ladder", false);
-      else if (!on && cur === "ladder") setLeftPane(null, false);
+      if (on && (!cur || cur === "tree") && storeGet(LEFT_KEY) === "ladder" && !NARROW.matches) setLeftPane("ladder", false);
+      else if (!on && cur === "ladder") setLeftPane(NARROW.matches ? null : "tree", false);
     },
     isLeftOpen: () => !document.querySelector(".scene-main")?.classList.contains("left-collapsed"),
+  };
+  wirePlantSide();
+}
+
+function wirePlantSide() {
+  const row = $("plant-row");
+  if (!row) return;
+  let leftPane = null;
+  let rightPane = null;
+  let ladderAvail = false;
+  let statesAvail = false;
+
+  const applyLeftWidth = (pane) => {
+    if (!pane) {
+      row.style.removeProperty("--plant-left-w");
+      return;
+    }
+    if (pane === "ladder") {
+      const w = Number(storeGet("jwsim.ldSideW"));
+      row.style.setProperty("--plant-left-w", `${w > 0 ? w : 460}px`);
+    } else if (pane === "states") {
+      const w = Number(storeGet(PLANT_LEFT_W_STATES_KEY));
+      row.style.setProperty("--plant-left-w", `${w > 0 ? w : SCENE_LEFT_DEF}px`);
+    } else {
+      const w = Number(storeGet(PLANT_LEFT_W_TREE_KEY));
+      row.style.setProperty("--plant-left-w", `${w > 0 ? w : SCENE_TREE_DEF}px`);
+    }
+  };
+  const syncRightWidth = () => {
+    const w = Number(storeGet(PLANT_RIGHT_W_KEY));
+    if (w > 0) row.style.setProperty("--plant-right-w", `${w}px`);
+    else row.style.removeProperty("--plant-right-w");
+  };
+
+  const syncStateDiagHost = () => {
+    const sdEl = $("state-diag-pane");
+    if (!sdEl) return;
+    const inPlant = document.body.dataset.tab === "plant";
+    if (inPlant) {
+      const plantLeft = $("plant-left");
+      const grip = $("plant-left-grip");
+      if (plantLeft && sdEl.parentElement !== plantLeft) plantLeft.insertBefore(sdEl, grip ?? null);
+      const show = statesAvail && leftPane === "states";
+      sdEl.hidden = !show;
+      window.JwsimStateDiag?.setVisible?.(show);
+      if (show) window.JwsimStateDiag?.resize?.();
+    } else {
+      const sceneLeft = $("scene-left");
+      const theory = $("theory-pane");
+      if (sceneLeft && sdEl.parentElement !== sceneLeft) sceneLeft.insertBefore(sdEl, theory ?? null);
+      const scenePane = document.querySelector(".scene-main")?.dataset.leftPane;
+      const show = scenePane === "states";
+      sdEl.hidden = !show;
+      window.JwsimStateDiag?.setVisible?.(document.body.dataset.tab === "schematic" && show);
+      if (show) window.JwsimStateDiag?.resize?.();
+    }
+  };
+
+  const setPlantLeft = (pane, save = true) => {
+    const open = pane === "ladder" ? (ladderAvail ? "ladder" : null) : pane === "states" ? (statesAvail ? "states" : null) : pane === "tree" ? "tree" : null;
+    leftPane = open;
+    const nextAttr = open ?? "";
+    row.classList.toggle("left-open", !!open);
+    if (row.dataset.leftPane !== nextAttr) row.dataset.leftPane = nextAttr;
+    const treeBtn = $("plant-tab-tree");
+    const statesBtn = $("plant-tab-states");
+    const ldBtn = $("plant-tab-ladder");
+    if (treeBtn) {
+      treeBtn.classList.toggle("active", open === "tree");
+      treeBtn.setAttribute("aria-pressed", String(open === "tree"));
+    }
+    if (statesBtn) {
+      statesBtn.classList.toggle("active", open === "states");
+      statesBtn.setAttribute("aria-pressed", String(open === "states"));
+    }
+    if (ldBtn) {
+      ldBtn.classList.toggle("active", open === "ladder");
+      ldBtn.setAttribute("aria-pressed", String(open === "ladder"));
+    }
+    const treePane = $("plant-tree-pane");
+    if (treePane) treePane.hidden = open !== "tree";
+    const ldEl = $("ld-side");
+    if (ldEl && ldEl.parentElement === $("plant-left")) ldEl.hidden = open !== "ladder";
+    applyLeftWidth(open);
+    if (save) storeSet(PLANT_LEFT_KEY, open || "none");
+    if (open === "tree") window.JwsimComponentTree?.refresh?.();
+    window.JwsimPlcDiagram?.syncPlantLeft?.();
+    syncStateDiagHost();
+  };
+
+  const setPlantRight = (pane) => {
+    const prev = rightPane;
+    const next = pane === "diag" || pane === "armar" ? pane : null;
+    if (prev === next) return;
+    rightPane = next;
+    row.classList.toggle("right-open", !!next);
+    row.dataset.rightPane = next ?? "";
+    if (prev === "diag" && next !== "diag") window.JwsimDiag?.show3d?.(false);
+    if (prev === "armar" && next !== "armar") window.Jwsim3D?.armar?.(false);
+    const diagBtn = $("view3d-diag-btn");
+    const armarBtn = $("view3d-armar");
+    const diagPane = $("view3d-diag");
+    const buildPane = $("view3d-build");
+    diagBtn?.classList.toggle("active", next === "diag");
+    diagBtn?.classList.toggle("on", next === "diag");
+    diagBtn?.setAttribute("aria-pressed", String(next === "diag"));
+    armarBtn?.classList.toggle("active", next === "armar");
+    armarBtn?.classList.toggle("on", next === "armar");
+    armarBtn?.setAttribute("aria-pressed", String(next === "armar"));
+    if (diagPane) diagPane.hidden = next !== "diag";
+    if (buildPane) buildPane.hidden = next !== "armar";
+    syncRightWidth();
+  };
+
+  $("plant-tab-tree")?.addEventListener("click", () => {
+    setPlantLeft(leftPane === "tree" ? null : "tree", true);
+  });
+  $("plant-tab-states")?.addEventListener("click", () => {
+    if (!statesAvail) return;
+    setPlantLeft(leftPane === "states" ? null : "states", true);
+  });
+  new MutationObserver(() => syncStateDiagHost()).observe(document.body, { attributes: true, attributeFilter: ["data-tab"] });
+
+  // Divisor derecho del panel de Planta 3D.
+  const rgrip = $("plant-side-grip");
+  if (rgrip) {
+    rgrip.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const x0 = ev.clientX;
+      const w0 = $("plant-side")?.getBoundingClientRect().width || 340;
+      rgrip.setPointerCapture(ev.pointerId);
+      rgrip.classList.add("dragging");
+      document.body.classList.add("resizing");
+      const move = (e) => row.style.setProperty("--plant-right-w", `${Math.max(240, Math.min(row.clientWidth - 260, w0 + x0 - e.clientX))}px`);
+      const up = () => {
+        rgrip.removeEventListener("pointermove", move);
+        rgrip.classList.remove("dragging");
+        document.body.classList.remove("resizing");
+        const w = Math.round($("plant-side")?.getBoundingClientRect().width || 340);
+        storeSet(PLANT_RIGHT_W_KEY, String(w));
+      };
+      rgrip.addEventListener("pointermove", move);
+      rgrip.addEventListener("pointerup", up, { once: true });
+      rgrip.addEventListener("pointercancel", up, { once: true });
+    });
+    rgrip.addEventListener("dblclick", () => {
+      try {
+        localStorage.removeItem(PLANT_RIGHT_W_KEY);
+      } catch {}
+      syncRightWidth();
+    });
+  }
+
+  const savedLeft = storeGet(PLANT_LEFT_KEY);
+  setPlantLeft(savedLeft === "none" || NARROW.matches ? null : "tree", false);
+
+  window.JwsimPlantPane = {
+    setLeftPane: setPlantLeft,
+    setRightPane: setPlantRight,
+    leftPane: () => leftPane,
+    rightPane: () => rightPane,
+    setLadderAvailable(on) {
+      on = !!on;
+      if (ladderAvail === on) return;
+      ladderAvail = on;
+      const btn = $("plant-tab-ladder");
+      if (btn) btn.hidden = !ladderAvail;
+      if (ladderAvail && storeGet(PLANT_LEFT_KEY) === "ladder" && !NARROW.matches) setPlantLeft("ladder", false);
+      else if (!ladderAvail && leftPane === "ladder") setPlantLeft(storeGet(PLANT_LEFT_KEY) === "none" || NARROW.matches ? null : "tree", false);
+    },
+    setStatesAvailable(on) {
+      statesAvail = !!on;
+      const btn = $("plant-tab-states");
+      if (btn) {
+        btn.disabled = !statesAvail;
+        btn.title = statesAvail
+          ? "Diagrama de estados en vivo (FluidSIM): cilindros, bobinas, sensores y presión"
+          : "Diagrama de estados: la escena necesita una electroválvula con cilindro";
+      }
+      if (statesAvail && storeGet(PLANT_LEFT_KEY) === "states" && !NARROW.matches) setPlantLeft("states", false);
+      else if (!statesAvail && leftPane === "states") setPlantLeft(storeGet(PLANT_LEFT_KEY) === "none" || NARROW.matches ? null : "tree", false);
+      else syncStateDiagHost();
+    },
+    saveLeftWidth(w) {
+      if (leftPane === "tree") storeSet(PLANT_LEFT_W_TREE_KEY, String(w));
+      else if (leftPane === "states") storeSet(PLANT_LEFT_W_STATES_KEY, String(w));
+    },
+    resetLeftWidth() {
+      if (leftPane === "tree") {
+        try {
+          localStorage.removeItem(PLANT_LEFT_W_TREE_KEY);
+        } catch {}
+      } else if (leftPane === "states") {
+        try {
+          localStorage.removeItem(PLANT_LEFT_W_STATES_KEY);
+        } catch {}
+      }
+      applyLeftWidth(leftPane);
+      window.JwsimStateDiag?.resize?.();
+    },
   };
 }
 
@@ -3302,7 +3679,7 @@ function wireUi() {
   wireReadSize();
   wireProgReto();
   wireMandos();
-  $("btn-save").addEventListener("click", saveSketch);
+  $("btn-save").addEventListener("click", saveCurrent);
   $("btn-grade").addEventListener("click", gradeExercise);
   $("btn-run").addEventListener("click", buildAndRun);
   $("btn-pause").addEventListener("click", togglePause);
@@ -3415,6 +3792,7 @@ function wireUi() {
   });
   $("mi-open-test").addEventListener("click", async () => {
     const { pruebaDir } = await api.equipoInfo();
+    if (!(await guardUnsaved("abrir la prueba de recepción"))) return;
     loadSketch(await api.openExample(pruebaDir));
     $("mi-note").textContent = "Prueba de recepción abierta. Ahora pulse «Subir al JWPLC».";
   });
@@ -3514,14 +3892,30 @@ function wireUi() {
       }
     }
   });
+  // Cerrar la ventana (✕ o Archivo ▸ Salir): el proceso principal la retiene y pregunta aquí.
+  let closing = false;
+  api.onCloseRequest?.(async () => {
+    if (closing) return;
+    closing = true;
+    try {
+      if (await guardUnsaved("cerrar el programa")) await api.closeConfirm();
+    } finally {
+      closing = false;
+    }
+  });
   api.onMenu(async (cmd) => {
     if (typeof cmd !== "string") return;
-    if (cmd === "new") loadSketch(await api.newSketch());
-    else if (cmd === "open") {
+    if (cmd === "new") {
+      if (await guardUnsaved("crear un sketch nuevo")) {
+        loadSketch(await api.newSketch());
+        window.JwsimScene?.load?.({});
+      }
+    } else if (cmd === "open") {
       const s = await api.openDialog();
-      if (s) loadSketch(s);
-    } else if (cmd.startsWith("example:")) loadSketch(await api.openExample(cmd.slice(8)));
-    else if (cmd === "save") saveSketch();
+      if (s && (await guardUnsaved("abrir otro código"))) loadSketch(s);
+    } else if (cmd.startsWith("example:")) {
+      if (await guardUnsaved("abrir el ejemplo")) loadSketch(await api.openExample(cmd.slice(8)));
+    } else if (cmd === "save") saveCurrent();
     else if (cmd === "miJwplc") miJwplc(true);
     else if (cmd === "newFile") promptNewFile();
     else if (cmd === "importFiles") importSketchFiles();
@@ -4005,6 +4399,7 @@ window.jwsimTest = {
   exercises: () => state.exercises ?? [],
   archs: () => state.archs ?? [],
   pickArch: (id) => window.openArchById(id),
+  pickLab: (id) => window.openLabById(id),
   pickExercise: (id) => window.openExerciseById(id),
   setSource: (text) => state.models.get(state.sketch.name + ".ino")?.setValue(text),
   getSource: () => state.models.get(state.sketch.name + ".ino")?.getValue() ?? "",
@@ -4092,16 +4487,44 @@ async function main() {
   } catch (err) {
     fail("no se pudieron cargar las arquitecturas", err);
   }
-  // Como Arduino IDE: arranca con un sketch nuevo (setup y loop vacíos).
-  try {
-    loadSketch(await api.newSketch());
-  } catch (err) {
-    fail("no se pudo crear el sketch nuevo", err);
-  }
+  let blankPromise = null;
+  window.ensureBlankSketch = async () => {
+    if (state.sketch) return state.sketch;
+    if (!blankPromise) {
+      blankPromise = api
+        .newSketch()
+        .then((sk) => {
+          if (!state.sketch) loadSketch(sk);
+          return sk;
+        })
+        .finally(() => {
+          blankPromise = null;
+        });
+    }
+    return blankPromise;
+  };
   const target = await api.takeOpenTarget();
-  if (target) await openFromEditor(target);
-  // Pantalla «Proyectos» (start.js), salvo si el OpenPLC Editor pidió un proyecto.
-  window.JwsimStart?.onReady({ openedFromEditor: !!target });
+  let startShown = false;
+  if (target) {
+    try {
+      await openFromEditor(target);
+    } catch (err) {
+      fail("no se pudo abrir el proyecto indicado", err);
+    }
+  } else {
+    // Pantalla «Proyectos» (start.js): si se muestra, evita crear en disco una
+    // carpeta sketch_AAAAMMDD vacía hasta que el usuario cierre Inicio en blanco.
+    startShown = !!(await window.JwsimStart?.onReady({ openedFromEditor: false }));
+  }
+  if (!startShown && !state.sketch) {
+    // Como Arduino IDE: arranca con un sketch nuevo (setup y loop vacíos).
+    try {
+      await window.ensureBlankSketch();
+    } catch (err) {
+      fail("no se pudo crear el sketch nuevo", err);
+    }
+  }
+  if (target) await window.JwsimStart?.onReady({ openedFromEditor: true });
 }
 
 main();

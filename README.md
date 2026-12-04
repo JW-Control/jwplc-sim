@@ -6,19 +6,32 @@ el PC contra un HAL nativo del Arduino core ESP32, con un motor de tiempo
 virtual determinista y modelos de periféricos a nivel de registros.
 
 ```text
-Versión: 0.7.0 · package JWPLC 2.1.0-alpha.19 (package.lock) · OpenPLC Editor 4.3.3-jwplc.3 (editor.lock)
+Versión: 0.8.0 · package JWPLC 2.1.0-alpha.20 (package.lock) · OpenPLC Editor 4.3.3-jwplc.5 (editor.lock)
 Estado:  G0–G5 cerrados; G6 (OpenPLC): cadena real, Ladder en vivo, editor Ladder y depurador del editor PASS
 Matriz:  ejemplos del package compilan, corren y pasan su prueba (SIM_REGRESSION en cada publicación)
 ```
 
 ## Descargar (Windows)
 
-**[⬇ JWPLC Sim 0.7.0: instalador y portable](https://github.com/JW-Control/jwplc-sim/releases/latest)**. Traen el
+**[⬇ JWPLC Sim 0.8.0: instalador y portable](https://github.com/JW-Control/jwplc-sim/releases/latest)**. Traen el
 package JWPLC, sus dependencias, el compilador GCC y la caché de compilación, así que no hace falta Node.js ni
 red. No tienen firma de código: si Windows SmartScreen avisa, **Más información → Ejecutar de todas formas**.
 
 Desde 0.6.0 el Sim **se actualiza solo** desde las Releases de GitHub ([docs/ACTUALIZAR.md](docs/ACTUALIZAR.md)).
 La 0.6.0 se instala a mano una vez; las siguientes llegan con el botón **⟳ Actualizar**.
+
+Novedades de 0.8.0 (alpha.20):
+
+- **Robot KUKA KR 60-3 por Ethernet** (arquitectura 05): celda con cinta, cargador con empujador, pallets,
+  detección de colisión y recuperación; el brazo 3D también puede seguir los ejes de un KR C4 real por USB.
+- **Laboratorio virtual**: tablero de mando y banco electroneumático con módulo PLC, relés de 4 contactos,
+  fusibles y bancos neumáticos editables; plantas como bloque con bornera y enfoque de sus equipos.
+- **Transformador de mando y chispero de quemador**, placas externas (modo desarrollador) y modelos ST7920 y
+  MAX31865.
+- **Planta 3D**: diagrama de estados, modo caminar con zoom y vuelo, puerta del tablero con un clic y escala real
+  de la neumática.
+- **Modbus TCP de alpha.20**: ejemplos 01 y 03 con pruebas, y OpenPLC atiende solo su Unit ID (editor 4.3.3-jwplc.5).
+- Nuevo y Abrir separados en la cinta y aviso de cambios sin guardar.
 
 Novedades de 0.7.0 (alpha.19):
 

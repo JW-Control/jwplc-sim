@@ -1,5 +1,5 @@
 {
-  "$comment": "Clasificación de cada fuente de cores/jwcontrol del package para el build nativo. 'compile' = se compila sin cambios; 'replaced' = la API la implementa sim/hal (indicar archivo); 'excluded' = no aplica al JWPLC Basic simulado. Un archivo nuevo del package sin clasificar hace fallar el build (gate RELEASE_TREE_PARITY).",
+  "$comment": "Clasificación de cada fuente de cores/jwcontrol (y de cores/esp32, la placa «ESP32 Board»: se compilan solo las que existen en ese núcleo) del package para el build nativo. 'compile' = se compila sin cambios; 'replaced' = la API la implementa sim/hal (indicar archivo); 'excluded' = no aplica al JWPLC Basic simulado. Un archivo nuevo del package sin clasificar hace fallar el build (gate RELEASE_TREE_PARITY).",
   "compile": [
     "ColorFormat.c",
     "FunctionalInterrupt.cpp",
@@ -20,6 +20,7 @@
     "esp32-hal-periman.c",
     "esp32-hal-timer.c",
     "freertos_stats.cpp",
+    "jwplc-gpio-compat.c",
     "jwplc_peripherals.cpp",
     "libb64/cdecode.c",
     "libb64/cencode.c",

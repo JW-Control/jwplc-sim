@@ -20,7 +20,7 @@ struct NativeDeviceSpec {
 
 // Carga y crea cada dispositivo. Devuelve un mensaje de error vacío si todos
 // cargaron.
-std::string load_native_devices(jwsim::boards::JwplcBasic &board, const std::vector<NativeDeviceSpec> &specs);
+std::string load_native_devices(jwsim::boards::RunnerBoard &board, const std::vector<NativeDeviceSpec> &specs);
 
 } // namespace jwsim::runner
 

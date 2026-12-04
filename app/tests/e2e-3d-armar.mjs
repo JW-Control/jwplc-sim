@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: 2026 JW Control
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Prueba E2E de la Planta 3D armable (modo «Armar», scene3d-armar.js):
-//   PANEL      el botón «Armar» abre el panel de piezas: categorías, buscador
-//              y contador
+//   PANEL      el botón «Armar» abre el panel: lista de lo que hay en planta,
+//              piezas de ambiente para agregar (10), buscador y contador
 //   ALINEADO   en el acomodo automático la huella de cada equipo y del
 //              tablero ya cae en la rejilla de 0,5 m (y en las juntas de la losa)
 //   MOVER      arrastrar un equipo lo mueve sobre la rejilla y queda en su p3
 //   GIRAR      R gira 90° lo seleccionado; Ctrl+Z lo deshace
 //   PIEZA      una pieza de ambiente (baranda) se pone con clic en el panel y
 //              clic en el piso; sus medidas se editan; Supr la quita
-//   EQUIPO     un equipo con E/S puesto desde el panel aparece también en el
-//              esquema (sin cablear)
+//   (Los equipos con E/S se agregan en Esquema eléctrico desde alpha.20:
+//   Armar solo agrega piezas de ambiente.)
 //   REJILLA    la rejilla de 0,25 m queda en la escena y se ve al armar
 //   GUARDAR    lo armado viaja en specForSave y vuelve igual al cargar
 //   SIN_ERRORES ningún error en la consola
@@ -63,16 +63,16 @@ try {
   await sleep(300);
   const ui = await t(() => ({
     open: !document.getElementById("view3d-build").hidden,
-    cats: [...document.querySelectorAll("#vb-cat option")].map((o) => o.textContent),
-    items: document.querySelectorAll("#vb-list .vb-item").length,
+    adds: document.querySelectorAll("#vb-list .vb-add").length,
+    placed: document.querySelectorAll("#vb-list [data-arm-pick]").length,
     count: document.getElementById("vb-count").textContent,
   }));
   await win.fill("#vb-search", "baranda");
   await sleep(150);
-  const found = await t(() => [...document.querySelectorAll("#vb-list .vb-item")].map((i) => i.textContent));
+  const found = await t(() => [...document.querySelectorAll("#vb-list .vb-add")].map((i) => i.textContent));
   await win.fill("#vb-search", "");
   await shot("panel.png");
-  criteria.PANEL = { ok: ui.open && ui.cats.includes("Estructura") && ui.items > 15 && found.length === 1 && /Baranda/.test(found[0]), ...ui, found };
+  criteria.PANEL = { ok: ui.open && ui.adds === 10 && ui.placed >= 2 && found.length === 1 && /Baranda/.test(found[0]), ...ui, found };
   log(`PANEL ${JSON.stringify(criteria.PANEL)}`);
 
   stage = "MOVER";
@@ -147,19 +147,6 @@ try {
   criteria.PIEZA = { ok: pc.length === 1 && pc[0].kind === "baranda" && pc2[0]?.params?.largo === 3 && pc3.length === 0, pc, pc2, pc3 };
   log(`PIEZA ${JSON.stringify(criteria.PIEZA)}`);
 
-  stage = "EQUIPO";
-  // EQUIPO: un motor desde el panel aparece en el esquema con su p3.
-  const before = (await spec()).devices.map((d) => d.id);
-  await win.click('#vb-list .vb-item[data-key="type:jwsim/motor-3ph"]');
-  const m = await t(([x, z]) => window.Jwsim3D.groundScreen(x, z), [o.x - 2, 2.0]);
-  await win.mouse.click(m[0], m[1]);
-  await sleep(1500);
-  const after = (await spec()).devices;
-  const nuevo = after.find((d) => !before.includes(d.id));
-  const in3d = nuevo ? await t((id) => !!window.Jwsim3D.armAt(`dev:${id}`), nuevo.id) : false;
-  criteria.EQUIPO = { ok: !!nuevo && nuevo.type === "jwsim/motor-3ph" && !!nuevo.p3 && in3d, nuevo, in3d };
-  log(`EQUIPO ${JSON.stringify(criteria.EQUIPO)}`);
-  await shot("motor.png");
 
   stage = "REJILLA";
   // REJILLA
@@ -195,7 +182,7 @@ try {
   log(`SIN_ERRORES ${JSON.stringify(criteria.SIN_ERRORES)}`);
   await app.close().catch(() => {});
 }
-const ok = ["PANEL", "ALINEADO", "MOVER", "GIRAR", "PIEZA", "EQUIPO", "REJILLA", "GUARDAR", "SIN_ERRORES"].every((k) => criteria[k]?.ok);
+const ok = ["PANEL", "ALINEADO", "MOVER", "GIRAR", "PIEZA", "REJILLA", "GUARDAR", "SIN_ERRORES"].every((k) => criteria[k]?.ok);
 writeFileSync(join(ROOT, "build", "gates", "JWSIM_3D_ARMAR_E2E.json"), JSON.stringify({ ok, criteria }, null, 2));
 console.log(`JWSIM_3D_ARMAR_E2E=${ok ? "PASS" : "FAIL"}`);
 process.exit(ok ? 0 : 1);

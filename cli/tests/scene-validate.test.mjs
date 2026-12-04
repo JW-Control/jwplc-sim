@@ -115,3 +115,54 @@ test("sugiere solenoid-valve para alias cylinder/cilindro y avisa fuente sin cab
   assert.ok(rWarn.warnings.some((w) => w.message.includes("L1") && /sin cablear/i.test(w.message)));
   assert.ok(rWarn.warnings.some((w) => w.message.includes("CP1") && w.message.includes("Y2")));
 });
+
+test("cilindros con sensors compacto y XCKJ pasan --strict sin falso solapamiento, pero detectan sensor mal ubicado", () => {
+  for (const kind of ["compacto", "XCKJ"]) {
+    const out = normalizeProject({
+      name: `Neum_${kind}`,
+      scene: {
+        devices: [
+          { type: "power-24vdc" },
+          { type: "jwplc-basic" },
+          { type: "pushbutton-no", params: { color: "verde" } },
+          { type: "compressor", params: { supply: "propia" } },
+          { type: "solenoid-valve-2", sensors: kind, params: { air: "CP1" } },
+        ],
+        wiring: [
+          "PS1.+V1 -> plc.24VDC [rojo]",
+          "PS1.-V1 -> plc.M0 [azul]",
+          "PS1.-V1 -> plc.M1 [azul]",
+          "PS1.+V1 -> S1.13 [rojo]",
+          "S1.14 -> plc.I0_0 [negro]",
+          "PS1.+V1 -> A0.13 [rojo]",
+          "A0.14 -> plc.I0_1 [negro]",
+          "PS1.+V1 -> A1.13 [rojo]",
+          "A1.14 -> plc.I0_2 [negro]",
+          "PS1.+V2 -> plc.Q0_0.1 [rojo]",
+          "plc.Q0_0.2 -> Y1.A+1 [negro]",
+          "Y1.A+2 -> PS1.-V2 [azul]",
+          "PS1.+V2 -> plc.Q0_1.1 [rojo]",
+          "plc.Q0_1.2 -> Y1.A-1 [negro]",
+          "Y1.A-2 -> PS1.-V2 [azul]",
+        ],
+      },
+    });
+    const r = validateSceneProject(out, { strict: true });
+    assert.equal(r.ok, true, `${kind}: ${JSON.stringify(r)}`);
+    assert.equal(r.warnings.length, 0);
+  }
+
+  const bad = normalizeProject({
+    name: "Neum_Mal",
+    scene: {
+      devices: [
+        { id: "Y1", type: "solenoid-valve-2", x: 760, y: 440 },
+        { id: "A0", type: "limit-switch", params: { model: "compacto", source: "Y1.position", min: 0, max: 0 }, x: 760, y: 440 },
+      ],
+      wiring: [],
+    },
+  });
+  const rBad = validateSceneProject(bad);
+  assert.equal(rBad.ok, false);
+  assert.ok(rBad.errors.some((e) => /colisión 2D/i.test(e.message)));
+});

@@ -50,11 +50,11 @@ struct InputEvent {
 // el tiempo).
 // Devuelve un mensaje de error vacío si es válida para la placa.
 std::string parse_input(const std::string &text, InputEvent &out);
-std::string validate_input(jwsim::boards::JwplcBasic &board, const InputEvent &ev);
+std::string validate_input(jwsim::boards::RunnerBoard &board, const InputEvent &ev);
 
 // Agenda la entrada como evento externo en ev.when. `ev` debe seguir vivo
 // hasta que se aplique.
-void schedule_input(jwsim::boards::JwplcBasic &board, InputEvent *ev);
+void schedule_input(jwsim::boards::RunnerBoard &board, InputEvent *ev);
 
 // Texto .stim equivalente (sin el tiempo), para la grabación.
 std::string format_input(const InputEvent &ev);

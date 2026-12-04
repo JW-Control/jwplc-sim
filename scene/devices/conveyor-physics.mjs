@@ -41,6 +41,8 @@ export const conveyorPhysics = {
     { id: "tope", label: "Tope (desde el inicio)", type: "number", default: 0, unit: "m", hint: "0 = sin tope: las cajas caen al final" },
     { id: "iniciales", label: "Cajas al empezar", type: "number", default: 1 },
     { id: "cada", label: "Caja nueva cada", type: "number", default: 0, unit: "s", hint: "0 = solo a mano" },
+    { id: "desde", label: "Recibe de", type: "string", default: "", hint: "alimentador que pone las cajas al inicio (p. ej. F1)" },
+    { id: "retira", label: "Retira", type: "string", default: "", hint: "contador de quien saca la caja del frente (p. ej. R1.tomadas: el robot la levanta)" },
     { id: "hz", label: "Pasos de física por segundo", type: "number", default: 60 },
   ],
   terminals: [],
@@ -49,9 +51,13 @@ export const conveyorPhysics = {
   // (M1.speed) se lee también M1.running, que cambia al empezar la rampa,
   // para dar pasos desde ese instante.
   reads: (p) => {
-    if (!p.motor) return [];
+    const extra = [
+      ...(p.desde ? [{ id: "entrada", source: String(p.desde).includes(".") ? String(p.desde) : `${p.desde}.salidas` }] : []),
+      ...(p.retira ? [{ id: "retira", source: String(p.retira) }] : []),
+    ];
+    if (!p.motor) return extra;
     const src = String(p.motor);
-    return [{ id: "motor", source: src }, ...(/\.speed$/.test(src) ? [{ id: "run", source: src.replace(/\.speed$/, ".running") }] : [])];
+    return [{ id: "motor", source: src }, ...(/\.speed$/.test(src) ? [{ id: "run", source: src.replace(/\.speed$/, ".running") }] : []), ...extra];
   },
   create(ctx) {
     const p = ctx.params;
@@ -81,6 +87,10 @@ export const conveyorPhysics = {
     /** @type {bigint | null} */
     let nextAuto = every > 0 ? ms(every * 1000) : null;
     const startFree = () => !line.boxes.some((b) => b.x - b.len / 2 < len * 1.05);
+    /** @type {number | null} */
+    let lastIn = null;
+    /** @type {number | null} */
+    let lastOut = null;
     return {
       update(t, inp) {
         // Avanza la física hasta t. Si la orden cambió desde la actualización
@@ -104,6 +114,14 @@ export const conveyorPhysics = {
         const put = !!inp.actions.poner;
         if (put && !lastPut && startFree()) line.add({ ...box, x: len / 2 });
         lastPut = put;
+        // Del alimentador: cada pieza entregada entra al inicio.
+        const inN = Math.round(num(inp.values.entrada, 0));
+        if (lastIn !== null && inN > lastIn) for (let i = lastIn; i < inN; i++) line.add({ ...box, x: len / 2 });
+        lastIn = inN;
+        // Quien la retira (robot): sale la caja del frente.
+        const outN = Math.round(num(inp.values.retira, 0));
+        if (lastOut !== null && outN > lastOut) for (let i = lastOut; i < outN && line.boxes.length; i++) line.boxes.pop();
+        lastOut = outN;
         if (nextAuto !== null && t >= nextAuto) {
           if (startFree()) line.add({ ...box, x: len / 2 });
           nextAuto = t + ms(every * 1000);

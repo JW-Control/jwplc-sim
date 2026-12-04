@@ -23,10 +23,12 @@ const CYLINDERS = new Set(["jwsim/solenoid-valve", "jwsim/solenoid-valve-2"]);
 const AIR = new Set(["jwsim/compressor", "jwsim/service-unit"]);
 const CONVEYORS = new Set(["jwsim/conveyor", "jwsim/conveyor-physics"]);
 const FLOW = new Set(["jwsim/feeder", "jwsim/bin"]);
-const PLANT = new Set([...CONVEYORS, ...FLOW, "jwsim/tank", "jwsim/door", "jwsim/solenoid-valve", "jwsim/solenoid-valve-2", "jwsim/building-water", "jwsim/lift", "jwsim/sand-filter", "jwsim/chlorinator", ...AIR]);
+const PLANT = new Set([...CONVEYORS, ...FLOW, "jwsim/tank", "jwsim/door", "jwsim/solenoid-valve", "jwsim/solenoid-valve-2", "jwsim/building-water", "jwsim/lift", "jwsim/sand-filter", "jwsim/chlorinator", "jwsim/kuka-kr60", ...AIR]);
 const SENSORS = new Set(["jwsim/limit-switch", "jwsim/sensor-inductive", "jwsim/sensor-photoelectric", "jwsim/sensor-cylinder", "jwsim/sensor-capacitive", "jwsim/float-switch"]);
 /** Equipo.salida que acciona un sensor (el magnético de cilindro lo arma con su cilindro). */
 const sourceOf = (s) => (s.type === "jwsim/sensor-cylinder" ? (s.params?.cylinder ? `${s.params.cylinder}.position` : "") : String(s.params?.source ?? ""));
+const q25 = (v) => Math.round(v / 0.025) * 0.025;
+const ceil25 = (v) => Math.ceil(v / 0.025 - 1e-6) * 0.025;
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.15, ...extra });
 // Cajas con bisel: el filo recto de BoxGeometry se ve «de juguete». Un chaflán
 // de 1 segmento (108 triángulos) en las cajas de más de 6 cm; las láminas y
@@ -108,7 +110,7 @@ const cyl = (r, h, m, seg = 24) => new THREE.Mesh(new THREE.CylinderGeometry(r, 
 // con mipmaps: nítido al acercar y sin parpadeo al alejar. Se ocultan todos
 // juntos con el botón «Etiquetas» (V.labelsOn).
 const LABEL_H = 0.027; // alto en pantalla: fracción de tan(fov/2) (≈ 3 % del alto de la vista)
-function label(text) {
+function label(text, { bg = "rgba(20,24,29,0.58)", edge = "rgba(255,255,255,0.16)", fg = "#f3f6f9" } = {}) {
   const H = 128;
   const font = "500 60px 'Segoe UI', system-ui, sans-serif";
   const c = document.createElement("canvas");
@@ -119,14 +121,14 @@ function label(text) {
   c.height = H;
   g = c.getContext("2d");
   // Liviano: fondo translúcido y filo tenue (el verde JW queda para lo activo).
-  g.fillStyle = "rgba(20,24,29,0.58)";
+  g.fillStyle = bg;
   g.beginPath();
   g.roundRect(2, 18, W - 4, H - 36, 30);
   g.fill();
-  g.strokeStyle = "rgba(255,255,255,0.16)";
+  g.strokeStyle = edge;
   g.lineWidth = 2;
   g.stroke();
-  g.fillStyle = "#f3f6f9";
+  g.fillStyle = fg;
   g.font = font;
   g.textAlign = "center";
   g.textBaseline = "middle";
@@ -143,6 +145,20 @@ function label(text) {
   s.userData.isLabel = true;
   s.userData.base = [(LABEL_H * W) / H, LABEL_H];
   s.visible = V.labelsOn !== false;
+  return s;
+}
+
+/**
+ * Aviso rojo sobre la planta (p. ej. «⚠ COLISIÓN»): como un rótulo, pero no
+ * se oculta con el botón «Etiquetas» ni en la Presentación. Quien lo usa
+ * compensa la escala del padre (ver normalizeLabels).
+ */
+function alertLabel(text) {
+  const s = label(text, { bg: "rgba(214,24,24,0.92)", edge: "rgba(255,255,255,0.85)", fg: "#ffffff" });
+  s.userData.isLabel = false;
+  s.userData.isAlert = true;
+  s.renderOrder = 12;
+  s.visible = true;
   return s;
 }
 
@@ -184,15 +200,15 @@ function beacon() {
   g.userData.lamp = lamp;
   return g;
 }
-/** Sensor magnético montado en la ranura del cilindro, con su LED. */
+/** Sensor magnético montado en la ranura del cilindro, con su LED (medidas en múltiplos de 2,5 cm). */
 function slotSensor() {
   const g = new THREE.Group();
-  const bodyS = box(0.12, 0.035, 0.04, mat(0x1f2328));
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), mat(COL.off, { emissive: 0x000000 }));
-  lamp.position.set(0.04, 0.025, 0);
-  const cable = cyl(0.008, 0.25, mat(0x2a2e33), 8);
+  const bodyS = box(0.05, 0.025, 0.025, mat(0x1f2328));
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), mat(COL.off, { emissive: 0x000000 }));
+  lamp.position.set(0.015, 0.014, 0);
+  const cable = cyl(0.005, 0.15, mat(0x2a2e33), 8);
   cable.rotation.z = Math.PI / 2;
-  cable.position.set(-0.17, 0, 0);
+  cable.position.set(-0.1, 0, 0);
   g.add(bodyS, lamp, cable);
   g.userData.lamp = lamp;
   return g;
@@ -302,7 +318,8 @@ function flowEye(x, y, z) {
   b.position.set(x, y, z);
   return b;
 }
-function buildFeeder() {
+function buildFeeder(p = {}, spec = null) {
+  if (p.empujador) return buildFeederPusher(p, spec);
   const g = new THREE.Group();
   const frame = mat(COL.frame);
   const w = FLOW_W;
@@ -353,6 +370,163 @@ function buildFeeder() {
       lamp.material.color.setHex(c);
       lamp.material.emissive.setHex(c === COL.off ? 0x000000 : c);
       lamp.material.emissiveIntensity = 0.6;
+    },
+  };
+}
+
+/**
+ * Cargador por gravedad con empujador neumático, como en una línea real: las
+ * cajas se apilan en un cargador de cuatro guías, la de abajo descansa a la
+ * altura de la banda y el cilindro (el de «Empujador», p. ej. Y1) la empuja
+ * a la cinta. Al volver el vástago, la pila cae una caja. Los sensores del
+ * cilindro (reed de retraído y extendido) van en su camisa.
+ */
+function buildFeederPusher(p, spec) {
+  const g = new THREE.Group();
+  const pusherId = String(p.empujador).split(".")[0];
+  // Caja: la misma que la cinta que recibe de este alimentador.
+  const myId = spec?.devices?.find((f) => f.params === p)?.id;
+  const belt = spec?.devices?.find((d) => CONVEYORS.has(d.type) && myId && String(d.params?.desde ?? "").split(".")[0] === myId);
+  const len = Math.max(0.05, Number(belt?.params?.pieza ?? 0.3));
+  const H = belt?.type === "jwsim/conveyor-physics" ? (len * 2) / 3 : len * 0.8;
+  const D = belt?.type === "jwsim/conveyor-physics" ? H : len;
+  const make = () => (belt?.type === "jwsim/conveyor-physics" ? cardboardBox(len, H, D) : box(len, H, D, mat(COL.piece)));
+  const w = len + 0.95; // largo total: cilindro + cargador
+  const mx = w - len / 2 - 0.02; // centro de la caja de abajo del cargador
+  const stroke = w + len / 2 - mx; // hasta el centro de la primera caja en la cinta
+  const frame = mat(COL.frame, { metalness: 0.35 });
+  const steel = mat(0xc9ced5, { metalness: 0.5, roughness: 0.35 });
+  // Mesa de deslizamiento a la altura de la banda, con patas.
+  const top = box(w - 0.02, 0.03, BELT_W, steel);
+  top.position.set(w / 2, DECK_Y - 0.015, 0);
+  g.add(top);
+  for (const x of [0.06, w - 0.06]) {
+    for (const z of [-BELT_W / 2 + 0.04, BELT_W / 2 - 0.04]) {
+      const leg = box(0.05, DECK_Y - 0.03, 0.05, frame);
+      leg.position.set(x, (DECK_Y - 0.03) / 2, z);
+      g.add(leg);
+    }
+  }
+  // Guías laterales del tramo de empuje.
+  for (const z of [-D / 2 - 0.03, D / 2 + 0.03]) {
+    const rail = box(w - (mx - len / 2) + 0.02, 0.05, 0.012, steel);
+    rail.position.set((mx - len / 2 + w) / 2, DECK_Y + 0.025, z);
+    g.add(rail);
+  }
+  // Cargador: cuatro ángulos verticales con las cajas apiladas dentro.
+  const tall = 0.95;
+  for (const x of [mx - len / 2 - 0.015, mx + len / 2 + 0.015]) {
+    for (const z of [-D / 2 - 0.015, D / 2 + 0.015]) {
+      const post = box(0.03, tall, 0.03, frame);
+      post.position.set(x, DECK_Y + H + 0.02 + tall / 2, z);
+      g.add(post);
+    }
+  }
+  const ring = box(len + 0.08, 0.03, D + 0.08, frame);
+  ring.position.set(mx, DECK_Y + H + 0.02 + tall, 0);
+  g.add(ring);
+  const NMAX = 4;
+  const stack = new THREE.Group();
+  for (let i = 0; i < NMAX; i++) {
+    const b = make();
+    b.position.set(mx, DECK_Y + H / 2 + i * (H + 0.002), 0);
+    stack.add(b);
+  }
+  g.add(stack);
+  // Caja que empuja el vástago (se dibuja aparte de la pila mientras avanza).
+  const carried = make();
+  carried.visible = false;
+  g.add(carried);
+  // Cilindro: camisa, tapas, vástago y placa de empuje (eje a media caja).
+  const cy = DECK_Y + H / 2;
+  const rear = 0.04;
+  const plate0 = mx - len / 2 - 0.012; // cara de la placa con el vástago adentro
+  // Bloque empujador del largo de la caja: al salir sostiene la pila.
+  const bodyL = plate0 - len - 0.06 - rear;
+  const alu = mat(0xc9ced5, { metalness: 0.3, roughness: 0.45 });
+  const body = cyl(0.04, bodyL, alu, 24);
+  body.rotation.z = Math.PI / 2;
+  body.position.set(rear + bodyL / 2, cy, 0);
+  g.add(body);
+  body.userData.focusId = pusherId;
+  for (const x of [rear, rear + bodyL]) {
+    const cap = box(0.035, 0.1, 0.1, mat(0x3a5f8f, { roughness: 0.45 }));
+    cap.position.set(x, cy, 0);
+    g.add(cap);
+  }
+  const bracket = box(0.04, cy - DECK_Y + 0.05, 0.12, frame);
+  bracket.position.set(rear, (cy + DECK_Y) / 2 - 0.02, 0);
+  g.add(bracket);
+  const rod = cyl(0.012, 1, mat(0xf2f4f6, { metalness: 0.45, roughness: 0.15 }), 16);
+  rod.rotation.z = Math.PI / 2;
+  g.add(rod);
+  const plate = box(len, H - 0.006, D * 0.92, steel);
+  g.add(plate);
+  const rodX0 = rear + bodyL;
+  const setRod = (pos) => {
+    const px = plate0 + pos * stroke;
+    plate.position.set(px - len / 2, DECK_Y + (H - 0.006) / 2, 0);
+    rod.scale.y = Math.max(0.01, px - len - rodX0);
+    rod.position.set((rodX0 + px - len) / 2, cy, 0);
+  };
+  setRod(0);
+  // Reed de retraído (atrás) y extendido (adelante) sobre la camisa.
+  const reed = (end) => {
+    const b = slotSensor();
+    b.position.set(end === "extendido" ? rear + bodyL - 0.08 : rear + 0.08, cy + 0.04 + 0.012, 0);
+    return b;
+  };
+  // Estado de la animación.
+  let delivered = false;
+  let lastSal = null;
+  let lastPos = null;
+  let drop = 0; // caída pendiente de la pila (m)
+  let vDrop = 0;
+  let lastT = performance.now();
+  return {
+    group: g,
+    size: [w, BELT_W],
+    pusherId,
+    reed,
+    lamp: null,
+    sensor: () => flowEye(mx, DECK_Y + H * 1.5, D / 2 + 0.06),
+    update(o, py = null, dt = 0) {
+      const now = performance.now();
+      const step = Math.min(0.1, (now - lastT) / 1000);
+      lastT = now;
+      const pv = py?.position;
+      const pos = Math.max(0, Math.min(1, pv && typeof pv === "object" ? Number(pv.value ?? 0) + Number(pv.rate ?? 0) * dt : Number(pv ?? 0)));
+      setRod(pos);
+      const q = Number(o.quedan ?? -1);
+      const n = q < 0 ? NMAX : Math.min(NMAX, q);
+      // Empuje: la caja de abajo sale con la placa; al llegar ya es de la
+      // cinta. Se da por entregada al contar el alimentador una pieza más o
+      // en cuanto el vástago empieza a volver (una instantánea puede no
+      // mostrar el vástago justo afuera).
+      const sal = Number(o.salidas ?? 0);
+      if (lastSal !== null && sal > lastSal) delivered = true;
+      lastSal = sal;
+      if (pos >= 0.995 || (lastPos !== null && pos < lastPos - 1e-4 && lastPos > 0.05)) delivered = true;
+      lastPos = pos;
+      if (pos <= 0.01 && delivered) {
+        delivered = false;
+        drop = H + 0.002; // la pila baja una caja (cae por gravedad)
+        vDrop = 0;
+      }
+      if (drop > 0) {
+        vDrop += 9.81 * step;
+        drop = Math.max(0, drop - vDrop * step);
+      }
+      const moving = pos > 0.01 && !delivered && n > 0;
+      carried.visible = moving;
+      if (moving) carried.position.set(mx + pos * stroke, DECK_Y + H / 2, 0);
+      // La pila queda apoyada en la placa mientras el vástago está afuera.
+      const from = moving || delivered ? 1 : 0;
+      const to = moving ? n : delivered ? n + 1 : n;
+      stack.children.forEach((b, i) => {
+        b.visible = i >= from && i < to;
+        b.position.y = DECK_Y + H / 2 + i * (H + 0.002) + (from ? 0 : drop);
+      });
     },
   };
 }
@@ -658,6 +832,7 @@ function buildTank(p, spec) {
   const motorFed = !spec || (spec.devices ?? []).some((q) => q.id === pumpId && FIELD.motor.has(q.type));
   const ep = electroPump(pumpId || "P", 0.36);
   ep.group.visible = motorFed;
+  if (motorFed) ep.group.userData.focusId = pumpId;
   const px = R + 0.5;
   const pz = 0.12;
   ep.group.position.set(px, 0, pz);
@@ -713,110 +888,141 @@ function buildDoor(p) {
   return { group: g, panel, ray, person, A, size: [2 * A, 1] };
 }
 
-// Cilindro de doble efecto sobre un panel ranurado de aluminio, como en los
-// módulos didácticos de electroneumática: tapas oscuras, tubo de acero,
-// vástago cromado con cabeza redondeada y conectores azules.
-const CYL = { y: 1.0, z: 0.1, capR: 0.075, tubeR: 0.06, rear: 0.06, front: 0.74, S: 0.5, rodOut: 0.1, headR: 0.045, K: 1.8 };
-function buildCylinder(p) {
-  const { y, z, S } = CYL;
+// Cilindro de doble efecto ISO 15552 (Ø 50 mm, carrera 300 mm) sobre panel
+// ranurado de aluminio tipo Learnline (1,10 × 0,70 m para 1 cilindro, o
+// banco compartido personalizable en ancho/alto y posición de cada cilindro).
+// Todas las medidas principales son múltiplos de 2,5 cm (0,025 m).
+const CYL_SLOT = 1.0;
+const CYL_BOX = { w: 0.85, h: 0.25, yOff: 0.175 }; // envolvente del cilindro + sensores (desde [lx, ly])
+const CYL = { y: 1.15, z: 0.075, capSize: 0.075, capLen: 0.05, tubeR: 0.025, rear: 0.15, front: 0.6, S: 0.3, rodOut: 0.05, headR: 0.025 };
+function buildCylinder(_p, _spec, count = 1, boardCfg = null) {
+  const { y, z, S, capSize, capLen, tubeR, rear, front } = CYL;
   const g = new THREE.Group();
-  // El cilindro, sus sensores y finales van en un grupo propio a escala K
-  // (medidas de arriba en su sistema), con el eje a 1,1 m del piso.
-  const c = new THREE.Group();
-  c.scale.setScalar(CYL.K);
-  c.position.y = 1.1 - CYL.K * y;
   const alu = mat(0xc9ced5, { metalness: 0.3, roughness: 0.45 });
   const dark = mat(0x23272d, { roughness: 0.5 });
   const blue = mat(0x3a5f8f, { roughness: 0.45 });
   const steel = mat(0xd5dbe1, { metalness: 0.35, roughness: 0.3 });
   const chrome = mat(0xf2f4f6, { metalness: 0.45, roughness: 0.15 });
-  // Panel ranurado (cubre el hueco hasta el equipo vecino) y su pie.
-  const PW = 3.8; // ancho del panel: cubre el equipo (2,6 m) y el hueco al vecino
-  const panel = box(PW, 1.3, 0.03, alu);
-  panel.position.set(1.3, 0.95, -0.04);
-  g.add(panel);
-  for (let i = 0; i < 12; i++) {
-    const slot = box(PW, 0.012, 0.01, mat(0x8a929c));
-    slot.position.set(1.3, 0.36 + i * 0.1, -0.02);
+  const n = Math.max(1, Math.round(count));
+  const sz = Array.isArray(boardCfg?.size) ? boardCfg.size : null;
+  const PW = sz ? Math.max(1.0, Math.min(4.5, q25(Number(sz[0]) || n * CYL_SLOT + 0.1))) : n * CYL_SLOT + 0.1;
+  const PH = sz ? Math.max(0.4, Math.min(1.6, q25(Number(sz[1]) || 0.7))) : 0.7;
+  // Laboratorio: la placa va montada en el tablero del banco (sin patas, desde y = 0).
+  const onLab = !!boardCfg?.lab;
+  const yBottom = onLab ? 0 : Math.max(0.25, q25(1.45 - PH));
+  const yTop = yBottom + PH;
+  const panel = box(PW, PH, 0.025, alu);
+  panel.position.set(PW / 2, yBottom + PH / 2, -0.025);
+  // Laboratorio: los cilindros van directo sobre el tablero (sin placa ranurada propia).
+  if (!onLab) g.add(panel);
+  for (let sy = yBottom + 0.05; !onLab && sy <= yTop - 0.05 + 1e-6; sy += 0.1) {
+    const slot = box(PW - 0.1, 0.0125, 0.006, mat(0x8a929c));
+    slot.position.set(PW / 2, +sy.toFixed(4), -0.011);
     g.add(slot);
   }
-  const foot = box(PW, 0.08, 0.5, alu);
-  foot.position.set(1.3, 0.04, 0.1);
-  g.add(foot, c);
-  // Soportes con perilla azul de fijación rápida.
-  for (const x of [0.03, 0.71]) {
-    const brk = box(0.07, 0.1, 0.12, dark);
-    brk.position.set(x, y - 0.07, z - 0.04);
-    const knob = cyl(0.028, 0.03, blue, 16);
-    knob.rotation.x = Math.PI / 2;
-    knob.position.set(x, y - 0.12, z + 0.035);
-    c.add(brk, knob);
+  for (const px of onLab ? [] : [0.025, PW - 0.025]) {
+    const post = box(0.05, yTop, 0.05, alu);
+    post.position.set(px, yTop / 2, -0.025);
+    const foot = box(0.05, 0.05, 0.45, alu);
+    foot.position.set(px, 0.025, 0.05);
+    g.add(post, foot);
   }
-  // Tapas, tubo y conectores de aire.
-  const capA = cyl(CYL.capR, CYL.rear, dark, 32);
-  capA.rotation.z = Math.PI / 2;
-  capA.position.set(CYL.rear / 2, y, z);
-  const tube = cyl(CYL.tubeR, CYL.front - CYL.rear - 0.06, steel, 32);
-  tube.rotation.z = Math.PI / 2;
-  tube.position.set((CYL.rear + CYL.front - 0.06) / 2, y, z);
-  const capB = cyl(CYL.capR, 0.06, dark, 32);
-  capB.rotation.z = Math.PI / 2;
-  capB.position.set(CYL.front - 0.03, y, z);
-  const neck = cyl(0.035, 0.03, dark, 24);
-  neck.rotation.z = Math.PI / 2;
-  neck.position.set(CYL.front + 0.015, y, z);
-  c.add(capA, tube, capB, neck);
-  for (const x of [CYL.rear / 2, CYL.front - 0.03]) {
-    const fit = cyl(0.014, 0.05, blue, 12);
-    fit.position.set(x, y + CYL.capR + 0.02, z);
-    c.add(fit);
+  const midCount = onLab ? 0 : Math.max(0, Math.floor((PW - 0.5) / 1.5));
+  for (let m = 1; m <= midCount; m++) {
+    const mx = q25((m * PW) / (midCount + 1));
+    const midPost = box(0.05, yTop, 0.025, alu);
+    midPost.position.set(mx, yTop / 2, -0.05);
+    g.add(midPost);
   }
-  // Vástago cromado (se escala con la carrera) y cabeza redondeada.
-  const rod = cyl(0.018, 1, chrome, 20);
-  rod.rotation.z = Math.PI / 2;
-  const tip = new THREE.Group();
-  const nut = cyl(0.03, 0.03, steel, 6);
-  nut.rotation.z = Math.PI / 2;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(CYL.headR, 24, 16), chrome);
-  head.position.x = 0.03;
-  tip.add(nut, head);
-  c.add(rod, tip);
-  return { group: g, cyl: c, rod, tip, S, size: [2.6, 0.4] };
+  if (!onLab) {
+    const beam = box(PW - 0.1, 0.05, 0.05, alu);
+    beam.position.set(PW / 2, 0.025, -0.025);
+    g.add(beam);
+  }
+  const tubeLen = front - rear - 2 * capLen;
+  const slots = [];
+  for (let i = 0; i < n; i++) {
+    const c = new THREE.Group();
+    const pos = boardCfg?.coords?.[i];
+    const lx = pos ? Math.max(0.05, Math.min(PW - CYL_BOX.w - 0.05, q25(Number(pos[0]) || 0.15))) : 0.15 + i * CYL_SLOT;
+    const ly = pos ? Math.max(0.2, Math.min(PH - 0.075, q25(Number(pos[1]) || 0.4))) : Math.min(PH - 0.075, 0.4);
+    c.position.set(lx - rear, yBottom + ly - y, 0);
+    g.add(c);
+    // Soportes con perilla azul de fijación rápida al panel ranurado.
+    for (const x of [rear + capLen / 2, front - capLen / 2]) {
+      const brk = box(0.05, 0.075, 0.075, dark);
+      brk.position.set(x, y - 0.05, z - 0.05);
+      const knob = cyl(0.025, 0.025, blue, 16);
+      knob.rotation.x = Math.PI / 2;
+      knob.position.set(x, y - 0.075, z);
+      c.add(brk, knob);
+    }
+    // Tapas cuadradas ISO 15552, tubo de aluminio/acero y conectores azules.
+    const capA = box(capLen, capSize, capSize, dark);
+    capA.position.set(rear + capLen / 2, y, z);
+    const tube = cyl(tubeR, tubeLen, steel, 32);
+    tube.rotation.z = Math.PI / 2;
+    tube.position.set(rear + capLen + tubeLen / 2, y, z);
+    const capB = box(capLen, capSize, capSize, dark);
+    capB.position.set(front - capLen / 2, y, z);
+    const neck = cyl(0.025, 0.025, dark, 24);
+    neck.rotation.z = Math.PI / 2;
+    neck.position.set(front + 0.0125, y, z);
+    c.add(capA, tube, capB, neck);
+    for (const x of [rear + capLen / 2, front - capLen / 2]) {
+      const fit = cyl(0.0125, 0.025, blue, 12);
+      fit.position.set(x, y + capSize / 2 + 0.0125, z);
+      c.add(fit);
+    }
+    // Vástago cromado (Ø 2,5 cm, se escala con la carrera) y cabeza redondeada.
+    const rod = cyl(0.0125, 1, chrome, 20);
+    rod.rotation.z = Math.PI / 2;
+    const tip = new THREE.Group();
+    const nut = cyl(0.025, 0.025, steel, 6);
+    nut.rotation.z = Math.PI / 2;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(CYL.headR, 24, 16), chrome);
+    head.position.x = 0.025;
+    tip.add(nut, head);
+    c.add(rod, tip);
+    slots.push({ cyl: c, rod, tip, lx, ly, slotX: lx - rear });
+  }
+  return { group: g, slots, w: PW, h: PH, yBottom, yTop, cyl: slots[0].cyl, rod: slots[0].rod, tip: slots[0].tip, S, size: [PW, 0.45] };
 }
 
 /** Posición x de la cabeza del vástago para una posición 0..1. */
-const headX = (pos) => CYL.front + 0.03 + CYL.rodOut + pos * CYL.S;
+const headX = (pos) => CYL.front + CYL.rodOut + pos * CYL.S;
 
 /**
- * Final de carrera de rodillo (tipo XCK): cuerpo metálico con su tapa y
- * piloto al frente, cabezal giratorio negro arriba y prensaestopa abajo. La
- * palanca sale del eje del cabezal y apunta a +y con el rodillo en y = 0.05;
- * el cuerpo queda debajo. Origen: a la altura del eje, detrás de la palanca.
+ * Final de carrera de rodillo (tipo XCKJ, 5 × 7,5 × 5 cm): cuerpo metálico con
+ * su tapa y piloto al frente, cabezal giratorio negro arriba y prensaestopa
+ * abajo. La palanca sale del eje del cabezal y apunta a +y con el rodillo en
+ * y = 0.05; el cuerpo queda debajo. Origen: a la altura del eje, detrás de la
+ * palanca.
  */
 function rollerSwitch() {
   const g = new THREE.Group();
   const metal = mat(0x9aa3ad, { metalness: 0.6, roughness: 0.35 });
-  const body = box(0.06, 0.095, 0.05, metal);
-  body.position.y = -0.0825;
-  const cover = box(0.048, 0.072, 0.004, mat(0x5b6470, { metalness: 0.4, roughness: 0.4 }));
-  cover.position.set(0, -0.085, 0.026);
-  const head = box(0.046, 0.034, 0.046, mat(0x1b1e22, { roughness: 0.5 }));
+  const body = box(0.05, 0.075, 0.05, metal);
+  body.position.y = -0.0675;
+  const cover = box(0.04, 0.06, 0.004, mat(0x5b6470, { metalness: 0.4, roughness: 0.4 }));
+  cover.position.set(0, -0.0675, 0.026);
+  const head = box(0.05, 0.025, 0.05, mat(0x1b1e22, { roughness: 0.5 }));
   head.position.y = -0.0175;
   const shaft = cyl(0.008, 0.012, metal, 12);
   shaft.rotation.x = Math.PI / 2;
   shaft.position.set(0, -0.0175, 0.028);
-  const gland = cyl(0.011, 0.022, mat(0x1b1e22, { roughness: 0.6 }), 12);
-  gland.position.y = -0.141;
+  const gland = cyl(0.0125, 0.025, mat(0x1b1e22, { roughness: 0.6 }), 12);
+  gland.position.y = -0.1175;
   const lever = new THREE.Group();
   lever.position.set(0, -0.0175, 0.034);
-  const arm = box(0.012, 0.072, 0.006, metal);
-  arm.position.y = 0.032;
-  const roller = cyl(0.016, 0.014, mat(0x2a2e33), 16);
+  const arm = box(0.01, 0.0675, 0.006, metal);
+  arm.position.y = 0.03375;
+  const roller = cyl(0.0125, 0.0125, mat(0x2a2e33), 16);
   roller.rotation.x = Math.PI / 2;
   roller.position.set(0, 0.0675, 0.004);
   lever.add(arm, roller);
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), mat(COL.off, { emissive: 0x000000 }));
-  lamp.position.set(0.012, -0.06, 0.029);
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.006, 10, 8), mat(COL.off, { emissive: 0x000000 }));
+  lamp.position.set(0.01, -0.05, 0.029);
   g.add(body, cover, head, shaft, gland, lever, lamp);
   g.userData.lamp = lamp;
   g.userData.lever = lever;
@@ -1005,6 +1211,107 @@ function normalizeLabels(root) {
 }
 
 /**
+ * Laboratorio: selector del módulo PLC que va en la mesa del banco
+ * (JwsimLab.plcOptions: JWPLC Basic, otros a futuro, o sin PLC con relés).
+ * Solo se ve con un banco que admite módulos.
+ */
+function setupLabPlc(canvas) {
+  const host = canvas.parentElement;
+  const box = document.createElement("label");
+  box.className = "view3d-labplc";
+  box.hidden = true;
+  box.title = "Módulo PLC de la mesa: cambiarlo quita los cables banana del PLC anterior";
+  box.innerHTML = `<span class="lp-plc">Módulo PLC</span><select id="view3d-labplc" class="lp-plc"></select><button type="button" id="view3d-labedit" class="small" title="Editor de bornes: arrastre un borne para moverlo; elíjalo para cambiar su rótulo">Editar bornes</button>`;
+  host.append(box);
+  const sel = box.querySelector("select");
+  const editBtn = box.querySelector("#view3d-labedit");
+  // Panel del editor de bornes (arriba a la izquierda, bajo «Caminar»).
+  const ed = document.createElement("div");
+  ed.className = "view3d-labedit";
+  ed.hidden = true;
+  host.append(ed);
+  V.labEdit = { on: false, sel: null };
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  V.labPlcUi = () => {
+    const kit = V.panel?.kit;
+    const opts = kit ? (window.JwsimLab?.plcOptions?.(kit.kind) ?? []) : [];
+    box.hidden = !kit;
+    if (!kit) {
+      V.labEdit.on = false;
+      V.labEditUi();
+      return;
+    }
+    for (const el of box.querySelectorAll(".lp-plc")) el.hidden = !opts.length;
+    if (opts.length) {
+      sel.innerHTML = opts.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join("");
+      sel.value = kit.plc ?? opts[0].id;
+    }
+    V.labEditUi();
+  };
+  V.labEditUi = () => {
+    editBtn.classList.toggle("on", V.labEdit.on);
+    editBtn.textContent = V.labEdit.on ? "Terminar edición" : "Editar bornes";
+    ed.hidden = !V.labEdit.on;
+    if (!V.labEdit.on) return;
+    const j = (V.panel?.labJacks ?? []).find((q) => q.key === V.labEdit.sel);
+    const n = Object.keys(window.JwsimScene?.lab?.()?.jacks ?? {}).length;
+    ed.innerHTML =
+      `<b>Editor de bornes</b><p>Arrastre un borne para moverlo (paso 5 mm). Elíjalo para cambiar su rótulo o su lugar exacto.</p>` +
+      (j
+        ? `<div class="le-row"><span>Borne</span><code>${esc(j.key)}</code></div>` +
+          `<label class="le-row"><span>Rótulo</span><input data-le="short" maxlength="12" value="${esc(j.short)}"></label>` +
+          `<label class="le-row"><span>X (m)</span><input data-le="x" type="number" step="0.005" value="${+j.x.toFixed(3)}"></label>` +
+          `<label class="le-row"><span>Y (m)</span><input data-le="y" type="number" step="0.005" value="${+j.y.toFixed(3)}"></label>` +
+          `<div class="le-row"><button type="button" class="small" data-le-act="reset" ${j.edited ? "" : "disabled"}>Restablecer</button></div>`
+        : `<p class="le-none">Ningún borne elegido.</p>`) +
+      `<div class="le-row le-foot"><span>${n} borne${n === 1 ? "" : "s"} cambiado${n === 1 ? "" : "s"}</span><button type="button" class="small" data-le-act="copy" ${n ? "" : "disabled"}>Copiar disposición</button><button type="button" class="small" data-le-act="all" ${n ? "" : "disabled"}>Restablecer todo</button></div>`;
+  };
+  editBtn.addEventListener("click", () => {
+    V.labEdit.on = !V.labEdit.on;
+    V.lab.from = null;
+    V.lab.cord = null;
+    if (!V.labEdit.on) V.labEdit.sel = null;
+    V.paintLab?.();
+    V.labEditUi();
+  });
+  ed.addEventListener("change", (e) => {
+    const k = e.target?.dataset?.le;
+    if (!k || !V.labEdit.sel) return;
+    const v = e.target.value;
+    const r = window.JwsimScene?.setLabJack?.(V.labEdit.sel, k === "short" ? { short: v } : { [k]: Number(v) });
+    if (r?.error) window.consoleWrite?.(`[jwsim] ${r.error}\n`, "fatal");
+  });
+  ed.addEventListener("click", async (e) => {
+    const act = e.target?.dataset?.leAct;
+    if (!act) return;
+    const Sc = window.JwsimScene;
+    if (act === "reset" && V.labEdit.sel) Sc?.setLabJack?.(V.labEdit.sel, null);
+    else if (act === "all") for (const k of Object.keys(Sc?.lab?.()?.jacks ?? {})) Sc?.setLabJack?.(k, null);
+    else if (act === "copy") {
+      const txt = JSON.stringify(Sc?.lab?.()?.jacks ?? {}, null, 2);
+      try {
+        await navigator.clipboard.writeText(txt);
+        window.consoleWrite?.(`[jwsim] Laboratorio: disposición de los bornes copiada (plant3d.lab.jacks).\n`, "sys");
+      } catch {
+        window.consoleWrite?.(`${txt}\n`, "sys");
+      }
+    }
+  });
+  sel.addEventListener("change", () => {
+    const r = window.JwsimScene?.setLabPlc?.(sel.value);
+    if (r?.error) {
+      window.consoleWrite?.(`[jwsim] ${r.error}
+`, "fatal");
+      V.labPlcUi();
+      return;
+    }
+    const name = sel.selectedOptions[0]?.textContent ?? sel.value;
+    window.consoleWrite?.(`[jwsim] Laboratorio: módulo PLC «${name}». Los cables banana del PLC anterior se quitaron.
+`, "sys");
+  });
+}
+
+/**
  * Modo «Presentación» (para mostrarle la planta a un cliente): la cámara gira
  * despacio alrededor de la planta, sin rótulos ni botones, con la marca abajo.
  * Cualquier clic, rueda o tecla lo termina.
@@ -1016,13 +1323,69 @@ function setupShowcase(canvas) {
   btn.type = "button";
   btn.className = "view3d-show";
   btn.textContent = "▶ Presentación";
-  btn.title = "Presentación: la cámara recorre la planta sola, sin rótulos (clic o Esc para salir)";
+  btn.title = "Presentación: la cámara recorre la planta sola, sin rótulos (clic o Esc para salir). Arrástrelo para moverlo; doble clic lo devuelve arriba al centro";
   btn.setAttribute("aria-pressed", "false");
   const brand = document.createElement("div");
   brand.className = "view3d-brand";
   brand.hidden = true;
   brand.innerHTML = `<b>JW CONTROL</b><span>JWPLC Sim · Planta 3D</span>`;
   host.append(btn, brand);
+  // Se arrastra a otro lugar (arriba al centro a veces tapa); recuerda dónde.
+  const POS_KEY = "jwsim.view3d.showPos";
+  const placeBtn = (fx, fy) => {
+    const r = host.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const x = Math.max(4, Math.min(r.width - btn.offsetWidth - 4, fx * r.width));
+    const y = Math.max(4, Math.min(r.height - btn.offsetHeight - 4, fy * r.height));
+    btn.style.left = `${x}px`;
+    btn.style.top = `${y}px`;
+    btn.style.transform = "none";
+  };
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(POS_KEY) ?? "null");
+  } catch {}
+  if (Array.isArray(saved)) requestAnimationFrame(() => placeBtn(saved[0], saved[1]));
+  new ResizeObserver(() => Array.isArray(saved) && placeBtn(saved[0], saved[1])).observe(host);
+  let drag = null;
+  let dragged = false;
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const b = btn.getBoundingClientRect();
+    drag = { x: e.clientX, y: e.clientY, dx: e.clientX - b.left, dy: e.clientY - b.top, on: false };
+    dragged = false;
+    btn.setPointerCapture(e.pointerId);
+  });
+  btn.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+    drag.on = true;
+    btn.classList.add("dragging");
+    const r = host.getBoundingClientRect();
+    saved = [(e.clientX - drag.dx - r.left) / r.width, (e.clientY - drag.dy - r.top) / r.height];
+    placeBtn(saved[0], saved[1]);
+  });
+  const endDrag = () => {
+    if (drag?.on) {
+      dragged = true;
+      try {
+        localStorage.setItem(POS_KEY, JSON.stringify(saved));
+      } catch {}
+    }
+    drag = null;
+    btn.classList.remove("dragging");
+  };
+  btn.addEventListener("pointerup", endDrag);
+  btn.addEventListener("pointercancel", endDrag);
+  // Doble clic: vuelve arriba al centro.
+  btn.addEventListener("dblclick", (e) => {
+    e.preventDefault();
+    saved = null;
+    try {
+      localStorage.removeItem(POS_KEY);
+    } catch {}
+    btn.style.left = btn.style.top = btn.style.transform = "";
+  });
   let labelsBefore = true;
   const set = (on) => {
     if (on === !!V.showcase) return;
@@ -1050,7 +1413,14 @@ function setupShowcase(canvas) {
     V.controls.autoRotateSpeed = 0.55;
     V.controls.update();
   };
-  btn.addEventListener("click", () => set(!V.showcase));
+  btn.addEventListener("click", () => {
+    // Al soltarlo tras arrastrarlo no se activa.
+    if (dragged) {
+      dragged = false;
+      return;
+    }
+    set(!V.showcase);
+  });
   const stop = () => V.showcase && set(false);
   canvas.addEventListener("pointerdown", stop, { capture: true });
   canvas.addEventListener("wheel", stop, { passive: true });
@@ -1122,7 +1492,10 @@ function init() {
   V.controls.target.set(3, 0.6, 0);
   V.controls.maxPolarAngle = Math.PI / 2 - 0.05;
   // Si el usuario giró o acercó, el encuadre automático ya no lo pisa.
-  V.controls.addEventListener("start", () => (V.userMoved = true));
+  V.controls.addEventListener("start", () => {
+    V.userMoved = true;
+    V.afterDoor = null;
+  });
   const hemi = new THREE.HemisphereLight(0xe8f0fa, 0x3a3f46, c0.hemi);
   V.scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e2, c0.sun);
@@ -1171,6 +1544,7 @@ function init() {
   new ResizeObserver(resize).observe(canvas.parentElement);
   setupPicking(canvas);
   setupShowcase(canvas);
+  setupLabPlc(canvas);
   V.armarUi = setupArmar({ V, refresh: () => window.Jwsim3D.show(true) });
   V.walk = setupCaminar({ V, host: canvas.parentElement, canvas });
   V.ready = true;
@@ -1186,13 +1560,29 @@ function init() {
 function setupPicking(canvas) {
   const ray = new THREE.Raycaster();
   const ptr = new THREE.Vector2();
+  const pickRay = (r) => {
+    if (!V.hits?.length) return null;
+    const hit = r.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
+    if (!hit) return null;
+    // Evita accionar o resaltar mandos tapados por la puerta cerrada, la trasera del tablero o un muro.
+    const blockers = [];
+    V.root?.traverse((o) => {
+      if (!o.visible || !o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi) return;
+      if (o.material?.transparent && (o.material.opacity ?? 1) < 0.9) return;
+      if (o === hit.object || o.parent === hit.object) return;
+      blockers.push(o);
+    });
+    const block = r.intersectObjects(blockers, false)[0];
+    if (block && block.distance < hit.distance - 0.005) return null;
+    return V.hits.find((h) => h.mesh === hit.object) ?? null;
+  };
+  V.pickRay = pickRay;
   const pick = (e) => {
     if (!V.hits?.length) return null;
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, V.camera);
-    const hit = ray.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
-    return hit ? V.hits.find((h) => h.mesh === hit.object) : null;
+    return pickRay(ray);
   };
   const pickIn = (e, meshes) => {
     if (!meshes.length) return null;
@@ -1208,9 +1598,442 @@ function setupPicking(canvas) {
     return o ? ts.find((t) => t.mesh === o) : null;
   };
   const folioHit = (e) => !!pickIn(e, V.panel?.folio ?? []);
+  // Laboratorio virtual: bornes banana y cables banana del tablero.
+  // Borne bajo el puntero: su zona de clic o una clavija enchufada en él (la más cercana).
+  const jackHit = (e) => {
+    const js = V.panel?.labJacks ?? [];
+    if (!js.length) return null;
+    // Una clavija enchufada (va por delante): cuenta como su borne.
+    const plugs = (V.panel?.cords ?? []).flatMap((c) => c.plugs ?? []);
+    const po = plugs.length ? pickIn(e, plugs.map((q) => q.mesh)) : null;
+    if (po) return js.find((j) => j.key === plugs.find((q) => q.mesh === po)?.end) ?? null;
+    // Punto del plano de cada borne bajo el puntero (el tablero o la cara
+    // inclinada del maletín del PLC): el borne más cercano dentro de su contorno.
+    const r = canvas.getBoundingClientRect();
+    ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ptr, V.camera);
+    let best = null;
+    let bd = 0.0135; // radio del contorno del borne
+    const inv = new THREE.Matrix4();
+    for (const j of js) {
+      const jg = j.group ?? j.mesh.parent;
+      jg.updateWorldMatrix(true, false);
+      const local = ray.ray.clone().applyMatrix4(inv.copy(jg.matrixWorld).invert());
+      if (Math.abs(local.direction.z) < 1e-6) continue;
+      const tz = (0.012 - local.origin.z) / local.direction.z;
+      if (tz < 0) continue;
+      const d = Math.hypot(local.origin.x + local.direction.x * tz, local.origin.y + local.direction.y * tz);
+      if (d < bd) {
+        bd = d;
+        best = j;
+      }
+    }
+    if (!best) return null;
+    // Tapado por otra cosa (la vista desde atrás, un poste): no cuenta. Los
+    // cables banana no tapan: son finos y cuelgan justo delante de los bornes.
+    const wp = best.mesh.getWorldPosition(new THREE.Vector3());
+    const dist = ray.ray.origin.distanceTo(wp);
+    const cordMeshes = new Set((V.panel?.cords ?? []).flatMap((c) => [...c.meshes, ...(c.plugs ?? []).map((q) => q.mesh)]));
+    const blockers = [];
+    V.root?.traverse((o) => {
+      if (!o.visible || !o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi || cordMeshes.has(o)) return;
+      if (o.material?.visible === false || (o.material?.transparent && (o.material.opacity ?? 1) < 0.9)) return;
+      if (o.parent === best.mesh.parent) return;
+      blockers.push(o);
+    });
+    const hitB = ray.intersectObjects(blockers, false)[0];
+    if (hitB && hitB.distance < dist - 0.02) return null;
+    return best;
+  };
+  const cordHit = (e) => {
+    const cs = V.panel?.cords ?? [];
+    const o = cs.length ? pickIn(e, cs.flatMap((c) => c.meshes)) : null;
+    return o ? cs.find((c) => c.meshes.includes(o)) : null;
+  };
   const hoverMat = new THREE.MeshBasicMaterial({ color: 0x37d67a, transparent: true, opacity: 0.9, depthTest: false });
+  const tip = document.createElement("div");
+  tip.id = "view3d-tip";
+  tip.className = "view3d-tip";
+  tip.hidden = true;
+  canvas.parentElement?.appendChild(tip);
+  const ACT3D = { lever: "palanca", knob: "perilla", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
+  const showTip = (e, msg, warn = false) => {
+    const r = canvas.parentElement.getBoundingClientRect();
+    tip.textContent = msg;
+    tip.classList.toggle("warn", warn);
+    tip.hidden = false;
+    tip.style.left = `${Math.min(r.width - tip.offsetWidth - 10, Math.max(8, e.clientX - r.left + 14))}px`;
+    tip.style.top = `${Math.min(r.height - tip.offsetHeight - 10, Math.max(8, e.clientY - r.top + 14))}px`;
+  };
+  // Laboratorio: borne de donde sale el cable en curso y cable elegido.
+  V.lab = { from: null, cord: null, hover: null };
+  const jackHiMat = new THREE.MeshBasicMaterial({ color: 0x00d9ff });
+  const cordHiMat = new THREE.MeshBasicMaterial({ color: 0x00d9ff });
+  // Bornes unidos por dentro con el elegido: mismo tono, más tenue.
+  const jackLinkMat = new THREE.MeshBasicMaterial({ color: 0x5c8e98 });
+  /**
+   * Puntas unidas por dentro con un borne: las otras filas del mismo punto
+   * (filas en paralelo, barras de 24 V) y lo cableado de fábrica (p. ej. la
+   * barra de +24 V con el +24V del módulo PLC). Recorre los cables de fábrica
+   * del banco, también a través de bornes que no salen a banana.
+   */
+  const linkedEnds = (end) => {
+    const kit = window.JwsimLab?.kitOf?.(window.JwsimScene?.specForView?.());
+    const adj = new Map();
+    const add = (a, b) => adj.set(a, [...(adj.get(a) ?? []), b]);
+    for (const w of kit?.wiring ?? []) {
+      add(w.from, w.to);
+      add(w.to, w.from);
+    }
+    const seen = new Set([end]);
+    const todo = [end];
+    while (todo.length) for (const n of adj.get(todo.pop()) ?? []) if (!seen.has(n)) seen.add(n), todo.push(n);
+    return seen;
+  };
+  const paintLab = () => {
+    const jacks = V.panel?.labJacks ?? [];
+    const selKey = V.lab.from ?? (V.labEdit?.on ? V.labEdit.sel : null);
+    const selEnd = selKey ? jacks.find((j) => j.key === selKey)?.end : null;
+    const linked = selEnd ? linkedEnds(selEnd) : null;
+    for (const j of jacks) {
+      j.mesh.userData.base ??= j.mesh.material;
+      const sel = j.key === V.lab.from || (V.labEdit?.on && j.key === V.labEdit.sel);
+      const link = !sel && !!linked?.has(j.end);
+      j.mesh.material = sel ? jackHiMat : link ? jackLinkMat : j.mesh.userData.base;
+      if (j.halo) {
+        const on = sel || link || j.key === V.lab.hover;
+        j.halo.visible = on;
+        if (on) j.halo.material = sel ? JACK_HALO.from : j.key === V.lab.hover ? JACK_HALO.hover : JACK_HALO.link;
+      }
+    }
+    for (const c of V.panel?.cords ?? []) {
+      const on = !!V.lab.cord && c.from === V.lab.cord.from && c.to === V.lab.cord.to;
+      for (const m of [...c.meshes, ...(c.plugs ?? []).map((q) => q.mesh)]) {
+        m.userData.base ??= m.material;
+        m.material = on ? cordHiMat : m.userData.base;
+      }
+    }
+  };
+  V.paintLab = paintLab;
+  // Caminar: borne o cable banana en un punto de la pantalla (la mira o el puntero).
+  V.labJackAt = (clientX, clientY) => jackHit({ clientX, clientY });
+  V.labCordAt = (clientX, clientY) => cordHit({ clientX, clientY });
+  const labJackClick = (j, e) => {
+    const Sc = window.JwsimScene;
+    V.lab.cord = null;
+    if (Sc?.running?.()) {
+      showTip(e, "Detenga la simulación para cablear", true);
+      return;
+    }
+    if (!V.lab.from || V.lab.from === j.key) {
+      V.lab.from = V.lab.from === j.key ? null : j.key;
+      paintLab();
+      if (V.lab.from) showTip(e, `Cable banana desde ${j.label} (${j.end}) · clic en otro borne (Esc cancela)`);
+      return;
+    }
+    const a = (V.panel?.labJacks ?? []).find((q) => q.key === V.lab.from);
+    V.lab.from = null;
+    paintLab();
+    const ok = a && Sc?.addWire?.(a.end, j.end, window.JwsimLab?.cordColor?.(a.color) ?? null, { lab: [a.idx, j.idx] });
+    if (!ok) showTip(e, "Ya hay un cable entre esos dos bornes", true);
+  };
+  /**
+   * Editor de bornes: elige el borne y, si se arrastra, lo mueve por su plano
+   * (el tablero o la cara del maletín) con paso de 5 mm; al soltar se guarda
+   * en el proyecto (plant3d.lab.jacks).
+   */
+  const labJackDrag = (j, e) => {
+    const Sc = window.JwsimScene;
+    V.labEdit.sel = j.key;
+    paintLab();
+    V.labEditUi?.();
+    if (Sc?.running?.()) return;
+    const parent = j.group.parent;
+    const inv = new THREE.Matrix4();
+    const at = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      ptr.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ptr, V.camera);
+      parent.updateWorldMatrix(true, false);
+      const local = ray.ray.clone().applyMatrix4(inv.copy(parent.matrixWorld).invert());
+      if (Math.abs(local.direction.z) < 1e-6) return null;
+      const t = -local.origin.z / local.direction.z;
+      if (t < 0) return null;
+      const snap = (v) => Math.round(v / 0.005) * 0.005;
+      return [snap(local.origin.x + local.direction.x * t), snap(local.origin.y + local.direction.y * t)];
+    };
+    const p0 = at(e);
+    if (!p0) return;
+    const off = [j.group.position.x - p0[0], j.group.position.y - p0[1]];
+    let moved = null;
+    V.controls.enabled = false;
+    const move = (ev) => {
+      const p = at(ev);
+      if (!p) return;
+      moved = [+(p[0] + off[0]).toFixed(3), +(p[1] + off[1]).toFixed(3)];
+      j.group.position.set(moved[0], moved[1], j.group.position.z);
+      showTip(ev, `${j.label} · x ${moved[0].toFixed(3)} · y ${moved[1].toFixed(3)} m`);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      V.controls.enabled = true;
+      tip.hidden = true;
+      if (moved && (Math.abs(moved[0] - j.x) > 1e-4 || Math.abs(moved[1] - j.y) > 1e-4)) Sc?.setLabJack?.(j.key, { x: moved[0], y: moved[1] });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  // Ctrl+Z deshace y Ctrl+Y (o Ctrl+Mayús+Z) rehace también en la Planta 3D:
+  // cables banana, bornes movidos, módulo PLC, lo armado… (el mismo historial
+  // del esquema).
+  window.addEventListener("keydown", (e) => {
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (!ctrl || e.altKey) return;
+    const k = e.key.toLowerCase();
+    const isUndo = k === "z" && !e.shiftKey;
+    const isRedo = k === "y" || (k === "z" && e.shiftKey);
+    if (!isUndo && !isRedo) return;
+    if (document.getElementById("view3d")?.hidden || !V.visible) return;
+    if (e.target?.closest?.("input, textarea, select, [contenteditable], .monaco-editor")) return;
+    if (document.querySelector("#unsaved-modal:not([hidden]), #start:not([hidden])")) return;
+    const Sc = window.JwsimScene;
+    e.preventDefault();
+    if (Sc?.running?.()) {
+      if (V.lastPtr) showTip(V.lastPtr, "Detenga la simulación para deshacer o rehacer", true);
+      return;
+    }
+    const can = isUndo ? Sc?.canUndo?.() : Sc?.canRedo?.();
+    V.lab.from = null;
+    V.lab.cord = null;
+    // La vista se rearma con el proyecto como quedó (sin mover la cámara).
+    V.keepCamera = true;
+    try {
+      if (isUndo) Sc?.undo?.();
+      else Sc?.redo?.();
+      window.Jwsim3D?.show?.(true);
+    } finally {
+      V.keepCamera = false;
+    }
+    V.labEditUi?.();
+    if (V.lastPtr) showTip(V.lastPtr, can === false ? (isUndo ? "Nada para deshacer" : "Nada para rehacer") : isUndo ? "Deshecho (Ctrl+Z)" : "Rehecho (Ctrl+Y)", can === false);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (!V.lab.from && !V.lab.cord) return;
+    if (document.getElementById("view3d")?.hidden) return;
+    if (e.target?.closest?.("input, textarea, select, [contenteditable], .monaco-editor")) return;
+    if (e.key === "Escape") {
+      V.lab.from = null;
+      V.lab.cord = null;
+      paintLab();
+      tip.hidden = true;
+    } else if ((e.key === "Delete" || e.key === "Backspace") && V.lab.cord) {
+      e.preventDefault();
+      const { from, to } = V.lab.cord;
+      V.lab.cord = null;
+      window.JwsimScene?.removeWire?.(from, to);
+      tip.hidden = true;
+    }
+  });
+  const hiMats = {
+    active: {
+      shell: new THREE.MeshBasicMaterial({ color: 0x00d9ff, side: THREE.BackSide, transparent: true, opacity: 0.95, depthWrite: false }),
+      edge: new THREE.LineBasicMaterial({ color: 0x80f2ff, transparent: true, opacity: 0.98, depthWrite: false }),
+      tint: new THREE.MeshBasicMaterial({
+        color: 0x00d9ff,
+        transparent: true,
+        opacity: 0.26,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    },
+    idle: {
+      shell: new THREE.MeshBasicMaterial({ color: 0xff5a1f, side: THREE.BackSide, transparent: true, opacity: 0.95, depthWrite: false }),
+      edge: new THREE.LineBasicMaterial({ color: 0xffa07a, transparent: true, opacity: 0.98, depthWrite: false }),
+      tint: new THREE.MeshBasicMaterial({
+        color: 0xff5a1f,
+        transparent: true,
+        opacity: 0.26,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    },
+  };
+  const sameHit = (a, b) =>
+    !!a &&
+    !!b &&
+    (a === b || (a.door && b.door) || (a.folio && b.folio) || (!a.door && !b.door && !a.folio && !b.folio && a.id === b.id && a.act === b.act && a.key === b.key));
+  const makeOutlineGeo = (src) => {
+    const g = src.clone();
+    g.computeBoundingBox();
+    const sz = g.boundingBox?.getSize(new THREE.Vector3()) ?? new THREE.Vector3(0.03, 0.03, 0.03);
+    const pad = Math.max(0.0035, Math.min(0.012, Math.min(sz.x, sz.y, sz.z) * 0.14));
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    if (!p || !n) return g;
+    const avg = new Map();
+    const kOf = (i) => `${Math.round(p.getX(i) * 1e4)},${Math.round(p.getY(i) * 1e4)},${Math.round(p.getZ(i) * 1e4)}`;
+    for (let i = 0; i < p.count; i++) {
+      const k = kOf(i);
+      let v = avg.get(k);
+      if (!v) {
+        v = [0, 0, 0];
+        avg.set(k, v);
+      }
+      v[0] += n.getX(i);
+      v[1] += n.getY(i);
+      v[2] += n.getZ(i);
+    }
+    for (let i = 0; i < p.count; i++) {
+      const v = avg.get(kOf(i));
+      const len = Math.hypot(v[0], v[1], v[2]) || 1;
+      p.setXYZ(i, p.getX(i) + (v[0] / len) * pad, p.getY(i) + (v[1] / len) * pad, p.getZ(i) + (v[2] / len) * pad);
+    }
+    p.needsUpdate = true;
+    return g;
+  };
+  const ensureHi = (mesh) => {
+    if (!mesh?.geometry) return null;
+    if (!mesh.userData.__hi) {
+      const shell = new THREE.Mesh(makeOutlineGeo(mesh.geometry), hiMats.active.shell);
+      shell.userData.__isHi = true;
+      shell.raycast = () => {};
+      shell.renderOrder = 18;
+      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 24), hiMats.active.edge);
+      lines.userData.__isHi = true;
+      lines.scale.setScalar(1.006);
+      lines.raycast = () => {};
+      lines.renderOrder = 20;
+      const tint = new THREE.Mesh(mesh.geometry, hiMats.active.tint);
+      tint.userData.__isHi = true;
+      tint.raycast = () => {};
+      tint.renderOrder = 19;
+      mesh.add(shell, lines, tint);
+      mesh.userData.__hi = { shell, lines, tint };
+    }
+    return mesh.userData.__hi;
+  };
+  const setHighlight = (h) => {
+    const running = !!window.JwsimScene?.running?.();
+    const key = h ? `${h.door ? "door" : h.folio ? "folio" : h.id}|${h.act ?? ""}|${h.key ?? ""}|${running ? 1 : 0}` : "";
+    if (key === (V.hiKey ?? "")) return;
+    V.hiKey = key;
+    for (const m of V.hiMeshes ?? []) {
+      if (m.userData?.__hi) {
+        m.userData.__hi.shell.visible = false;
+        m.userData.__hi.lines.visible = false;
+        m.userData.__hi.tint.visible = false;
+      }
+    }
+    V.hiMeshes = [];
+    if (!h) return;
+    const tone = h.door || h.folio || running ? hiMats.active : hiMats.idle;
+    for (const item of V.hits ?? []) {
+      if (!sameHit(item, h)) continue;
+      const hi = ensureHi(item.mesh);
+      if (!hi) continue;
+      hi.shell.material = tone.shell;
+      hi.lines.material = tone.edge;
+      hi.tint.material = tone.tint;
+      hi.shell.visible = true;
+      hi.lines.visible = true;
+      hi.tint.visible = true;
+      V.hiMeshes.push(item.mesh);
+    }
+  };
+  V.setHighlight = setHighlight;
+  const clearFocusHi = () => {
+    clearTimeout(V.focusTimer);
+    if (V.focusBox) {
+      V.focusBox.removeFromParent();
+      V.focusBox.geometry?.dispose?.();
+      V.focusBox = null;
+    }
+    for (const m of V.focusMeshes ?? []) {
+      if (m.userData?.__hi && !(V.hiMeshes ?? []).includes(m)) {
+        m.userData.__hi.shell.visible = false;
+        m.userData.__hi.lines.visible = false;
+        m.userData.__hi.tint.visible = false;
+      }
+    }
+    V.focusMeshes = [];
+  };
+  V.clearFocusHi = clearFocusHi;
+  V.focusFlash = (obj) => {
+    clearFocusHi();
+    if (!obj) return;
+    obj.traverse((m) => {
+      if (!m.isMesh || m.userData?.isLabel || m.userData?.isShadow || m.userData?.__isHi) return;
+      const hi = ensureHi(m);
+      if (!hi) return;
+      hi.shell.material = hiMats.active.shell;
+      hi.lines.material = hiMats.active.edge;
+      hi.tint.material = hiMats.active.tint;
+      hi.shell.visible = true;
+      hi.lines.visible = true;
+      hi.tint.visible = true;
+      V.focusMeshes.push(m);
+    });
+    const box = new THREE.BoxHelper(obj, 0x00d9ff);
+    box.material.transparent = true;
+    box.material.opacity = 0.9;
+    box.material.depthTest = false;
+    box.renderOrder = 25;
+    V.scene.add(box);
+    V.focusBox = box;
+    V.focusTimer = setTimeout(clearFocusHi, 2800);
+  };
+  canvas.addEventListener("pointerleave", () => {
+    tip.hidden = true;
+    if (V.lab?.hover) {
+      V.lab.hover = null;
+      V.paintLab?.();
+    }
+    if (!V.walking) setHighlight(null);
+  });
   canvas.addEventListener("pointermove", (e) => {
-    if (e.buttons) return;
+    if (V.folioOpen) {
+      tip.hidden = true;
+      if (!V.walking) setHighlight(null);
+      canvas.style.cursor = "";
+      return;
+    }
+    if (e.buttons) {
+      tip.hidden = true;
+      return;
+    }
+    V.lastPtr = { clientX: e.clientX, clientY: e.clientY };
+    // Laboratorio: ayuda sobre bornes y cables banana.
+    // En Caminar con el mouse capturado, la mira la resuelve scene3d-caminar.js.
+    const walkLock = V.walking && !!document.pointerLockElement;
+    const jh = !walkLock && !V.diagOn ? jackHit(e) : null;
+    if (!walkLock && (jh?.key ?? null) !== V.lab.hover) {
+      V.lab.hover = jh?.key ?? null;
+      paintLab();
+    }
+    const ch = jh || (V.walking && document.pointerLockElement) ? null : cordHit(e);
+    if (jh || ch) {
+      setHighlight(null);
+      const run = !!window.JwsimScene?.running?.();
+      const msg = jh
+        ? V.labEdit?.on
+          ? `${jh.label} (${jh.key}) · arrastre para moverlo`
+          : run
+          ? `${jh.label} (${jh.end}) · detenga la simulación para cablear`
+          : V.lab.from
+            ? V.lab.from === jh.key
+              ? `${jh.label} · clic de nuevo para soltar`
+              : `${jh.label} (${jh.end}) · clic: cable banana desde ${V.lab.from.split("#")[0]}`
+            : `${jh.label} (${jh.end})`
+        : `Cable banana ${ch.from} → ${ch.to} · clic para elegirlo, Supr para quitarlo`;
+      showTip(e, msg, run && !!jh);
+      canvas.style.cursor = "pointer";
+      return;
+    }
     const t = termHit(e);
     // Solo se resalta el borne bajo el mouse.
     if (V.hoverTerm && V.hoverTerm !== t?.mesh) {
@@ -1222,26 +2045,122 @@ function setupPicking(canvas) {
       t.mesh.material = hoverMat;
       V.hoverTerm = t.mesh;
     }
-    canvas.style.cursor = folioHit(e) || t || (window.JwsimScene?.running?.() && pick(e)) ? "pointer" : "";
+    const ph = pick(e);
+    const running = !!window.JwsimScene?.running?.();
+    if (!V.walking) {
+      setHighlight(ph);
+      let msg = "";
+      if (ph?.folio || (!t && folioHit(e))) msg = "Clic: abrir planos del tablero";
+      else if (ph?.door) msg = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
+      else if (ph && !running) msg = `${ph.id}${ph.act ? ` · ${ACT3D[ph.act] ?? ph.act}` : ""} · Inicia la simulación para accionar`;
+      if (msg) {
+        const r = canvas.parentElement.getBoundingClientRect();
+        tip.textContent = msg;
+        tip.classList.toggle("warn", !!ph && !ph.door && !ph.folio && !running);
+        tip.hidden = false;
+        tip.style.left = `${Math.min(r.width - tip.offsetWidth - 10, Math.max(8, e.clientX - r.left + 14))}px`;
+        tip.style.top = `${Math.min(r.height - tip.offsetHeight - 10, Math.max(8, e.clientY - r.top + 14))}px`;
+      } else {
+        tip.hidden = true;
+      }
+    } else {
+      tip.hidden = true;
+    }
+    canvas.style.cursor = folioHit(e) || t || ph?.door || ph?.folio || (running && ph) ? "pointer" : "";
+  });
+  // Con Planos abiertos: clic fuera (en la vista 3D o fuera del panel) los cierra sin mover la cámara.
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!V.folioOpen) return;
+      const t = e.target;
+      if (t?.closest?.("#view3d-folio, #view3d-diag, #view3d-diag-btn")) return;
+      tip.hidden = true;
+      if (t?.closest?.("#view3d")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      openFolio(false);
+    },
+    { capture: true },
+  );
+  window.addEventListener(
+    "wheel",
+    (e) => {
+      if (!V.folioOpen) return;
+      const t = e.target;
+      if (t?.closest?.("#view3d-folio") || !t?.closest?.("#view3d")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    { capture: true, passive: false },
+  );
+  window.addEventListener("keydown", (e) => {
+    if (!V.folioOpen || e.key !== "Escape") return;
+    if (document.querySelector("#unsaved-modal, #start:not([hidden]), #mi-jwplc:not([hidden]), .iec-edit:not([hidden])")) return;
+    e.preventDefault();
+    openFolio(false);
   });
   canvas.addEventListener(
     "pointerdown",
     (e) => {
+      tip.hidden = true;
       const Sc = window.JwsimScene;
       if (e.button !== 0) return;
-      if (folioHit(e) && !termHit(e)) {
+      // Laboratorio: clic en un borne banana y en otro tiende el cable; clic
+      // en un cable lo elige (Supr lo quita).
+      const jk = jackHit(e);
+      // Editor de bornes: clic elige el borne y arrastrarlo lo mueve en su plano.
+      if (V.labEdit?.on) {
+        if (!jk) return;
         e.stopImmediatePropagation();
-        openFolio(true);
+        labJackDrag(jk, e);
         return;
       }
+      if (jk && !termHit(e)) {
+        e.stopImmediatePropagation();
+        labJackClick(jk, e);
+        return;
+      }
+      const cd = !jk ? cordHit(e) : null;
+      if (cd) {
+        e.stopImmediatePropagation();
+        V.lab.from = null;
+        // Otro clic en el mismo cable lo suelta.
+        const same = V.lab.cord && V.lab.cord.from === cd.from && V.lab.cord.to === cd.to;
+        V.lab.cord = same ? null : { from: cd.from, to: cd.to };
+        paintLab();
+        if (same) tip.hidden = true;
+        else showTip(e, `Cable ${cd.from} → ${cd.to} elegido · Supr para quitarlo, Esc o otro clic en él para soltarlo`);
+        return;
+      }
+      // Un clic en otro lado (para girar o acercar la vista) no suelta el borne
+      // ni el cable elegidos: se sueltan con Esc o con otro clic en el mismo.
       const t = termHit(e);
       if (t) {
         e.stopImmediatePropagation();
         probeTerm(t.end);
         return;
       }
-      if (!Sc?.running?.()) return;
       const h = pick(e);
+      if (h?.folio || folioHit(e)) {
+        e.stopImmediatePropagation();
+        if (e.__walk && document.pointerLockElement) document.exitPointerLock?.();
+        openFolio(true);
+        return;
+      }
+      if (h?.door) {
+        // Clic (sin arrastrar) en la puerta: abre o cierra; arrastrando sigue girando la vista.
+        const x0 = e.clientX, y0 = e.clientY;
+        const up = (u) => {
+          window.removeEventListener("pointerup", up);
+          if (e.__walk || Math.hypot(u.clientX - x0, u.clientY - y0) < 6) setDoor(!V.doorOpen);
+        };
+        window.addEventListener("pointerup", up);
+        if (e.__walk) up(e);
+        return;
+      }
+      if (!Sc?.running?.()) return;
       if (!h) return;
       if (h.key) {
         // Tecla del JWPLC Basic: apretada mientras se mantiene el clic.
@@ -1398,16 +2317,32 @@ function openFolio(on) {
   if (on && !iec.available()) return;
   // Caminando con el mouse capturado: soltarlo para poder usar los planos.
   if (on && document.pointerLockElement) document.exitPointerLock?.();
+  V.folioOpen = !!on;
   if (on) {
     if (!V.folioHome) V.folioHome = { parent: view.parentElement, next: view.nextElementSibling };
     holder.appendChild(view);
+    const pt = window.Jwsim3D?.folioScreen?.();
+    const wrap = holder.parentElement?.getBoundingClientRect();
+    if (pt && wrap && wrap.width > 0 && wrap.height > 0) {
+      const cx = wrap.left + wrap.width / 2;
+      const cy = wrap.top + wrap.height / 2;
+      holder.style.setProperty("--folio-ox", `${Math.round(pt[0] - cx)}px`);
+      holder.style.setProperty("--folio-oy", `${Math.round(pt[1] - cy)}px`);
+    } else {
+      holder.style.removeProperty("--folio-ox");
+      holder.style.removeProperty("--folio-oy");
+    }
+    holder.classList.remove("is-opening");
     holder.hidden = false;
+    void holder.offsetWidth;
+    holder.classList.add("is-opening");
     iec.show(true);
     window.dispatchEvent(new Event("resize"));
     document.getElementById("iec-fit")?.click();
     return;
   }
   if (holder.hidden) return;
+  holder.classList.remove("is-opening");
   holder.hidden = true;
   iec.show(false);
   if (V.folioHome) V.folioHome.parent.insertBefore(view, V.folioHome.next);
@@ -1577,14 +2512,18 @@ function rebuild(spec) {
   );
   // El cilindro de un tope o desviador va dibujado en su cinta.
   const onBelt = new Set(
-    spec.devices.filter((d) => CONVEYORS.has(d.type)).flatMap((d) => [d.params?.tope, d.params?.desvio]).filter(Boolean).map((r) => String(r).split(".")[0]),
+    spec.devices.filter((d) => CONVEYORS.has(d.type) || d.type === "jwsim/feeder").flatMap((d) => [d.params?.tope, d.params?.desvio, d.params?.empujador]).filter((r) => r && Number.isNaN(Number(r))).map((r) => String(r).split(".")[0]),
   );
   const plant = spec.devices.filter((d) => PLANT.has(d.type) && !(d.type === "jwsim/tank" && onRoof.has(d.id)) && !(CYLINDERS.has(d.type) && onBelt.has(d.id))).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
   let x = 0;
   const huds = [];
   V.panel = null;
+  queueMicrotask(() => V.labPlcUi?.());
+  V.pneuBoards = [];
   V.field = [];
   V.hits = [];
+  V.hiMeshes = [];
+  V.hiKey = "";
   V.zFront = 0;
   V.armIndex = new Map();
   // Todo apoya en la rejilla del piso (0,5 m o 0,25 m): la esquina de cada
@@ -1595,9 +2534,11 @@ function rebuild(spec) {
   if (!plant.some((d) => d.type === "jwsim/building-water") && spec.devices.some((d) => d.type === "jwsim/jwplc-basic")) {
     // Sin planta y solo con equipos de riel y de frente (las prácticas del
     // curso): banco de trabajo en vez de tablero. plant3d.banco lo fuerza.
-    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
-    const bench = spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
-    const panel = buildPanel(spec, { bench });
+    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|transformer|igniter|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|relay-4|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-latch|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
+    // Laboratorio virtual: el módulo prearmado se arma como banco sobre la mesa.
+    const kit = window.JwsimLab?.kitOf?.(spec) ?? null;
+    const bench = kit ? true : spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
+    const panel = buildPanel(spec, { bench, kit });
     panel.bench = bench;
     panel.group.position.set(panel.W / 2, 0, 0);
     // Sin x/z (sólo se armó la placa o la puerta) el tablero queda en su sitio automático.
@@ -1605,15 +2546,101 @@ function rebuild(spec) {
     if (pp && Number.isFinite(pp.x) && Number.isFinite(pp.z)) placeAt(panel.group, pp);
     align(panel.group, spec.plant3d?.panel);
     armTag(panel.group, "panel", "panel");
-    const tag = label(bench ? "Banco de trabajo" : "Tablero");
+    const tag = label(kit ? `Laboratorio · ${kit.name}${kit.plcModules ? ` · ${kit.module ? kit.module.short : "sin PLC"}` : ""}` : bench ? "Banco de trabajo" : "Tablero");
     tag.position.set(0, panel.bottom + panel.H + 0.2, 0);
     panel.group.add(tag);
     V.root.add(panel.group);
     V.panel = panel;
     x = panel.group.position.x + panel.W / 2 + 1.0;
   }
+  // Agrupar cilindros neumáticos en bancos horizontales de 2 o 3 (p. ej. 4 → 2+2),
+  // o usar bancos personalizados definidos en scene.plant3d.pneuBoards.
+  const cylRacks = new Map(); // id líder -> { devs, cfg }
+  const cylSkip = new Set();
+  const plantCyls = plant.filter((d) => CYLINDERS.has(d.type));
+  const plantCylMap = new Map(plantCyls.map((d) => [d.id, d]));
+  const assignedCyl = new Set();
+  const usedBoardIds = new Set();
+  // Laboratorio electroneumático: sus cilindros en una placa sobre el tablero.
+  const labPneu = window.JwsimLab?.kitOf?.(spec)?.pneu ?? null;
+  if (labPneu && V.panel) {
+    const devs = labPneu.cylinders.map((id) => plantCylMap.get(id)).filter(Boolean);
+    if (devs.length) {
+      for (const q of devs) assignedCyl.add(q.id);
+      cylRacks.set(devs[0].id, { devs, cfg: { id: "LAB", custom: true, lab: labPneu, size: labPneu.size, grid: 0.05, p3: null, coords: labPneu.coords } });
+      for (let j = 1; j < devs.length; j++) cylSkip.add(devs[j].id);
+    }
+  }
+  for (const b of spec.plant3d?.pneuBoards ?? []) {
+    if (!b || typeof b !== "object") continue;
+    if (labPneu && b.id === "LAB") continue; // la del laboratorio es parte del tablero
+    const devs = Object.keys(b.layout ?? {})
+      .filter((id) => plantCylMap.has(id) && !assignedCyl.has(id))
+      .map((id) => plantCylMap.get(id));
+    if (!devs.length) continue;
+    for (const q of devs) assignedCyl.add(q.id);
+    const bid = String(b.id || "");
+    if (bid) usedBoardIds.add(bid);
+    const p3 = Number.isFinite(Number(b.x)) && Number.isFinite(Number(b.z)) ? { x: Number(b.x), z: Number(b.z), r: Number(b.r) || 0 } : null;
+    cylRacks.set(devs[0].id, {
+      devs,
+      cfg: { id: bid || null, custom: true, size: b.size, grid: Number(b.grid) || 0.05, p3, coords: devs.map((q) => b.layout[q.id]) },
+    });
+    for (let j = 1; j < devs.length; j++) cylSkip.add(devs[j].id);
+  }
+  const nextBoardId = () => {
+    for (let i = 1; ; i++) {
+      const id = `BN${i}`;
+      if (!usedBoardIds.has(id)) {
+        usedBoardIds.add(id);
+        return id;
+      }
+    }
+  };
+  const batchCounts = (n) => {
+    const k = Math.ceil(n / 3);
+    const out = [];
+    let rem = n;
+    for (let i = 0; i < k; i++) {
+      const c = Math.ceil(rem / (k - i));
+      out.push(c);
+      rem -= c;
+    }
+    return out;
+  };
+  const assignBatches = (list) => {
+    let idx = 0;
+    for (const c of batchCounts(list.length)) {
+      const grp = list.slice(idx, idx + c);
+      cylRacks.set(grp[0].id, {
+        devs: grp,
+        cfg: { id: nextBoardId(), custom: false, size: null, grid: 0.05, p3: grp[0].p3 ?? null, coords: null },
+      });
+      for (let j = 1; j < grp.length; j++) cylSkip.add(grp[j].id);
+      idx += c;
+    }
+  };
+  const autoCyls = [];
+  const p3Groups = new Map();
+  for (const d of plantCyls) {
+    if (assignedCyl.has(d.id)) continue;
+    if (!d.p3) {
+      autoCyls.push(d);
+    } else {
+      const key = `${Number(d.p3.x) || 0}|${Number(d.p3.z) || 0}|${Number(d.p3.r) || 0}`;
+      if (!p3Groups.has(key)) p3Groups.set(key, []);
+      p3Groups.get(key).push(d);
+    }
+  }
+  if (autoCyls.length) assignBatches(autoCyls);
+  for (const grp of p3Groups.values()) assignBatches(grp);
+
   for (const d of plant) {
+    if (cylSkip.has(d.id)) continue;
+    const rackInfo = cylRacks.get(d.id);
+    const rackDevs = rackInfo?.devs;
     const p = d.params ?? {};
+    const xBefore = x;
     const BUILD = {
       "jwsim/conveyor": buildConveyor,
       "jwsim/conveyor-physics": buildConveyorPhysics,
@@ -1627,8 +2654,9 @@ function rebuild(spec) {
       "jwsim/chlorinator": buildChlorinator,
       "jwsim/compressor": buildCompressor,
       "jwsim/service-unit": buildServiceUnit,
+      "jwsim/kuka-kr60": buildKukaKr60,
     };
-    const model = (BUILD[d.type] ?? buildCylinder)(p, spec);
+    const model = rackDevs ? buildCylinder(p, spec, rackDevs.length, rackInfo.cfg) : (BUILD[d.type] ?? buildCylinder)(p, spec);
     if (model.panel?.vfds) V.panel = model.panel;
     // Montacargas: los pulsadores de llamada van en la botonera de su piso.
     if (model.station) {
@@ -1644,102 +2672,200 @@ function rebuild(spec) {
     const [w] = model.size;
     // El tanque se dibuja centrado en su eje; el resto desde su borde izquierdo.
     model.group.position.set(d.type === "jwsim/tank" ? x + 0.6 : x, 0, 0);
-    if (d.p3) placeAt(model.group, d.p3);
-    const sh = align(model.group, d.p3);
-    if (!d.p3) x += sh.dx;
+    const placeP3 = rackDevs ? rackInfo.cfg.p3 : d.p3;
+    if (placeP3) placeAt(model.group, placeP3);
+    const sh = align(model.group, placeP3);
+    if (!placeP3) x += sh.dx;
+    // Cinta que recibe de un alimentador: arranca pegada a su mesa.
+    if (CONVEYORS.has(d.type) && !d.p3 && p.desde) {
+      const f = V.objects.get(String(p.desde).split(".")[0]);
+      if (f && f.type === "jwsim/feeder" && f.model.pusherId) {
+        model.group.position.x = f.model.group.position.x + f.model.size[0];
+        model.group.position.z = f.model.group.position.z;
+        x = model.group.position.x;
+      }
+    }
+    // Robot con sensor en la cinta: toma la caja parada contra el tope.
+    if (d.type === "jwsim/kuka-kr60" && !d.p3 && p.sensor) {
+      const c = V.objects.get(String(p.sensor).split(".")[0]);
+      if (c && CONVEYORS.has(c.type)) {
+        const cp = spec.devices.find((q) => q.id === String(p.sensor).split(".")[0])?.params ?? {};
+        const stop = Number(cp.tope ?? 0);
+        const at = stop > 0 ? stop - c.model.len / 2 : c.model.sB;
+        model.group.position.x = c.model.group.position.x + at - model.tomaX;
+        model.group.position.z = c.model.group.position.z;
+        x = model.group.position.x;
+      }
+    }
+    // Robot: la mesa de toma queda justo bajo el final de la cinta que lo alimenta.
+    if (d.type === "jwsim/kuka-kr60" && !d.p3 && p.desde && !p.sensor) {
+      const c = V.objects.get(String(p.desde).split(".")[0]);
+      if (c && CONVEYORS.has(c.type)) {
+        model.group.position.x = c.model.group.position.x + c.model.size[0] + 0.12 - model.tomaX;
+        model.group.position.z = c.model.group.position.z;
+        x = model.group.position.x;
+      }
+    }
     armTag(model.group, "dev", d.id);
-    const tag = label(d.id);
-    tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : d.type === "jwsim/bin" ? 0.9 : d.type === "jwsim/feeder" ? 2.0 : CYLINDERS.has(d.type) ? 1.85 : AIR.has(d.type) ? 1.55 : 2.2, 0);
-    model.group.add(tag);
+    if (!rackDevs) {
+      const tag = label(d.id);
+      tag.position.set(w / 2 - (d.type === "jwsim/tank" ? 0.6 : 0), d.type === "jwsim/door" ? 2.9 : d.type === "jwsim/building-water" ? model.height + 0.2 : d.type === "jwsim/lift" ? model.tall + 0.6 : d.type === "jwsim/bin" ? 0.9 : d.type === "jwsim/feeder" ? 2.0 : d.type === "jwsim/kuka-kr60" ? 3.2 : d.type === "jwsim/compressor" ? 0.9 : d.type === "jwsim/service-unit" ? 1.35 : 2.2, 0);
+      model.group.add(tag);
+    }
     V.root.add(model.group);
-    // Sensores enlazados a este equipo.
-    const beacons = [];
-    for (const s of spec.devices.filter((q) => SENSORS.has(q.type) && sourceOf(q).startsWith(`${d.id}.`))) {
-      const key = sourceOf(s).slice(d.id.length + 1);
-      if (s.type === "jwsim/sensor-cylinder") {
-        // Sobre el tubo (radio 0.09, eje a 0.9 m): atrás si marca retraído, adelante si extendido.
-        const b = slotSensor();
-        b.position.set(s.params.end === "extendido" ? CYL.front - 0.14 : CYL.rear + 0.1, CYL.y + CYL.tubeR + 0.012, CYL.z);
-        const t = label(s.id);
-        t.position.y = 0.06;
-        b.add(t);
-        (model.cyl ?? model.group).add(b);
-        beacons.push({ id: s.id, b });
-        continue;
-      }
-      const min = Number(s.params.min ?? (s.params.alto != null ? Number(s.params.alto) / 100 : 1));
-      if (CYLINDERS.has(d.type) && s.type === "jwsim/limit-switch") {
-        // Rodillo justo bajo la cabeza del vástago en su posición (0..1).
-        const max = Number(s.params.max ?? min);
-        const cylPos = Math.max(0, Math.min(1, (min + max) / 2));
-        const b = rollerSwitch();
-        b.position.set(headX(cylPos) + 0.03, CYL.y - CYL.headR - 0.016 - 0.05, CYL.z);
-        const t = label(s.id);
-        t.position.y = -0.17;
-        b.add(t);
-        model.cyl.add(b);
-        beacons.push({ id: s.id, b });
-        continue;
-      }
-      if (model.liftSwitch && s.type === "jwsim/limit-switch") {
-        const b = model.liftSwitch(s, key, LIFT_K);
-        if (b) {
+    const mountSensorsFor = (dev, slotModel) => {
+      const beacons = [];
+      for (const s of spec.devices.filter((q) => SENSORS.has(q.type) && (sourceOf(q).startsWith(`${dev.id}.`) || (slotModel.pusherId && sourceOf(q).startsWith(`${slotModel.pusherId}.`))))) {
+        const key = sourceOf(s).slice(dev.id.length + 1);
+        if (slotModel.reed && s.type === "jwsim/sensor-cylinder") {
+          const b = slotModel.reed(s.params.end);
+          const t = label(s.id);
+          t.position.y = 0.08;
+          b.add(t);
+          slotModel.group.add(b);
           beacons.push({ id: s.id, b });
           continue;
         }
-      }
-      if (model.sensor) {
-        const b = model.sensor(key);
+        if (s.type === "jwsim/sensor-cylinder") {
+          const b = slotSensor();
+          b.position.set(s.params.end === "extendido" ? CYL.front - CYL.capLen - 0.025 : CYL.rear + CYL.capLen + 0.025, CYL.y + CYL.tubeR + 0.0125, CYL.z);
+          const t = label(s.id);
+          t.position.y = 0.05;
+          b.add(t);
+          (slotModel.cyl ?? slotModel.group).add(b);
+          beacons.push({ id: s.id, b });
+          continue;
+        }
+        const min = Number(s.params.min ?? (s.params.alto != null ? Number(s.params.alto) / 100 : 1));
+        if (CYLINDERS.has(dev.type) && s.type === "jwsim/limit-switch") {
+          const max = Number(s.params.max ?? min);
+          const cylPos = Math.max(0, Math.min(1, (min + max) / 2));
+          const b = rollerSwitch();
+          b.position.set(headX(cylPos) + 0.0125, CYL.y - CYL.headR - 0.0125 - 0.05, CYL.z);
+          const t = label(s.id);
+          t.position.y = -0.155;
+          b.add(t);
+          slotModel.cyl.add(b);
+          beacons.push({ id: s.id, b });
+          continue;
+        }
+        if (slotModel.liftSwitch && s.type === "jwsim/limit-switch") {
+          const b = slotModel.liftSwitch(s, key, LIFT_K);
+          if (b) {
+            beacons.push({ id: s.id, b });
+            continue;
+          }
+        }
+        if (slotModel.sensor) {
+          const b = slotModel.sensor(key);
+          const t = label(s.id);
+          t.position.set(0, -0.1, -0.12);
+          b.add(t);
+          slotModel.group.add(b);
+          beacons.push({ id: s.id, b });
+          continue;
+        }
+        const onTank = dev.type === "jwsim/tank";
+        const sw = s.type === "jwsim/limit-switch" && !CONVEYORS.has(dev.type) && !onTank;
+        const b = onTank ? levelSwitch() : sw ? rollerSwitch() : beacon();
+        if (sw) b.scale.setScalar(2.2);
+        if (CONVEYORS.has(dev.type)) b.position.set(key === "sensorB" ? slotModel.sB : slotModel.sA, 0.7, slotModel.W / 2 + 0.25);
+        else if (onTank) b.position.set(-slotModel.wallR(min), 0.2 + Math.max(0.04, Math.min(0.97, min)) * slotModel.H, 0);
+        else if (dev.type === "jwsim/lift") {
+          const k = key === "altura" ? Math.max(-0.4, Math.min(Number(dev.params?.entrePisos ?? 3) * 5, min)) * LIFT_K : Number(key.replace(/\D/g, "") || 0) * Number(dev.params?.entrePisos ?? 3) * LIFT_K;
+          b.position.set(key === "altura" ? -0.35 : 1.5, Math.max(0, k), key === "altura" ? 0.6 : -0.65);
+          slotModel.usedSw ??= [];
+          const near = slotModel.usedSw.filter((q) => q.x === b.position.x && Math.abs(q.y - b.position.y) < 0.3).length;
+          if (near) b.position.z += (key === "altura" ? -0.42 : 0.42) * near;
+          slotModel.usedSw.push({ x: b.position.x, y: b.position.y });
+        } else if (dev.type === "jwsim/door") b.position.set(key === "persona" ? 0.2 : min > 0.5 ? 2 * slotModel.A - 0.2 : slotModel.A - 0.2, 0, 0.35);
+        else b.position.set(min > 0.5 ? 1.4 : 0.9, 0, 0.35);
+        if (sw) b.position.y += 0.25;
+        if (sw && dev.type === "jwsim/lift") {
+          const px = b.position.x < 0.55 ? 0 : 1.1;
+          const len = Math.abs(b.position.x - px);
+          const br = box(len, 0.03, 0.03, mat(0x5b6470, { metalness: 0.4 }));
+          br.position.set((b.position.x + px) / 2, b.position.y - 0.13, b.position.z);
+          slotModel.group.add(br);
+        }
         const t = label(s.id);
-        t.position.set(0, -0.1, -0.12);
+        t.position.y = onTank ? 0.08 : sw ? 0.1 : 0.8;
+        if (onTank) t.position.x = -0.12;
         b.add(t);
-        model.group.add(b);
+        slotModel.group.add(b);
         beacons.push({ id: s.id, b });
-        continue;
       }
-      // Un final de carrera se ve como tal (palanca con rodillo); el resto, baliza.
-      const onTank = d.type === "jwsim/tank";
-      const sw = s.type === "jwsim/limit-switch" && !CONVEYORS.has(d.type) && !onTank;
-      const b = onTank ? levelSwitch() : sw ? rollerSwitch() : beacon();
-      if (sw) b.scale.setScalar(2.2);
-      if (CONVEYORS.has(d.type)) b.position.set(key === "sensorB" ? model.sB : model.sA, 0.7, model.W / 2 + 0.25);
-      else if (onTank) b.position.set(-model.wallR(min), 0.2 + Math.max(0.04, Math.min(0.97, min)) * model.H, 0);
-      else if (d.type === "jwsim/lift") {
-        const k = key === "altura" ? Math.max(-0.4, Math.min(Number(d.params?.entrePisos ?? 3) * 5, min)) * LIFT_K : Number(key.replace(/\D/g, "") || 0) * Number(d.params?.entrePisos ?? 3) * LIFT_K;
-        b.position.set(key === "altura" ? -0.35 : 1.5, Math.max(0, k), key === "altura" ? 0.6 : -0.65);
-        // Dos finales a casi la misma altura (p. ej. el de piso y el de
-        // seguridad del extremo): el segundo va a su lado, no encima.
-        model.usedSw ??= [];
-        const near = model.usedSw.filter((q) => q.x === b.position.x && Math.abs(q.y - b.position.y) < 0.3).length;
-        if (near) b.position.z += (key === "altura" ? -0.42 : 0.42) * near;
-        model.usedSw.push({ x: b.position.x, y: b.position.y });
-      } else if (d.type === "jwsim/door") b.position.set(key === "persona" ? 0.2 : min > 0.5 ? 2 * model.A - 0.2 : model.A - 0.2, 0, 0.35);
-      else b.position.set(min > 0.5 ? 1.4 : 0.9, 0, 0.35);
-      if (sw) b.position.y += 0.25;
-      // En el montacargas, el final de carrera va con su ménsula al perfil del pozo.
-      if (sw && d.type === "jwsim/lift") {
-        const px = b.position.x < 0.55 ? 0 : 1.1;
-        const len = Math.abs(b.position.x - px);
-        const br = box(len, 0.03, 0.03, mat(0x5b6470, { metalness: 0.4 }));
-        br.position.set((b.position.x + px) / 2, b.position.y - 0.13, b.position.z);
-        model.group.add(br);
+      return beacons;
+    };
+    if (rackDevs) {
+      const boardId = rackInfo.cfg.id || nextBoardId();
+      model.group.userData.arm.ids = rackDevs.map((q) => q.id);
+      model.group.userData.arm.pneuId = boardId;
+      for (const q of rackDevs) V.armIndex.set(`dev:${q.id}`, model.group);
+      const multiRow = model.slots.some((sl) => Math.abs(sl.ly - model.slots[0].ly) > 0.15);
+      model.group.userData.pneu = {
+        id: boardId,
+        custom: rackInfo.cfg.custom,
+        w: model.w,
+        h: model.h,
+        yBottom: model.yBottom,
+        yTop: model.yTop,
+        zPanel: -0.0125,
+        grid: rackInfo.cfg.grid,
+        cylBox: CYL_BOX,
+        items: rackDevs.map((q, idx) => ({
+          id: q.id,
+          cyl: model.slots[idx].cyl,
+          lx: model.slots[idx].lx,
+          ly: model.slots[idx].ly,
+        })),
+      };
+      V.pneuBoards.push(model.group);
+      rackDevs.forEach((q, idx) => {
+        const sl = model.slots[idx];
+        sl.cyl.userData.pneuCyl = q.id;
+        const tag = label(q.id);
+        // Laboratorio: cada válvula ya lleva su placa (Y1…) en el tablero.
+        if (rackInfo.cfg.lab) tag.visible = false;
+        if (multiRow) {
+          tag.position.set(CYL.rear + 0.225, CYL.y + 0.135, CYL.z);
+          sl.cyl.add(tag);
+        } else {
+          tag.position.set(sl.lx + 0.4, model.yTop + 0.2, 0);
+          model.group.add(tag);
+        }
+        const slotModel = { group: model.group, focusObj: sl.cyl, cyl: sl.cyl, rod: sl.rod, tip: sl.tip, S: model.S, size: model.size };
+        const beacons = mountSensorsFor(q, slotModel);
+        V.objects.set(q.id, { type: q.type, model: slotModel, beacons, motor: String(q.params?.motor ?? "").split(".")[0] });
+        huds.push(q.id);
+      });
+    } else {
+      const beacons = mountSensorsFor(d, model);
+      V.objects.set(d.id, { type: d.type, model, beacons, motor: String(p.motor ?? "").split(".")[0] });
+      // Cisterna en la azotea: es su propio equipo (nivel, rebalse) aunque la dibuje el edificio.
+      if (model.tank) {
+        const tt = label(model.tankId);
+        tt.position.set(0, model.tank.H + 0.6, 0);
+        model.tank.group.add(tt);
+        V.objects.set(model.tankId, { type: "jwsim/tank", model: model.tank, beacons: [], motor: "" });
       }
-      const t = label(s.id);
-      t.position.y = onTank ? 0.08 : sw ? 0.1 : 0.8;
-      if (onTank) t.position.x = -0.12;
-      b.add(t);
-      model.group.add(b);
-      beacons.push({ id: s.id, b });
+      huds.push(d.id);
     }
-    V.objects.set(d.id, { type: d.type, model, beacons, motor: String(p.motor ?? "").split(".")[0] });
-    // Cisterna en la azotea: es su propio equipo (nivel, rebalse) aunque la dibuje el edificio.
-    if (model.tank) {
-      const tt = label(model.tankId);
-      tt.position.set(0, model.tank.H + 0.6, 0);
-      model.tank.group.add(tt);
-      V.objects.set(model.tankId, { type: "jwsim/tank", model: model.tank, beacons: [], motor: "" });
+    // Laboratorio: la placa de cilindros va en el tablero del banco (no en la fila de la planta).
+    if (rackInfo?.cfg?.lab && V.panel?.hinge) {
+      const L = rackInfo.cfg.lab;
+      for (const q of rackDevs) V.armIndex.delete(`dev:${q.id}`);
+      V.pneuBoards = V.pneuBoards.filter((b) => b !== model.group);
+      // Es parte del tablero: no se elige ni se mueve en «Armar».
+      delete model.group.userData.arm;
+      delete model.group.userData.pneu;
+      V.panel.hinge.add(model.group);
+      model.group.scale.setScalar(L.scale);
+      model.group.rotation.set(0, 0, 0);
+      model.group.position.set(L.x, L.y, 0.004);
+      x = xBefore;
+      continue;
     }
-    huds.push(d.id);
     x += w + 1.2;
   }
   // Campo: lo que no dibuja ninguna planta va en una fila adelante, con su
@@ -1760,7 +2886,8 @@ function rebuild(spec) {
     return true;
   });
   const lampsBy = (c) => spec.devices.find((d) => d.type === "jwsim/lamp" && d.params?.color === c);
-  const traffic = !plant.length && ["rojo", "amarillo", "verde"].every(lampsBy);
+  // En el laboratorio los pilotos van en el tablero: sin semáforo.
+  const traffic = !plant.length && !window.JwsimLab?.kitOf?.(spec) && ["rojo", "amarillo", "verde"].every(lampsBy);
   const items = [];
   if (traffic) items.push({ id: "semaforo", label: "Semáforo", model: buildTrafficLight(["rojo", "amarillo", "verde"].map((c) => ({ id: lampsBy(c).id, hex: LAMP_HEX[c] }))), w: 0.7 });
   const pumpIds = new Set(plant.filter((q) => q.type === "jwsim/sand-filter").map((q) => String(q.params?.bomba ?? "").split(".")[0]));
@@ -1853,11 +2980,15 @@ function rebuild(spec) {
   }
   const roof = [...V.objects.values()].find((o) => o.model.roofY);
   V.focus = roof ? roof.model.roofY + 0.5 : null;
+  if (V.scene.fog) {
+    V.scene.fog.near = roof ? 42 : 26;
+    V.scene.fog.far = roof ? 115 : 70;
+  }
   V.height = Math.max(0, ...[...V.objects.values()].map((o) => o.model.height ?? 0));
   contactShadows(V.root);
   sunShadows(V.root);
   normalizeLabels(V.root);
-  if (!V.keepCamera) fitView();
+  if (!V.keepCamera && !V.keepOnce) fitView();
   V.armarUi?.afterRebuild();
   const empty = document.getElementById("view3d-empty");
   if (empty) empty.hidden = plant.length > 0 || !!V.panel || items.length > 0 || pieces.length > 0;
@@ -1877,15 +3008,15 @@ function armTag(g, kind, id) {
 /** Manómetro de frente: esfera blanca y aguja que gira con la presión. */
 function gauge(r) {
   const g = new THREE.Group();
-  const rim = cyl(r, 0.03, mat(0x2a2e33, { metalness: 0.6 }), 32);
+  const rim = cyl(r, 0.025, mat(0x2a2e33, { metalness: 0.6 }), 32);
   rim.rotation.x = Math.PI / 2;
   const face = new THREE.Mesh(new THREE.CircleGeometry(r * 0.86, 32), mat(0xf4f5f6, { roughness: 0.4 }));
-  face.position.z = 0.017;
+  face.position.z = 0.0135;
   const needle = new THREE.Group();
-  const n = box(0.012, r * 0.75, 0.006, mat(0xd8282d));
+  const n = box(Math.max(0.003, r * 0.12), r * 0.75, 0.003, mat(0xd8282d));
   n.position.y = (r * 0.75) / 2;
   needle.add(n);
-  needle.position.z = 0.022;
+  needle.position.z = 0.0155;
   g.add(rim, face, needle);
   g.userData.needle = needle;
   return g;
@@ -1893,74 +3024,480 @@ function gauge(r) {
 /** Aguja a 0..max bar sobre un arco de ±130°. */
 const needleTo = (gg, bar, max) => (gg.userData.needle.rotation.z = THREE.MathUtils.degToRad(130 - (Math.max(0, Math.min(max, bar)) / max) * 260));
 
-/** Compresor de pistón sobre tanque horizontal, con motor, volante y presostato. */
+/** Compresor de pistón de 50 L sobre tanque horizontal (medidas reales en múltiplos de 2,5 cm). */
 function buildCompressor() {
   const g = new THREE.Group();
   const red = mat(0xc8312f, { metalness: 0.3, roughness: 0.45 });
-  const tank = cyl(0.32, 1.5, red, 32);
+  const tank = cyl(0.15, 0.6, red, 32);
   tank.rotation.z = Math.PI / 2;
-  tank.position.set(0.85, 0.42, 0);
-  const capL = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), red);
+  tank.position.set(0.45, 0.275, 0);
+  const capL = new THREE.Mesh(new THREE.SphereGeometry(0.15, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), red);
   capL.rotation.z = Math.PI / 2;
-  capL.position.set(0.1, 0.42, 0);
+  capL.position.set(0.15, 0.275, 0);
   const capR = capL.clone();
   capR.rotation.z = -Math.PI / 2;
-  capR.position.x = 1.6;
-  for (const x of [0.35, 1.35]) {
-    const foot = box(0.08, 0.14, 0.5, mat(COL.post));
-    foot.position.set(x, 0.07, 0);
+  capR.position.x = 0.75;
+  for (const x of [0.25, 0.65]) {
+    const foot = box(0.05, 0.15, 0.3, mat(COL.post));
+    foot.position.set(x, 0.075, 0);
     g.add(foot);
   }
-  const plate = box(1.0, 0.04, 0.5, mat(0x3a4048));
-  plate.position.set(0.85, 0.76, 0);
-  const motor = cyl(0.14, 0.38, mat(0x3d6585, { metalness: 0.35 }), 24);
+  const plate = box(0.5, 0.025, 0.25, mat(0x3a4048));
+  plate.position.set(0.45, 0.4375, 0);
+  const motor = cyl(0.075, 0.225, mat(0x3d6585, { metalness: 0.35 }), 24);
   motor.rotation.z = Math.PI / 2;
-  motor.position.set(0.5, 0.92, 0.05);
-  const pump = box(0.26, 0.3, 0.26, mat(0xa8b0b8, { metalness: 0.55, roughness: 0.35 }));
-  pump.position.set(1.1, 0.93, 0.05);
-  const head = box(0.3, 0.06, 0.3, mat(0x7b8794, { metalness: 0.5 }));
-  head.position.set(1.1, 1.11, 0.05);
+  motor.position.set(0.3, 0.525, 0.025);
+  const pump = box(0.15, 0.175, 0.15, mat(0xa8b0b8, { metalness: 0.55, roughness: 0.35 }));
+  pump.position.set(0.575, 0.5375, 0.025);
+  const head = box(0.175, 0.05, 0.175, mat(0x7b8794, { metalness: 0.5 }));
+  head.position.set(0.575, 0.65, 0.025);
   const wheel = new THREE.Group();
-  const disc = cyl(0.17, 0.03, mat(0x23272d), 28);
+  const disc = cyl(0.1, 0.025, mat(0x23272d), 28);
   disc.rotation.x = Math.PI / 2;
-  const spoke = box(0.3, 0.035, 0.035, mat(0xe7ebef));
-  spoke.position.z = 0.02;
+  const spoke = box(0.175, 0.025, 0.025, mat(0xe7ebef));
+  spoke.position.z = 0.015;
   wheel.add(disc, spoke);
-  wheel.position.set(0.82, 0.95, 0.24);
-  const sw = box(0.12, 0.1, 0.08, mat(0x1f2328));
-  sw.position.set(1.45, 0.86, 0.12);
-  const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 8), mat(COL.off, { emissive: 0x000000 }));
-  led.position.set(1.45, 0.86, 0.17);
-  const gg = gauge(0.11);
-  gg.position.set(1.62, 0.72, 0.18);
-  g.add(tank, capL, capR, plate, motor, pump, head, wheel, sw, led, gg);
-  return { group: g, wheel, led, gauge: gg, size: [1.9, 0.7] };
+  wheel.position.set(0.45, 0.55, 0.125);
+  const stem = cyl(0.0125, 0.075, mat(0x7b8794, { metalness: 0.5 }), 12);
+  stem.position.set(0.775, 0.425, 0.05);
+  const sw = box(0.075, 0.075, 0.05, mat(0x1f2328));
+  sw.position.set(0.775, 0.5, 0.05);
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.0125, 12, 8), mat(COL.off, { emissive: 0x000000 }));
+  led.position.set(0.775, 0.5, 0.075);
+  const ggStem = cyl(0.0125, 0.05, mat(0x7b8794, { metalness: 0.5 }), 12);
+  ggStem.rotation.x = Math.PI / 2;
+  ggStem.position.set(0.8, 0.4, 0.0625);
+  const gg = gauge(0.025);
+  gg.position.set(0.8, 0.4, 0.0875);
+  g.add(tank, capL, capR, plate, motor, pump, head, wheel, stem, sw, led, ggStem, gg);
+  return { group: g, wheel, led, gauge: gg, size: [0.9, 0.35] };
 }
 
-/** Unidad de mantenimiento FR en su soporte: regulador con perilla, manómetro y vaso del filtro. */
+/**
+ * Robot KUKA KR 60-3 sobre su pedestal, con el KR C4 y el smartPAD, la mesa
+ * de toma al final de la cinta y el pallet. Las cotas son las de la ficha
+ * (815, 350, 850, 145, 820, 170 mm) y los ejes siguen a a1..a6 del modelo
+ * (scene/devices/robot.mjs). Dentro de «rf» se trabaja en el marco del robot
+ * (X adelante = +z del mundo, Y izquierda = +x, Z arriba = +y).
+ */
+function buildKukaKr60(p) {
+  const num0 = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  const g = new THREE.Group();
+  const PED = 0.5; // pedestal negro, como el de la foto del laboratorio
+  const BX = 1.7; // eje A1 desde el borde izquierdo (la cinta termina en x = 0)
+  const orange = mat(0xf26a1b, { metalness: 0.25, roughness: 0.42 });
+  const black = mat(0x1d2024, { metalness: 0.3, roughness: 0.55 });
+  const grey = mat(0x8c939b, { metalness: 0.6, roughness: 0.35 });
+  const dark = mat(0x34393f, { metalness: 0.45, roughness: 0.5 });
+  // Pedestal: placa octogonal y columna negra.
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.05, 8), dark);
+  plate.position.set(BX, 0.025, 0);
+  const column = cyl(0.36, PED - 0.05, black, 32);
+  column.position.set(BX, 0.05 + (PED - 0.05) / 2, 0);
+  g.add(plate, column);
+  const rf = new THREE.Group();
+  rf.matrixAutoUpdate = false;
+  rf.matrix.makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0));
+  rf.matrix.setPosition(BX, PED, 0);
+  g.add(rf);
+  /** Cilindro con eje a lo largo de x, y o z del marco del robot. */
+  const cylAx = (r, h, m, axis, seg = 28) => {
+    const c = cyl(r, h, m, seg);
+    if (axis === "x") c.rotation.z = Math.PI / 2;
+    if (axis === "z") c.rotation.x = Math.PI / 2;
+    return c;
+  };
+  const at = (o, x, y, z) => {
+    o.position.set(x, y, z);
+    return o;
+  };
+  // Base fija (anillo naranja) y carrusel (A1).
+  rf.add(at(cylAx(0.38, 0.12, orange, "z", 40), 0, 0, 0.06));
+  const j1 = new THREE.Group();
+  rf.add(j1);
+  j1.add(at(cylAx(0.33, 0.3, orange, "z", 40), 0, 0, 0.27));
+  j1.add(at(box(0.55, 0.5, 0.3, orange), 0.12, 0, 0.55));
+  j1.add(at(cylAx(0.2, 0.62, orange, "y", 32), 0.35, 0, 0.815)); // cubo del eje A2
+  const motA1 = at(box(0.22, 0.2, 0.26, black), -0.25, 0.18, 0.45);
+  const motA2 = at(cylAx(0.11, 0.26, black, "y"), 0.35, -0.42, 0.815);
+  j1.add(motA1, motA2);
+  // Brazo (A2): de 0 a 850 mm en x.
+  const j2 = new THREE.Group();
+  j2.position.set(0.35, 0, 0.815);
+  j1.add(j2);
+  j2.add(at(box(0.85, 0.24, 0.26, orange), 0.425, 0.12, 0));
+  j2.add(at(cylAx(0.17, 0.3, orange, "y", 32), 0, 0.12, 0));
+  j2.add(at(cylAx(0.15, 0.36, orange, "y", 32), 0.85, 0.05, 0));
+  // Compensador de peso (cilindro negro paralelo al brazo).
+  j2.add(at(cylAx(0.06, 0.6, black, "x", 16), 0.35, 0.3, -0.12));
+  // Antebrazo (A3): carcasa con motores atrás y tubo hasta la muñeca.
+  const j3 = new THREE.Group();
+  j3.position.set(0.85, 0, 0);
+  j2.add(j3);
+  j3.add(at(box(0.42, 0.3, 0.3, orange), 0.0, 0, 0.12));
+  j3.add(at(box(0.26, 0.24, 0.22, black), -0.3, 0, 0.16)); // motores A4-A6
+  j3.add(at(cylAx(0.1, 0.62, orange, "x", 28), 0.5, 0, 0.145));
+  // Muñeca (A4, A5) y brida (A6).
+  const j4 = new THREE.Group();
+  j4.position.set(0.82, 0, 0.145);
+  j3.add(j4);
+  j4.add(at(box(0.16, 0.2, 0.16, orange), -0.06, 0, 0));
+  const j5 = new THREE.Group();
+  j4.add(j5);
+  j5.add(at(cylAx(0.085, 0.2, orange, "y", 24), 0, 0, 0));
+  j5.add(at(cylAx(0.07, 0.12, orange, "x", 24), 0.08, 0, 0));
+  const j6 = new THREE.Group();
+  j6.position.set(0.17, 0, 0);
+  j5.add(j6);
+  j6.add(at(cylAx(0.07, 0.03, grey, "x", 24), -0.015, 0, 0));
+  // Pinza neumática: bloque y dos dedos (el TCP queda 230 mm bajo la brida).
+  // Pinza de dos mordazas paralelas para la caja de 300 mm: cuerpo en la
+  // brida, guía transversal y dos mordazas que bajan por los costados de la
+  // caja (la caja cuelga con su cara superior en el TCP).
+  j6.add(at(box(0.12, 0.16, 0.14, grey), 0.06, 0, 0));
+  j6.add(at(box(0.05, 0.42, 0.09, grey), 0.145, 0, 0));
+  const fingers = [-1, 1].map(() => {
+    const f = new THREE.Group();
+    f.add(at(box(0.05, 0.06, 0.11, dark), 0.175, 0, 0)); // carro sobre la guía
+    f.add(at(box(0.2, 0.02, 0.1, dark), 0.29, 0, 0)); // mordaza: de 190 a 390 mm de la brida
+    return f;
+  });
+  j6.add(...fingers);
+  // Caja en la pinza: la misma caja de cartón de la cinta (300 mm de largo,
+  // alto = «Alto de la caja»). Cuelga bajo el TCP y gira con la pinza.
+  const boxOf = (hb) => cardboardBox(0.3, hb, hb);
+  let heldH = 0.24;
+  let held = boxOf(heldH);
+  held.visible = false;
+  g.add(held);
+  let yaw0 = null;
+  const toolYaw = () => {
+    const q = new THREE.Quaternion();
+    j6.getWorldQuaternion(q);
+    const v = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    return Math.atan2(-v.z, v.x);
+  };
+  const tcp = new THREE.Object3D(); // punto TCP (pruebas: debe coincidir con x, y, z del modelo)
+  tcp.position.set(0.23, 0, 0);
+  j6.add(tcp);
+  // Mesa de toma al final de la cinta y caja que espera.
+  const w2r = (q) => new THREE.Vector3(BX + q[1] / 1000, PED + q[2] / 1000, q[0] / 1000);
+  const stand = new THREE.Group();
+  g.add(stand);
+  const zonasG = new THREE.Group();
+  zonasG.visible = false;
+  g.add(zonasG);
+  let zonasKey = "";
+  // Zona tocada: relleno rojo que late, contorno visible a través de todo y
+  // rótulo «⚠ COLISIÓN»; las otras zonas, tenues y sin rótulo.
+  const zonaMat = new THREE.MeshBasicMaterial({ color: 0xff1a1a, transparent: true, opacity: 0.7, depthWrite: false });
+  const zonaMatOtra = new THREE.MeshBasicMaterial({ color: 0xff1a1a, transparent: true, opacity: 0.18, depthWrite: false });
+  const zonaEdge = new THREE.LineBasicMaterial({ color: 0xff0000, transparent: true, depthTest: false });
+  const ZONA_PAD = 0.012; // m: el relleno envuelve al obstáculo y no se mezcla con su cara
+  const zonaWs = new THREE.Vector3();
+  let waiting = boxOf(0.24);
+  waiting.visible = false;
+  g.add(waiting);
+  // Pallet de madera y sus cajas.
+  const wood = mat(0xb58a55, { roughness: 0.85, metalness: 0 });
+  const palletG = new THREE.Group();
+  g.add(palletG);
+  const stacked = [];
+  // Controlador KR C4 (gabinete naranja con marco gris) y smartPAD encima.
+  const kr = new THREE.Group();
+  kr.add(at(box(0.62, 0.95, 0.56, dark), 0, 0.5, 0));
+  kr.add(at(box(0.5, 0.75, 0.02, orange), -0.02, 0.48, 0.285));
+  kr.add(at(box(0.16, 0.05, 0.01, black), -0.1, 0.78, 0.3));
+  const pad = new THREE.Group();
+  pad.add(at(box(0.34, 0.05, 0.22, black), 0, 0, 0));
+  const screen = at(box(0.2, 0.01, 0.13, mat(0x2a6f97, { emissive: 0x0b2236 })), 0.02, 0.03, 0);
+  const estop = at(cyl(0.022, 0.03, mat(0xd62828), 16), -0.12, 0.04, -0.07);
+  pad.add(screen, estop);
+  pad.position.set(0.05, 1.0, 0);
+  pad.rotation.y = 0.3;
+  kr.add(pad);
+  kr.position.set(BX + 2.1, 0, -1.5);
+  g.add(kr);
+  const krTag = label("KR C4");
+  krTag.position.set(0, 1.35, 0);
+  kr.add(krTag);
+  let geom = "";
+  // Reloj propio de la vista. Avanza con el reloj de pared (a la velocidad
+  // de la simulación) y se corrige con suavidad (cambia su ritmo, no salta)
+  // hacia el tiempo de las instantáneas. El robot se dibuja RETRASO segundos
+  // atrás con el historial de tramos: así un tramo que llega tarde ya está en
+  // la lista cuando se dibuja su comienzo y la pose nunca brinca.
+  const RETRASO = 0.5;
+  let clk = null;
+  let wall0 = 0;
+  let rPrev = -Infinity;
+  const clockAt = (target, running) => {
+    const w = performance.now();
+    const dw = Math.min(0.25, (w - wall0) / 1000);
+    wall0 = w;
+    if (clk === null || !running || Math.abs(target - clk) > 3.0) clk = target;
+    else {
+      // El reloj del robot sigue al de la simulación sin saltos: la corrección
+      // por cuadro se limita a ±40 % del avance normal (las instantáneas llegan
+      // a rachas y una corrección grande se vería como un brinco del brazo); solo
+      // con más de 3 s de diferencia (pausa, salto de tiempo) se iguala de golpe.
+      const base = dw * (V.simRate || 1);
+      const fix = Math.max(-0.4 * base, Math.min(0.4 * base, (target - clk) * Math.min(1, dw * 2)));
+      clk += Math.max(0, base + fix);
+    }
+    return clk;
+  };
+  const RAMPA = 0.2;
+  const perfil = (u) => {
+    if (u <= 0) return 0;
+    if (u >= 1) return 1;
+    const f = RAMPA, v = 1 / (1 - f);
+    if (u < f) return (v * u * u) / (2 * f);
+    if (u > 1 - f) return 1 - (v * (1 - u) * (1 - u)) / (2 * f);
+    return v * (u - f / 2);
+  };
+  /** Historial: tramos { de, a, t0, t1 } y poses quietas { t, pose } en orden de tiempo. */
+  let hist = [];
+  const poseOf = (o) => [1, 2, 3, 4, 5, 6].map((i) => {
+    const v = o[`a${i}`];
+    return v && typeof v === "object" ? Number(v.value ?? 0) : Number(v ?? 0);
+  });
+  const record = (o, tSnap) => {
+    const trs = [...(o.tramos ?? []), ...(o.tramo ? [o.tramo] : [])];
+    for (const tr of trs) {
+      if (hist.some((h) => h.t0 === tr.t0 && h.t1 === tr.t1)) continue;
+      // Un tramo nuevo manda sobre las poses quietas anotadas después de su inicio.
+      hist = hist.filter((h) => h.t0 !== undefined || h.t < tr.t0);
+      // Un paro (tramo de largo cero) corta el tramo que estaba en curso.
+      for (const h of hist) if (h.t0 !== undefined && h.t0 < tr.t0 && h.t1 > tr.t0 && tr.t1 === tr.t0) h.cut = tr.t0;
+      hist.push({ de: tr.de, a: tr.a, t0: tr.t0, t1: tr.t1 });
+    }
+    if (!o.tramo) {
+      const last = hist.at(-1);
+      const pose = poseOf(o);
+      if (!last || last.t0 !== undefined || pose.some((v, i) => Math.abs(v - last.pose[i]) > 1e-6)) {
+        // Quieta: rige desde el final del último tramo (si lo hubo), no desde la instantánea.
+        const tEnd = last?.t1 !== undefined && last.t1 <= tSnap ? last.t1 : tSnap;
+        hist.push({ t: tEnd, pose });
+      }
+    }
+    hist.sort((p, q) => (p.t0 ?? p.t) - (q.t0 ?? q.t));
+    if (hist.length > 24) hist = hist.slice(-24);
+  };
+  const poseAt = (t) => {
+    let pose = null;
+    for (const h of hist) {
+      if (h.t0 !== undefined) {
+        if (t < h.t0) return pose ?? h.de;
+        if (t <= h.t1 && (h.cut === undefined || t < h.cut)) {
+          const k = perfil((t - h.t0) / Math.max(1e-6, h.t1 - h.t0));
+          return h.de.map((v, i) => v + (h.a[i] - v) * k);
+        }
+        if (h.cut === undefined) pose = h.a;
+      } else {
+        if (t < h.t) return pose ?? h.pose;
+        pose = h.pose;
+      }
+    }
+    return pose;
+  };
+  // Estados que cambian de golpe (caja en la pinza, pinza, cajas en el
+  // pallet): se muestran con el mismo retraso que el brazo, para que la caja
+  // pase a la pinza cuando la pinza dibujada llega a ella.
+  let espJ = null;
+  const late = {};
+  const lateOf = (k, v, tSnap, rT) => {
+    const L = (late[k] ??= { v, prev: v, t: -Infinity });
+    if (v !== L.v) {
+      L.prev = L.v;
+      L.v = v;
+      L.t = tSnap;
+    }
+    return rT === null || rT >= L.t ? L.v : L.prev;
+  };
+  const update = (o, dt = 0, simNow = null, running = false) => {
+    let J = null;
+    let rTs = null;
+    if (simNow != null) {
+      const tSnap = Number(V.snap?.t_ms ?? 0) / 1000;
+      if (!running || tSnap < (hist.at(-1)?.t0 ?? hist.at(-1)?.t ?? -Infinity) - 1) {
+        hist = [];
+        rPrev = -Infinity;
+      }
+      record(o, tSnap);
+      const now = clockAt(simNow, running);
+      const rT = running ? Math.max(rPrev, now - RETRASO) : tSnap;
+      rPrev = rT;
+      J = running ? poseAt(rT) : null;
+      rTs = running ? rT : null;
+      o = {
+        ...o,
+        conCaja: lateOf("conCaja", !!o.conCaja, tSnap, rTs),
+        pinza: lateOf("pinza", !!o.pinza, tSnap, rTs),
+        enPallet: lateOf("enPallet", Number(o.enPallet ?? 0), tSnap, rTs),
+        cargas: o.cargas ? JSON.parse(lateOf("cargas", JSON.stringify(o.cargas), tSnap, rTs)) : undefined,
+        // El aviso de colisión sale cuando la pinza dibujada llega al obstáculo.
+        choque: lateOf("choque", Number(o.falla) === 7, tSnap, rTs),
+        // La caja que ya salió de la cinta pero que la pinza dibujada aún no alcanzó.
+        fantasma: !!o.conCaja && !lateOf("conCaja", !!o.conCaja, tSnap, rTs),
+      };
+    }
+    // Espejo del KUKA real: los ejes que llegan por el COM mandan sobre el
+    // modelo; entre lecturas se acerca de a poco (sin saltos).
+    const real = V.espejo?.ejes;
+    if (real) {
+      espJ = espJ ? espJ.map((v, i) => v + (real[i] - v) * 0.25) : [...real];
+      J = espJ;
+    } else espJ = null;
+    const pose = J ?? poseOf(o);
+    const a = (k) => pose[Number(k.slice(1)) - 1];
+    const R = Math.PI / 180;
+    j1.rotation.z = -a("a1") * R;
+    j2.rotation.y = a("a2") * R;
+    j3.rotation.y = a("a3") * R;
+    j4.rotation.x = a("a4") * R;
+    j5.rotation.y = a("a5") * R;
+    j6.rotation.x = a("a6") * R;
+    if (o.conCaja) {
+      if (yaw0 === null) yaw0 = toolYaw();
+      g.updateMatrixWorld(true);
+      const p = tcp.getWorldPosition(new THREE.Vector3());
+      g.worldToLocal(p);
+      held.position.set(p.x, p.y - heldH / 2, p.z);
+      held.rotation.y = toolYaw() - yaw0;
+    } else yaw0 = null;
+    held.visible = !!o.conCaja;
+    // Toma la caja por sus caras largas (giro 90): abierta 160 mm por lado;
+    // cerrada aprieta la caja (medio ancho + mordaza) o, sin caja, se cierra del todo.
+    const half = o.pinza ? (o.conCaja ? heldH / 2 + 0.011 : 0.04) : 0.16;
+    // Las mordazas se mueven en ~0,2 s (cilindro de la pinza), no de golpe.
+    for (const [i, f] of fingers.entries()) {
+      const goal = (i ? 1 : -1) * half;
+      f.position.y += simNow == null ? goal - f.position.y : (goal - f.position.y) * 0.35;
+    }
+    screen.material.emissive.setHex(o.emergencia ? 0x5a0d0d : 0x0b2236);
+    // Detección de colisión: las zonas de obstáculo se ven en rojo mientras
+    // el robot está en falla 7 (hasta Acusar en el KR C4).
+    const zk = JSON.stringify(o.zonas ?? []);
+    if (zk !== zonasKey) {
+      zonasKey = zk;
+      zonasG.clear();
+      for (const [x0, x1, y0, y1, z0, z1] of o.zonas ?? []) {
+        const a = w2r([x0, y0, z0]), b = w2r([x1, y1, z1]);
+        const geo = new THREE.BoxGeometry(Math.abs(b.x - a.x) + 2 * ZONA_PAD, Math.abs(b.y - a.y) + 2 * ZONA_PAD, Math.abs(b.z - a.z) + 2 * ZONA_PAD);
+        const zg = new THREE.Group();
+        zg.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+        const fill = new THREE.Mesh(geo, zonaMat);
+        fill.renderOrder = 8;
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), zonaEdge);
+        edges.renderOrder = 9;
+        const tag = alertLabel("⚠ COLISIÓN");
+        tag.position.y = Math.abs(b.y - a.y) / 2 + ZONA_PAD + 0.05;
+        zg.add(fill, edges, tag);
+        zg.userData = { fill, tag };
+        zonasG.add(zg);
+      }
+    }
+    const choque = o.choque ?? Number(o.falla) === 7;
+    zonasG.visible = choque;
+    if (choque) {
+      const k = 0.5 + 0.5 * Math.sin(performance.now() / 150);
+      zonaMat.opacity = 0.45 + 0.4 * k;
+      zonaEdge.opacity = 0.6 + 0.4 * k;
+      // Sin dato de qué zona fue (modelo anterior), se marcan todas.
+      const hit = Number(o.zonaChoque ?? -1);
+      zonasG.getWorldScale(zonaWs);
+      for (const [i, zg] of zonasG.children.entries()) {
+        const es = hit < 0 || i === hit;
+        zg.userData.fill.material = es ? zonaMat : zonaMatOtra;
+        const { tag } = zg.userData;
+        tag.visible = es;
+        const [bw, bh] = tag.userData.base;
+        tag.scale.set(bw / (Math.abs(zonaWs.x) || 1), bh / (Math.abs(zonaWs.y) || 1), 1);
+      }
+    }
+    // Geometría de la celda (cambia solo con los parámetros).
+    // Pallets: los de «pallets» (uno o más) o, en instantáneas anteriores, el único de pallet/slots.
+    const pallets = o.pallets ?? (o.pallet ? [{ centro: o.pallet, slots: o.slots ?? [] }] : []);
+    const key = JSON.stringify([o.toma, pallets.map((q) => [q.centro, q.slots.length]), o.caja, !!o.conSensor]);
+    if (o.toma && key !== geom) {
+      geom = key;
+      stand.clear();
+      const pt = w2r(o.toma);
+      const hb = Number(o.caja ?? 240) / 1000;
+      const top = pt.y - hb;
+      if (hb !== heldH) {
+        heldH = hb;
+        g.remove(held, waiting);
+        held = boxOf(hb);
+        waiting = boxOf(hb);
+        held.visible = waiting.visible = false;
+        g.add(held, waiting);
+      }
+      // Con sensor, la toma es la cinta (la caja la dibuja la cinta): sin mesa.
+      if (!o.conSensor) {
+        const table = box(0.45, top, 0.45, mat(COL.frame));
+        table.position.set(pt.x, top / 2, pt.z);
+        stand.add(table);
+      }
+      waiting.position.set(pt.x, top + hb / 2, pt.z);
+      palletG.clear();
+      stacked.length = 0;
+      for (const q of pallets) {
+        const pp = w2r(q.centro);
+        const deck = box(1.2, 0.04, 1.0, wood);
+        deck.position.set(pp.x, pp.y - 0.02, pp.z);
+        palletG.add(deck);
+        for (const dz of [-0.4, 0, 0.4]) {
+          const blk = box(1.2, Math.max(0.02, pp.y - 0.04), 0.1, wood);
+          blk.position.set(pp.x, (pp.y - 0.04) / 2, pp.z + dz);
+          palletG.add(blk);
+        }
+        const cajas = [];
+        for (const s of q.slots) {
+          const qq = w2r(s);
+          const b = boxOf(hb);
+          b.position.set(qq.x, qq.y - hb / 2, qq.z);
+          b.visible = false;
+          palletG.add(b);
+          cajas.push(b);
+        }
+        stacked.push(cajas);
+      }
+    }
+    waiting.visible = (!o.conSensor && Number(o.enToma ?? 0) > 0) || !!o.fantasma;
+    const cargas = o.cargas ?? [Number(o.enPallet ?? 0)];
+    stacked.forEach((cajas, k) => cajas.forEach((b, i) => (b.visible = i < Number(cargas[k] ?? 0))));
+  };
+  update({ a1: 0, a2: -90, a3: 90, a4: 0, a5: 0, a6: 0 });
+  return { group: g, update, tcp, rf, size: [BX + 2.4, 3.2], tomaX: BX + num0(p.tomaY, -1500) / 1000 };
+}
+
+/** Unidad de mantenimiento FR en su soporte (medidas reales en múltiplos de 2,5 cm): regulador con perilla, manómetro y vaso del filtro. */
 function buildServiceUnit() {
   const g = new THREE.Group();
-  const post = box(0.06, 1.2, 0.06, mat(COL.post));
-  post.position.set(0.35, 0.6, -0.1);
-  const pipe = cyl(0.025, 0.7, mat(0xb8c0c8, { metalness: 0.6 }), 12);
+  const base = box(0.3, 0.025, 0.3, mat(COL.post));
+  base.position.set(0.175, 0.0125, 0);
+  const post = box(0.05, 1.1, 0.05, mat(COL.post));
+  post.position.set(0.175, 0.575, -0.075);
+  const bracket = box(0.05, 0.05, 0.05, mat(COL.post));
+  bracket.position.set(0.175, 1.0, -0.025);
+  const pipe = cyl(0.0125, 0.3, mat(0xb8c0c8, { metalness: 0.6 }), 12);
   pipe.rotation.z = Math.PI / 2;
-  pipe.position.set(0.35, 1.0, 0);
-  const bodyR = box(0.16, 0.18, 0.16, mat(0x2c3138));
-  bodyR.position.set(0.35, 1.0, 0);
-  const knob = cyl(0.06, 0.1, mat(0x45709a), 20);
-  knob.position.set(0.35, 1.14, 0);
+  pipe.position.set(0.175, 1.0, 0);
+  const bodyR = box(0.075, 0.075, 0.075, mat(0x2c3138));
+  bodyR.position.set(0.175, 1.0, 0);
+  const knob = cyl(0.025, 0.05, mat(0x45709a), 20);
+  knob.position.set(0.175, 1.0625, 0);
   const bowl = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.06, 0.045, 0.24, 20),
+    new THREE.CylinderGeometry(0.025, 0.0125, 0.1, 20),
     new THREE.MeshPhysicalMaterial({ color: 0xcfe6ff, transparent: true, opacity: 0.45, roughness: 0.1 }),
   );
-  bowl.position.set(0.35, 0.79, 0);
-  const gg = gauge(0.08);
-  gg.position.set(0.35, 1.0, 0.1);
-  const inner = new THREE.Group();
-  inner.add(post, pipe, bodyR, knob, bowl, gg);
-  inner.scale.setScalar(1.4);
-  g.add(inner);
-  return { group: g, gauge: gg, size: [1.0, 0.4] };
+  bowl.position.set(0.175, 0.9125, 0);
+  const gg = gauge(0.025);
+  gg.position.set(0.175, 1.0, 0.05);
+  g.add(base, post, bracket, pipe, bodyR, knob, bowl, gg);
+  return { group: g, gauge: gg, size: [0.35, 0.3] };
 }
 
 // ------------------------------------------------------------ tablero, tubos y canalizaciones
@@ -2129,11 +3666,13 @@ function padlock() {
   g.add(shackle, bodyL, cord, card, t1, t2);
   return g;
 }
-/** Termomagnético o interruptor de entrada: un módulo de 0,036 por polo. */
+/** Termomagnético o interruptor de entrada: módulo múltiplo de 2,5 cm por polo. */
 function dinBreaker(poles, label, { test = false } = {}) {
   const g = new THREE.Group();
-  const w = 0.036 * poles;
-  const body = box(w, 0.18, 0.06, PM.white);
+  const w = Math.max(0.025, q25(0.036 * poles));
+  const h = 0.175;
+  const pitch = w / poles;
+  const body = box(w, h, 0.06, PM.white);
   body.position.z = 0.03;
   const front = box(w - 0.004, 0.09, 0.016, PM.white);
   front.position.set(0, 0, 0.068);
@@ -2142,7 +3681,7 @@ function dinBreaker(poles, label, { test = false } = {}) {
   // Ventanita del estado (IEC): rojo = cerrado (I), verde = abierto (O).
   const winM = mat(0xd8282d, { roughness: 0.5 });
   for (let i = 0; i < poles; i++) {
-    const x = -w / 2 + 0.018 + i * 0.036;
+    const x = -w / 2 + pitch / 2 + i * pitch;
     const lever = box(0.014, 0.03, 0.022, PM.black);
     lever.position.set(x, 0.008, 0.085);
     const win = box(0.012, 0.008, 0.002, winM);
@@ -2150,8 +3689,8 @@ function dinBreaker(poles, label, { test = false } = {}) {
     g.add(lever, win);
     levers.push(lever);
     if (i) {
-      const sep = box(0.001, 0.18, 0.062, PM.grey);
-      sep.position.set(-w / 2 + i * 0.036, 0, 0.031);
+      const sep = box(0.001, h, 0.062, PM.grey);
+      sep.position.set(-w / 2 + i * pitch, 0, 0.031);
       g.add(sep);
     }
   }
@@ -2161,9 +3700,9 @@ function dinBreaker(poles, label, { test = false } = {}) {
     g.add(bar);
     levers.push(bar);
   }
-  const xs = Array.from({ length: poles }, (_, i) => -w / 2 + 0.018 + i * 0.036);
-  screwRow(g, xs, 0.075, 0.061);
-  screwRow(g, xs, -0.075, 0.061);
+  const xs = Array.from({ length: poles }, (_, i) => -w / 2 + pitch / 2 + i * pitch);
+  screwRow(g, xs, 0.072, 0.061);
+  screwRow(g, xs, -0.072, 0.061);
   const lb = plate(Math.min(w - 0.006, 0.06), 0.014, label, { bg: "#eef0f2", fg: "#1e2226", font: "bold 64px sans-serif" });
   lb.position.set(0, -0.032, 0.0765);
   g.add(lb);
@@ -2185,12 +3724,12 @@ function dinBreaker(poles, label, { test = false } = {}) {
     winM.color.setHex(on ? 0xd8282d : 0x2fae4f);
   };
   update({ on: true });
-  return { group: g, w, h: 0.18, top: xs, bottom: xs, levers, keys, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
+  return { group: g, w, h, top: xs, bottom: xs, levers, parts: [body, front, ...levers], keys, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
 }
-function dinContactor(overload) {
+function dinContactor(overload, coilTxt = "24VDC") {
   const g = new THREE.Group();
-  const w = 0.09;
-  const body = box(w, 0.16, 0.08, PM.grey);
+  const w = 0.1;
+  const body = box(w, 0.15, 0.08, PM.grey);
   body.position.z = 0.04;
   const face = box(w - 0.012, 0.07, 0.02, PM.white);
   face.position.set(0, 0, 0.09);
@@ -2204,36 +3743,37 @@ function dinContactor(overload) {
   sign.plane.position.set(0, 0.014, 0.1032);
   const slider = box(0.03, 0.014, 0.012, mat(0x3a4048, { roughness: 0.5 }));
   slider.position.set(0, 0.052, 0.086);
-  const coil = plate(0.04, 0.012, "24VDC", { bg: "#ffffff", fg: "#1e2226", font: "bold 60px sans-serif" });
+  const coil = plate(0.04, 0.012, coilTxt, { bg: "#ffffff", fg: "#1e2226", font: "bold 60px sans-serif" });
   coil.position.set(0, -0.018, 0.1005);
   g.add(body, face, win, sign.plane, slider, coil);
   const ind = { win, sign, slider, z0: 0.086, on: null };
-  const xs = [-0.03, 0, 0.03];
-  screwRow(g, xs, 0.066, 0.081);
-  screwRow(g, xs, -0.066, 0.081);
-  let h = 0.16;
+  const xs = [-0.032, 0, 0.032];
+  screwRow(g, xs, 0.062, 0.081);
+  screwRow(g, xs, -0.062, 0.081);
+  let h = 0.15;
   if (overload) {
     const ob = box(w, 0.1, 0.075, PM.grey);
-    ob.position.set(0, -0.13, 0.0375);
+    ob.position.set(0, -0.125, 0.0375);
     const dial = cyl(0.012, 0.006, PM.blueBtn, 16);
     dial.rotation.x = Math.PI / 2;
-    dial.position.set(-0.025, -0.12, 0.078);
+    dial.position.set(-0.025, -0.115, 0.078);
     const stop = box(0.014, 0.014, 0.006, PM.red);
-    stop.position.set(0.01, -0.12, 0.078);
+    stop.position.set(0.01, -0.115, 0.078);
     const rst = cyl(0.007, 0.006, PM.blueBtn, 12);
     rst.rotation.x = Math.PI / 2;
-    rst.position.set(0.03, -0.12, 0.078);
+    rst.position.set(0.03, -0.115, 0.078);
     g.add(ob, dial, stop, rst);
-    screwRow(g, xs, -0.165, 0.076);
-    h = 0.26;
+    screwRow(g, xs, -0.16, 0.076);
+    h = 0.25;
   }
   // Con térmico, el contactor sigue sobre el riel y el térmico cuelga debajo.
-  return { group: g, w, h, top: xs, bottom: xs, up: 0.08, down: overload ? 0.18 : 0.08, ind };
+  return { group: g, w, h, top: xs, bottom: xs, up: 0.075, down: overload ? 0.175 : 0.075, ind };
 }
 function dinPsu() {
   const g = new THREE.Group();
-  const w = 0.08;
-  const body = box(w, 0.18, 0.1, mat(0xd8dce0, { metalness: 0.3, roughness: 0.4 }));
+  const w = 0.075;
+  const h = 0.175;
+  const body = box(w, h, 0.1, mat(0xd8dce0, { metalness: 0.3, roughness: 0.4 }));
   body.position.z = 0.05;
   g.add(body);
   for (let i = 0; i < 7; i++) {
@@ -2245,18 +3785,18 @@ function dinPsu() {
   const ledOn = mat(0x22d33a, { emissive: 0x1f8a46 });
   const ledOff = mat(0x2a3a2e, { roughness: 0.6 });
   const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), ledOn);
-  led.position.set(-0.025, 0.045, 0.102);
-  const lb = plate(0.05, 0.016, "24 V", { bg: "#d8dce0", fg: "#1e2226", font: "bold 72px sans-serif" });
+  led.position.set(-0.024, 0.045, 0.102);
+  const lb = plate(0.046, 0.016, "24 V", { bg: "#d8dce0", fg: "#1e2226", font: "bold 72px sans-serif" });
   lb.position.set(0.008, 0.045, 0.1015);
   g.add(led, lb);
-  const xs = [-0.027, -0.009, 0.009, 0.027];
+  const xs = [-0.025, -0.008, 0.009, 0.025];
   // Entrada L/N/PE arriba y salida +V/−V abajo (entradas arriba, salidas abajo).
-  screwRow(g, xs.slice(1), 0.08, 0.101, 0.005);
-  screwRow(g, xs, -0.08, 0.101, 0.005);
+  screwRow(g, xs.slice(1), 0.075, 0.101, 0.005);
+  screwRow(g, xs, -0.075, 0.101, 0.005);
   const update = (o) => {
     led.material = o?.on === false ? ledOff : ledOn;
   };
-  return { group: g, w, h: 0.18, top: xs.slice(1), bottom: xs, live: [led], update };
+  return { group: g, w, h, top: xs.slice(1), bottom: xs, live: [led], update };
 }
 /** JWPLC Basic: cuerpo negro, borneras verdes arriba y abajo, pantalla y teclado. */
 /** PLC genérico mientras carga el dibujo de la placa. */
@@ -2336,7 +3876,7 @@ function vfdModel() {
 function tempCtrlModel() {
   const g = new THREE.Group();
   const w = 0.1;
-  const h = 0.18;
+  const h = 0.175;
   const body = box(w, h, 0.09, PM.black);
   body.position.z = 0.045;
   const face = box(w - 0.01, h - 0.04, 0.004, mat(0x23262a));
@@ -2376,8 +3916,8 @@ function tempCtrlModel() {
 /** Módulo de E/S remotas (RS-485 o Modbus TCP): 8 LED de entradas y 8 de salidas. */
 function remoteIoModel(tcp) {
   const g = new THREE.Group();
-  const w = 0.11;
-  const h = 0.18;
+  const w = 0.1;
+  const h = 0.175;
   const body = box(w, h, 0.08, mat(0xd8dce0, { metalness: 0.2, roughness: 0.45 }));
   body.position.z = 0.04;
   const face = box(w - 0.01, 0.1, 0.004, mat(0x2b2f35));
@@ -2435,15 +3975,15 @@ function remoteIoModel(tcp) {
 function dinMeter(t) {
   const g = new THREE.Group();
   const spec = {
-    ammeter: { w: 0.072, label: "A", fg: "#ff3b30" },
-    voltmeter: { w: 0.072, label: "V", fg: "#ff3b30" },
-    "energy-meter": { w: 0.108, label: "kWh", fg: "#7dff9a" },
-    "signal-source": { w: 0.072, label: "Señal", fg: "#ffcc00" },
-    potentiometer: { w: 0.054, label: "Pot", fg: "#7dff9a" },
-    "usb-rs485": { w: 0.054, label: "USB/485", fg: "#ffffff" },
+    ammeter: { w: 0.075, label: "A", fg: "#ff3b30" },
+    voltmeter: { w: 0.075, label: "V", fg: "#ff3b30" },
+    "energy-meter": { w: 0.1, label: "kWh", fg: "#7dff9a" },
+    "signal-source": { w: 0.075, label: "Señal", fg: "#ffcc00" },
+    potentiometer: { w: 0.05, label: "Pot", fg: "#7dff9a" },
+    "usb-rs485": { w: 0.05, label: "USB/485", fg: "#ffffff" },
   }[t];
   const w = spec.w;
-  const body = box(w, 0.18, 0.07, PM.white);
+  const body = box(w, 0.175, 0.07, PM.white);
   body.position.z = 0.035;
   g.add(body);
   let sc = null;
@@ -2475,13 +4015,13 @@ function dinMeter(t) {
     t === "energy-meter" ? (o.powered ? `${Math.round(o.watts ?? 0)} W` : "----")
     : t === "potentiometer" ? `${Number(o.pos ?? 0).toFixed(0)} %`
     : String(o.texto ?? o.lcd ?? "---").replace(/ (V|A|mA)$/, "");
-  return { group: g, w, h: 0.18, top: xs, bottom: xs, live: sc ? [sc.plane] : [], update: (o) => sc?.paint(text(o)) };
+  return { group: g, w, h: 0.175, top: xs, bottom: xs, live: sc ? [sc.plane] : [], update: (o) => sc?.paint(text(o)) };
 }
 /** Relé térmico suelto (no acoplado a un contactor): dial azul, TEST rojo y RESET. */
 function dinOverload() {
   const g = new THREE.Group();
-  const w = 0.09;
-  const body = box(w, 0.13, 0.08, PM.white);
+  const w = 0.1;
+  const body = box(w, 0.125, 0.08, PM.white);
   body.position.z = 0.04;
   const dial = cyl(0.012, 0.006, mat(0x2f8be0), 16);
   dial.rotation.x = Math.PI / 2;
@@ -2492,19 +4032,19 @@ function dinOverload() {
   reset.rotation.x = Math.PI / 2;
   reset.position.set(0.02, -0.01, 0.084);
   g.add(body, dial, test, reset);
-  const xs = [-0.03, 0, 0.03];
-  screwRow(g, xs, 0.055, 0.081, 0.005);
-  screwRow(g, xs, -0.055, 0.081, 0.005);
-  return { group: g, w, h: 0.13, top: xs, bottom: xs, keys: [[test, "test"], [reset, "reset"]] };
+  const xs = [-0.032, 0, 0.032];
+  screwRow(g, xs, 0.052, 0.081, 0.005);
+  screwRow(g, xs, -0.052, 0.081, 0.005);
+  return { group: g, w, h: 0.125, top: xs, bottom: xs, keys: [[test, "test"], [reset, "reset"]] };
 }
 // Barra de tierra (PE): pletina de cobre sobre dos aisladores verde-amarillo
 // con 8 tornillos; los conductores PE llegan desde la canaleta de abajo.
 function earthBarModel() {
   const g = new THREE.Group();
-  const w = 0.17;
+  const w = 0.175;
   const gy = mat(0x3fae49, { roughness: 0.5 });
   for (const x of [-w / 2 + 0.012, w / 2 - 0.012]) {
-    const ins = box(0.018, 0.03, 0.03, gy);
+    const ins = box(0.018, 0.025, 0.03, gy);
     ins.position.set(x, 0, 0.015);
     const band = box(0.0185, 0.008, 0.0305, mat(0xf2cf1d, { roughness: 0.5 }));
     band.position.set(x, 0, 0.015);
@@ -2517,7 +4057,103 @@ function earthBarModel() {
   screwRow(g, xs, 0, 0.037, 0.0045);
   const terms = {};
   xs.forEach((x, i) => (terms[`PE${i + 1}`] = [x, 0.006, 0.04, true]));
-  return { group: g, w, h: 0.03, terms };
+  return { group: g, w, h: 0.025, terms };
+}
+
+/**
+ * Transformador de mando (220 VAC → 24/110 VAC): placa base gris, núcleo de
+ * chapas E-I, dos bobinas de cobre y la bornera arriba; LED verde con el
+ * secundario en tensión.
+ */
+function transformerModel(p = {}) {
+  const g = new THREE.Group();
+  const w = 0.1;
+  const h = 0.125;
+  const base = box(w, h, 0.004, mat(0xc4c9cf, { metalness: 0.4, roughness: 0.4 }));
+  base.position.z = 0.002;
+  g.add(base);
+  const core = box(0.082, 0.07, 0.06, mat(0x4a5058, { metalness: 0.5, roughness: 0.45 }));
+  core.position.set(0, -0.008, 0.034);
+  g.add(core);
+  for (let i = 0; i < 9; i++) {
+    const l = box(0.0825, 0.0012, 0.0605, mat(0x3a4048, { metalness: 0.5, roughness: 0.5 }));
+    l.position.set(0, -0.04 + i * 0.008, 0.034);
+    g.add(l);
+  }
+  const copper = mat(0xc77a3a, { metalness: 0.6, roughness: 0.35 });
+  for (const x of [-0.019, 0.019]) {
+    const c = box(0.032, 0.05, 0.068, copper);
+    c.position.set(x, -0.008, 0.034);
+    g.add(c);
+  }
+  const lb = plate(0.07, 0.016, `220/${String(p.secondary ?? "24VAC").replace("VAC", "")} V`, { bg: "#ffffff", fg: "#1e2226", font: "bold 64px sans-serif" });
+  lb.position.set(0, -0.008, 0.0685);
+  g.add(lb);
+  // Bornera de entrada (H1 H2 PE) arriba y de salida (X1 X2) abajo.
+  const tb = box(0.09, 0.016, 0.02, PM.dark);
+  tb.position.set(0, h / 2 - 0.012, 0.012);
+  const tb2 = box(0.07, 0.016, 0.02, PM.dark);
+  tb2.position.set(0, -h / 2 + 0.012, 0.012);
+  g.add(tb, tb2);
+  screwRow(g, [-0.03, 0, 0.03], h / 2 - 0.012, 0.023, 0.0045);
+  screwRow(g, [-0.02, 0.02], -h / 2 + 0.012, 0.023, 0.0045);
+  const ledOn = mat(0x22d33a, { emissive: 0x1f8a46 });
+  const ledOff = mat(0x2a3a2e, { roughness: 0.6 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), ledOff);
+  led.position.set(0.038, -0.045, 0.012);
+  g.add(led);
+  const update = (o) => {
+    led.material = o?.on ? ledOn : ledOff;
+  };
+  return { group: g, w, h, live: [led], update };
+}
+
+/**
+ * Chispero (encendedor de llama): caja negra con placa de datos, aislador de
+ * salida AT, cable rojo de alta tensión y el electrodo sobre un tramo de
+ * quemador; energizado y con PE, la chispa parpadea entre electrodo y masa.
+ */
+function igniterModel(p = {}) {
+  const g = new THREE.Group();
+  const w = 0.075;
+  const h = 0.15;
+  const bodyM = mat(0x23272c, { metalness: 0.35, roughness: 0.45 });
+  const body = box(w, 0.075, 0.045, bodyM);
+  body.position.set(0, 0.03, 0.0225);
+  g.add(body);
+  const tag = plate(0.06, 0.03, `CHISPERO ${String(p.rating ?? "24VAC").replace("VAC", " V")}`, { bg: "#f1f3f5", fg: "#1e2226", font: "bold 44px sans-serif" });
+  tag.position.set(0, 0.035, 0.0455);
+  g.add(tag);
+  screwRow(g, [-0.022, 0, 0.022], 0.06, 0.046, 0.004);
+  const ins = cyl(0.007, 0.014, mat(0xefe9dc, { roughness: 0.5 }), 12);
+  ins.position.set(0.02, -0.014, 0.022);
+  g.add(ins);
+  const hv = run([[0.02, -0.02, 0.022], [0.02, -0.04, 0.03], [0, -0.05, 0.04], [-0.005, -0.058, 0.04]], 0.0028, mat(0xb3261e, { roughness: 0.5 }));
+  g.add(hv);
+  const burner = cyl(0.009, 0.07, mat(0x8f969e, { metalness: 0.6, roughness: 0.4 }), 16);
+  burner.rotation.z = Math.PI / 2;
+  burner.position.set(0, -0.068, 0.03);
+  g.add(burner);
+  const tip = box(0.002, 0.006, 0.002, mat(0x5b6168, { metalness: 0.7 }));
+  tip.position.set(-0.005, -0.06, 0.04);
+  g.add(tip);
+  const sparkM = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.9 });
+  const spark = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 6), sparkM);
+  spark.position.set(-0.005, -0.0635, 0.04);
+  spark.visible = false;
+  g.add(spark);
+  const ledOn = mat(0xffb020, { emissive: 0xcc7a00 });
+  const ledOff = mat(0x3a2a10, { roughness: 0.6 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.003, 8, 6), ledOff);
+  led.position.set(0.027, 0.008, 0.046);
+  g.add(led);
+  const update = (o) => {
+    led.material = o?.energized ? ledOn : ledOff;
+    spark.visible = !!o?.spark && Math.random() > 0.25;
+    const k = 0.7 + Math.random() * 0.9;
+    spark.scale.set(k, k * 1.4, k);
+  };
+  return { group: g, w, h, live: [led, spark], update };
 }
 
 /**
@@ -2526,9 +4162,9 @@ function earthBarModel() {
  */
 function feedthroughModel(p = {}) {
   const g = new THREE.Group();
-  const pitch = 0.0062;
-  const w = pitch * 4 + 0.0012; // + tapa final
-  const h = 0.056;
+  const pitch = 0.006;
+  const w = pitch * 4 + 0.001; // 2,5 cm exactos
+  const h = 0.05;
   const col = { azul: 0x2f6fd0, "verde-amarillo": 0x3fae49 }[p.color] ?? 0x9aa3ad;
   const bodyM = mat(col, { roughness: 0.55 });
   const xs = [0, 1, 2, 3].map((i) => -w / 2 + pitch / 2 + i * pitch);
@@ -2574,8 +4210,8 @@ function feedthroughModel(p = {}) {
 
 function dinRelay() {
   const g = new THREE.Group();
-  const w = 0.036;
-  const body = box(w, 0.18, 0.07, PM.white);
+  const w = 0.05;
+  const body = box(w, 0.175, 0.07, PM.white);
   body.position.z = 0.035;
   const dial = cyl(0.01, 0.006, mat(0xfbfbfc), 16);
   dial.rotation.x = Math.PI / 2;
@@ -2583,10 +4219,10 @@ function dinRelay() {
   const led = new THREE.Mesh(new THREE.SphereGeometry(0.003, 8, 6), mat(0xffae00));
   led.position.set(0, 0.04, 0.071);
   g.add(body, dial, led);
-  const xs = [-0.01, 0.01];
-  screwRow(g, xs, 0.075, 0.071, 0.005);
-  screwRow(g, xs, -0.075, 0.071, 0.005);
-  return { group: g, w, h: 0.18, top: xs, bottom: xs };
+  const xs = [-0.012, 0.012];
+  screwRow(g, xs, 0.072, 0.071, 0.005);
+  screwRow(g, xs, -0.072, 0.071, 0.005);
+  return { group: g, w, h: 0.175, top: xs, bottom: xs };
 }
 
 // JWPLC Basic en 3D: el frente es el mismo dibujo de la pestaña Placa
@@ -2654,9 +4290,9 @@ let TFT_TEX = null;
 function plcBasic() {
   if (!BOARD.ready) return plcPlaceholder();
   const g = new THREE.Group();
-  const w = 0.28;
+  const w = 0.275;
   const S = w / BOARD.vw;
-  const h = BOARD.vh * S;
+  const h = q25(BOARD.vh * S);
   const X = (px) => (px - BOARD.vw / 2) * S;
   const Y = (py) => (BOARD.vh / 2 - py) * S;
   const zU = 0.062; // frente del cuerpo alto (pantalla y teclas)
@@ -3249,8 +4885,46 @@ function buildTrafficLight(ids) {
  * subárbol); `keepMat`: materiales que cambian en vivo (no se mezclan con
  * otros aunque se vean iguales).
  */
+/**
+ * Marca un objeto como «aquí está el equipo id» para enfocarlo desde el árbol
+ * de componentes aunque lo dibuje otra planta. Lleva una caja invisible con su
+ * tamaño (capa 31: no la toca el puntero) porque bakeStatic puede fundir sus
+ * mallas en las del conjunto y dejar el grupo vacío.
+ */
+function focusTag(obj, id) {
+  if (!obj || !id) return obj;
+  obj.userData.focusId = id;
+  focusProxy(obj);
+  return obj;
+}
+function focusProxy(obj, size = null) {
+  if (obj.userData.focusProxy) return;
+  obj.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
+  const bb = new THREE.Box3();
+  if (size) bb.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(...size));
+  else
+    obj.traverse((o) => {
+      if (!o.isMesh || o.userData?.isLabel) return;
+      o.geometry.computeBoundingBox?.();
+      if (o.geometry.boundingBox) bb.union(o.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)));
+    });
+  if (bb.isEmpty()) return;
+  const sz = bb.getSize(new THREE.Vector3());
+  const px = new THREE.Mesh(new THREE.BoxGeometry(Math.max(sz.x, 0.01), Math.max(sz.y, 0.01), Math.max(sz.z, 0.01)), new THREE.MeshBasicMaterial({ visible: false }));
+  bb.getCenter(px.position);
+  px.visible = false;
+  px.layers.set(31);
+  px.userData.isFocusProxy = true;
+  obj.add(px);
+  obj.userData.focusProxy = px;
+}
 function bakeStatic(root, skip = [], keepMat = new Set()) {
   root.updateMatrixWorld(true);
+  // Equipos del tablero y marcados con focusTag: conservan su caja para enfocarlos.
+  root.traverse((o) => {
+    if (o.userData?.panelDev || o.userData?.doorDev || o.userData?.focusId) focusProxy(o);
+  });
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const skipSet = new Set();
   for (const o of skip) o?.traverse?.((q) => skipSet.add(q));
@@ -3323,7 +4997,15 @@ function bakeStatic(root, skip = [], keepMat = new Set()) {
  * curso): mesa con un tablero didáctico vertical, el riel arriba y los mandos
  * y pilotos al frente, a la vista y al alcance.
  */
-function buildPanel(spec, { bench = false } = {}) {
+// Zona de clic de los bornes banana del laboratorio (no se dibuja) y su aro de
+// resalte: naranja bajo el mouse (como los equipos), celeste el elegido.
+const JACK_HIT_MAT = new THREE.MeshBasicMaterial({ visible: false });
+const JACK_HALO = {
+  hover: new THREE.MeshBasicMaterial({ color: 0xff5a1f, depthTest: false, transparent: true, opacity: 0.95 }),
+  from: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.95 }),
+  link: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.2 }),
+};
+function buildPanel(spec, { bench = false, kit = null } = {}) {
   const g = new THREE.Group();
   const base = (t) => t.split("/").pop();
   const devs = spec.devices ?? [];
@@ -3331,7 +5013,7 @@ function buildPanel(spec, { bench = false } = {}) {
   const devOfType = (id) => devs.find((d) => d.id === id)?.type ?? "";
   const mounted = new Set(devs.filter((d) => d.mount).map((d) => d.mount));
   const lift = devs.some((d) => d.type === "jwsim/lift");
-  const door = of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null));
+  const door = of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "pushbutton-latch", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null));
   // Banco: los mandos van en filas de hasta 8 al frente del tablero didáctico.
   const benchCols = Math.max(1, Math.min(8, door.length));
   const benchRows = Math.max(1, Math.ceil(door.length / benchCols));
@@ -3355,7 +5037,8 @@ function buildPanel(spec, { bench = false } = {}) {
       // La palanca sigue al estado (baja si dispara) y se acciona con clic:
       // red 230 VAC y trifásica (interruptor general), termomagnético y guardamotor.
       mods.push({ id: d.id, update: m.update, live: m.live });
-      for (const l of m.levers) railHits.push({ mesh: l, id: d.id, act: t === "motor-protector" ? "knob" : "lever" });
+      const act = t === "motor-protector" ? "knob" : "lever";
+      for (const part of m.parts ?? m.levers) railHits.push({ mesh: part, id: d.id, act });
       return m;
     }
     if (t === "power-24vdc") {
@@ -3382,6 +5065,11 @@ function buildPanel(spec, { bench = false } = {}) {
       return m;
     }
     if (t === "feedthrough") return feedthroughModel(d.params ?? {});
+    if (t === "transformer" || t === "igniter") {
+      const m = t === "transformer" ? transformerModel(d.params ?? {}) : igniterModel(d.params ?? {});
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      return m;
+    }
     if (t === "overload-relay") {
       const m = dinOverload();
       keysOf(m, d.id);
@@ -3393,28 +5081,60 @@ function buildPanel(spec, { bench = false } = {}) {
       return m;
     }
     if (t === "contactor") {
-      const m = dinContactor(mounted.has(d.id));
+      const m = dinContactor(mounted.has(d.id), String(d.params?.coil ?? "24VDC"));
       contactors.push({ id: d.id, ...m.ind });
       return m;
     }
     return dinRelay();
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
-  const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
-  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "timer-relay", "ssr", "level-relay"), ...of("feedthrough")].map(withId);
+  const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc", "transformer"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
+  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "relay-4", "timer-relay", "ssr", "level-relay"), ...of("feedthrough"), ...of("igniter")].map(withId);
+  // Laboratorio con módulo PLC de mesa (lab-kits.js, PLC_MODULES): el PLC no
+  // va en el riel del banco sino en su maletín sobre la mesa; sin módulo (el
+  // banco se usa con sus relés) no se dibuja.
+  const modModels = [];
+  if (kit?.plcModules) {
+    const modTypes = new Set(["jwsim/jwplc-basic", ...(kit.module?.devices ?? []).map((d) => d.type)]);
+    for (const r of [row1, row2])
+      for (let i = r.length - 1; i >= 0; i--) if (modTypes.has(devOfType(r[i].id))) modModels.unshift(...r.splice(i, 1));
+  }
   const gap = 0.025;
   const rowW = (r) => r.reduce((a, m) => a + m.w + gap, -gap);
   // Tablero armado a mano (modo Armar › Tablero): medidas propias y el lugar
   // de cada equipo en la placa, en metros desde su esquina inferior izquierda.
-  const PL = bench ? null : spec.plant3d?.panel ?? null;
+  // Laboratorio virtual (lab-kits.js): medidas del tablero, equipos del riel
+  // en el orden del módulo (los que no son del módulo, en una fila debajo) y
+  // el centro de cada mando; se arma como un banco sobre la mesa.
+  const labPL = (() => {
+    if (!kit) return null;
+    const bw = kit.board.w;
+    const layout = {};
+    const all = [...row1, ...row2];
+    const order = [...kit.board.rail.map((id) => all.find((m) => m.id === id)).filter(Boolean), ...all.filter((m) => !kit.board.rail.includes(m.id))];
+    let lx = 0.05;
+    let ly = kit.board.railY;
+    for (const m of order) {
+      if (lx + m.w > bw * 0.62 && lx > 0.05) {
+        lx = 0.05;
+        ly -= 0.22;
+      }
+      layout[m.id] = [q25(lx), q25(ly)];
+      lx += m.w + 0.03;
+    }
+    const door = {};
+    for (const [id, xy] of Object.entries(kit.controls ?? {})) door[id] = xy;
+    return { size: [bw, kit.board.h], layout, door };
+  })();
+  const PL = labPL ?? (bench ? null : spec.plant3d?.panel ?? null);
   const LAY = PL?.layout && Object.keys(PL.layout).length ? PL.layout : null;
   const SIZE = Array.isArray(PL?.size) ? PL.size : null;
   const DOOR = PL?.door && typeof PL.door === "object" ? PL.door : null;
-  const W = SIZE ? Math.max(0.4, Math.min(2.4, Number(SIZE[0]) || 0.8)) : Math.max(0.6, Math.min(1.7, Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.17 : 0) + 0.24));
+  const W = SIZE ? Math.max(0.4, Math.min(2.4, q25(Number(SIZE[0]) || 0.8))) : Math.max(0.6, Math.min(1.7, Math.ceil((Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.175 : 0) + 0.25) / 0.05) * 0.05));
   // Banco sin segunda fila (sin contactores ni relés): un solo riel.
   const oneRail = bench && !row2.length;
-  const H = bench ? (oneRail ? 0.6 : 1.05) + benchRows * 0.2 : SIZE ? Math.max(0.4, Math.min(2.2, Number(SIZE[1]) || 1.25)) : 1.25;
-  const D = 0.32;
+  const H = kit ? Math.max(0.4, Math.min(2.2, q25(Number(SIZE[1]) || 1))) : bench ? (oneRail ? 0.6 : 1.05) + benchRows * 0.2 : SIZE ? Math.max(0.4, Math.min(2.2, q25(Number(SIZE[1]) || 1.25))) : 1.25;
+  const D = 0.325;
   const legH = bench ? 0.8 : 0.4;
   const y0 = legH;
   const body = mat(0xd5d9de, { roughness: 0.45, metalness: 0.25 });
@@ -3469,9 +5189,9 @@ function buildPanel(spec, { bench = false } = {}) {
       leg.position.set(x, legH / 2, z);
       g.add(leg);
     }
-  // Placa de montaje.
+  // Placa de montaje (margen 2,5 cm por lado para encajar exacto en la malla de 2,5 cm).
   const zf = -D / 2 + 0.025;
-  const plateM = box(W - 0.06, H - 0.06, 0.008, mat(0xe8dcc4, { roughness: 0.8 }));
+  const plateM = box(W - 0.05, H - 0.05, 0.008, kit ? mat(kit.board.color ?? 0xc9ced4, { roughness: 0.45, metalness: 0.35 }) : mat(0xe8dcc4, { roughness: 0.8 }));
   plateM.position.set(0, y0 + H / 2, zf - 0.004);
   g.add(plateM);
   // Canaletas ranuradas con tapa (la ranura se pinta como bandas).
@@ -3489,7 +5209,9 @@ function buildPanel(spec, { bench = false } = {}) {
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   })();
+  const ductRects = [];
   const duct = (y, w, x = 0) => {
+    ductRects.push({ x1: x - w / 2, x2: x + w / 2, y1: y - 0.032, y2: y + 0.032 });
     const d = box(w, 0.06, 0.06, new THREE.MeshStandardMaterial({ map: slots, roughness: 0.7 }));
     d.material.map = slots.clone();
     d.material.map.repeat.set(w * 8, 1);
@@ -3499,36 +5221,40 @@ function buildPanel(spec, { bench = false } = {}) {
     lid.position.set(x, y, zf + 0.063);
     g.add(d, lid);
   };
-  const yTop = y0 + H - 0.08;
+  const yTop = y0 + H - 0.075;
   const yR1 = y0 + H - 0.3;
-  const yMid = y0 + H - 0.52;
+  const yMid = y0 + H - 0.525;
   const yR2 = y0 + H - 0.75;
-  const yLow = bench ? y0 + H - (oneRail ? 0.52 : 0.97) : y0 + 0.26;
-  const yTb = y0 + 0.13;
+  const yLow = bench ? y0 + H - (oneRail ? 0.525 : 0.975) : y0 + 0.25;
+  const yTb = y0 + 0.125;
   let yTbDuct = yLow;
   // Canaletas horizontales y una vertical a la izquierda (la que recibe el mazo de la puerta).
-  const hx1 = -W / 2 + 0.085;
+  const hx1 = -W / 2 + 0.075;
   const hx2 = W / 2 - 0.05;
   if (!LAY) for (const y of new Set([yTop, yMid, yLow])) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
-  const vdX = -W / 2 + 0.058;
-  const vd = box(0.045, yTop - yLow + 0.06, 0.06, mat(0xa7adb4, { roughness: 0.7 }));
+  const vdX = -W / 2 + 0.05;
+  const vd = box(0.05, yTop - yLow + 0.06, 0.06, mat(0xa7adb4, { roughness: 0.7 }));
   vd.position.set(vdX, (yTop + yLow) / 2, zf + 0.03);
-  const vdl = box(0.049, yTop - yLow + 0.06, 0.006, mat(0xb9bfc6));
+  const vdl = box(0.054, yTop - yLow + 0.06, 0.006, mat(0xb9bfc6));
   vdl.position.set(vdX, (yTop + yLow) / 2, zf + 0.063);
-  g.add(vd, vdl);
-  // Equipos sobre los rieles; se anota dónde quedó cada uno para cablear.
+  if (!kit) g.add(vd, vdl);
+  // Equipos sobre los rieles; esquina inferior izquierda alineada a la malla de 2,5 cm.
+  const PLATE = { left: -W / 2 + 0.025, bottom: y0 + 0.025, w: W - 0.05, h: H - 0.05, z: zf };
+  g.userData.plate = PLATE;
   const at = new Map();
   const railM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
   const place = (row, y, upY, downY) => {
-    let x = -rowW(row) / 2 + 0.035;
+    let lx = Math.max(0.05, Math.round((PLATE.w - rowW(row)) / 2 / 0.05) * 0.05);
     for (const m of row) {
-      const cx = x + m.w / 2;
-      m.group.position.set(cx, y, zf);
+      const cx = PLATE.left + lx + m.w / 2;
+      const ly = Math.max(0, q25(y - m.h / 2 - PLATE.bottom));
+      const cy = PLATE.bottom + ly + m.h / 2;
+      m.group.position.set(cx, cy, zf);
       m.group.userData.panelDev = m.id;
       m.group.userData.panelSize = [m.w, m.h];
       g.add(m.group);
-      at.set(m.id, { m, cx, y, upY, downY });
-      x += m.w + gap;
+      at.set(m.id, { m, cx, y: cy, upY, downY });
+      lx += q25(m.w) + gap;
     }
     if (LAY) return; // el riel va por fila de lo armado a mano
     const rail = box(hx2 - hx1, 0.035, 0.008, railM);
@@ -3540,16 +5266,16 @@ function buildPanel(spec, { bench = false } = {}) {
   // Barra de tierra al pie, a la derecha (la bornera de salida va a la izquierda).
   for (const d of of("earth-bar")) {
     const m = earthBarModel();
-    const cx = hx2 - m.w / 2 - 0.02;
-    m.group.position.set(cx, yTb, zf);
+    const lx = Math.max(0.05, q25(PLATE.w - m.w - 0.05));
+    const cx = PLATE.left + lx + m.w / 2;
+    const ly = Math.max(0, q25(yTb - m.h / 2 - PLATE.bottom));
+    const cy = PLATE.bottom + ly + m.h / 2;
+    m.group.position.set(cx, cy, zf);
     m.group.userData.panelDev = d.id;
     m.group.userData.panelSize = [m.w, m.h];
     g.add(m.group);
-    at.set(d.id, { m, cx, y: yTb, upY: yLow, downY: yLow });
+    at.set(d.id, { m, cx, y: cy, upY: yLow, downY: yLow });
   }
-  // Placa de montaje (para armar el tablero a mano): esquina inferior izquierda y medidas.
-  const PLATE = { left: -W / 2 + 0.03, bottom: y0 + 0.03, w: W - 0.06, h: H - 0.06, z: zf };
-  g.userData.plate = PLATE;
   if (LAY) {
     // Cada equipo en su lugar (esquina inferior izquierda, en la placa).
     for (const [id, a] of at) {
@@ -3583,7 +5309,9 @@ function buildPanel(spec, { bench = false } = {}) {
     // Abajo queda la bornera de salida (hasta yTb + 4 cm): la canaleta de abajo va sobre ella.
     const tbTop = yTb + 0.04;
     if (loBot - tbTop >= 0.07) ducts.push(Math.max(tbTop + 0.035, loBot - 0.05));
-    for (const y of ducts) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
+    // Laboratorio: las canaletas solo bajo el riel (a la derecha van los mandos).
+    const dx2 = kit ? Math.min(hx2, Math.max(...items.map((a) => a.cx + a.m.w / 2)) + 0.04) : hx2;
+    for (const y of ducts) duct(y, dx2 - hx1, (hx1 + dx2) / 2);
     for (const r of rows) {
       const x1 = Math.min(...r.items.map((a) => a.cx - a.m.w / 2)) - 0.03;
       const x2 = Math.max(...r.items.map((a) => a.cx + a.m.w / 2)) + 0.03;
@@ -3606,7 +5334,7 @@ function buildPanel(spec, { bench = false } = {}) {
   const hinge = new THREE.Group();
   hinge.position.set(-W / 2, y0, D / 2);
   // Banco: no hay puerta; los mandos van al frente del tablero, bajo el riel.
-  if (bench) hinge.position.set(-W / 2, y0, zf + 0.05);
+  if (bench) hinge.position.set(-W / 2, y0, kit ? zf + 0.002 : zf + 0.05);
   const leaf = box(W, H, 0.022, body);
   leaf.position.set(W / 2, H / 2, 0);
   // Burlete: un marco negro alrededor de la cara interior (no toda la cara).
@@ -3615,28 +5343,58 @@ function buildPanel(spec, { bench = false } = {}) {
     gs.position.set(gx, gy, -0.014);
     if (!bench) hinge.add(gs);
   }
-  // Bolsillo de planos con los planos asomando.
-  const pocket = box(W * 0.5, 0.2, 0.016, mat(0x9aa1a9));
-  pocket.position.set(W / 2, 0.26, -0.02);
-  const docs = box(W * 0.44, 0.06, 0.008, mat(0xf4f1e6));
-  docs.position.set(W / 2, 0.37, -0.018);
+  // Bolsillo de planos con varias hojas, planos doblados y ficha técnica asomando.
+  const pocket = box(W * 0.52, 0.2, 0.018, mat(0x9aa1a9));
+  pocket.position.set(W / 2, 0.24, -0.02);
+  const doc1 = box(W * 0.46, 0.12, 0.005, mat(0xf6f3e8));
+  doc1.position.set(W / 2, 0.36, -0.017);
+  const doc2 = box(W * 0.38, 0.145, 0.004, mat(0xffffff));
+  doc2.position.set(W / 2 - W * 0.03, 0.38, -0.021);
+  doc2.rotation.z = 0.025;
+  const doc3 = box(W * 0.3, 0.11, 0.004, mat(0x2f8545));
+  doc3.position.set(W / 2 + W * 0.07, 0.355, -0.014);
+  doc3.rotation.z = -0.03;
+  const doc4 = box(W * 0.25, 0.155, 0.004, mat(0xe8eff7));
+  doc4.position.set(W / 2 + W * 0.04, 0.39, -0.023);
+  doc4.rotation.z = -0.018;
+  const folioDocs = [
+    { mesh: doc1, y0: 0.36, z0: -0.017, rz0: 0, dy: 0.14, dz: -0.022, rx: -0.18, rz: -0.05 },
+    { mesh: doc2, y0: 0.38, z0: -0.021, rz0: 0.025, dy: 0.17, dz: -0.03, rx: -0.12, rz: 0.07 },
+    { mesh: doc3, y0: 0.355, z0: -0.014, rz0: -0.03, dy: 0.12, dz: -0.016, rx: -0.22, rz: -0.11 },
+    { mesh: doc4, y0: 0.39, z0: -0.023, rz0: -0.018, dy: 0.19, dz: -0.036, rx: -0.08, rz: 0.04 },
+  ];
+  const docs = doc1;
+  const folioMeshes = [pocket, doc1, doc2, doc3, doc4];
+  let handle = null;
   if (!bench) {
-    hinge.add(leaf, pocket, docs);
+    hinge.add(leaf, ...folioMeshes);
     for (const y of [0.15, H - 0.15]) {
       const hg = cyl(0.012, 0.08, PM.screw, 12);
       hg.position.set(0, y, 0);
       hinge.add(hg);
     }
-    const handle = box(0.025, 0.12, 0.03, PM.black);
+    handle = box(0.032, 0.14, 0.034, PM.black);
     handle.position.set(W - 0.06, H / 2, 0.025);
-    hinge.add(handle);
+    const latch = box(0.028, 0.11, 0.022, PM.black);
+    latch.position.set(W - 0.06, H / 2, -0.02);
+    hinge.add(handle, latch);
+    handle.userData.doorLatch = latch;
   }
   const lamps = [];
   const doorAt = new Map();
   const doorGroups = [];
   const hits = [...railHits];
+  // La puerta se abre o cierra con un clic en su manija (exterior o pestillo
+  // interior cuando está abierta), nunca en toda la hoja.
+  if (!bench && handle) {
+    hits.push({ mesh: handle, id: "Tablero", door: true });
+    if (handle.userData.doorLatch) hits.push({ mesh: handle.userData.doorLatch, id: "Tablero", door: true });
+  }
+  if (!bench) {
+    for (const m of folioMeshes) hits.push({ mesh: m, id: "Planos", folio: true });
+  }
   const controls = [];
-  if (bench && door.length) {
+  if (bench && !kit && door.length) {
     const top = yLow - y0 - 0.14 + 0.065;
     const ph = (benchRows - 1) * 0.2 + 0.16;
     const plateM = box(W - 0.06, ph, 0.012, mat(0xdfe3e7, { roughness: 0.5, metalness: 0.15 }));
@@ -3645,19 +5403,24 @@ function buildPanel(spec, { bench = false } = {}) {
   }
   door.forEach((d, i) => {
     const cols = bench ? benchCols : Math.max(1, Math.min(4, door.length));
-    let cx = ((i % cols) + 0.5) * (W / cols);
-    let cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : H * 0.72 - Math.floor(i / cols) * 0.22;
+    let cx = bench ? ((i % cols) + 0.5) * (W / cols) : Math.max(0.075, Math.min(W - 0.075, q25(((i % cols) + 0.5) * (W / cols))));
+    let cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : q25(H * 0.72 - Math.floor(i / cols) * 0.225);
     // Puerta armada a mano: centro de cada mando, en metros desde la esquina inferior izquierda de la puerta.
     const dxy = DOOR?.[d.id];
     if (Array.isArray(dxy)) [cx, cy] = [Number(dxy[0]), Number(dxy[1])];
-    doorAt.set(d.id, { cx, cy });
+    // Laboratorio: un tercer valor saca el mando hacia adelante (va en una botonera).
+    const cz = Array.isArray(dxy) ? Number(dxy[2]) || 0 : 0;
+    doorAt.set(d.id, { cx, cy, cz });
     // Cada mando es un grupo (se arrastra entero en «Armar el tablero»).
     const dg = new THREE.Group();
-    dg.position.set(cx, cy, 0);
+    dg.position.set(cx, cy, cz);
+    // Laboratorio: un cuarto valor agranda el mando (p. ej. el piloto del banco).
+    const cs = Array.isArray(dxy) ? Number(dxy[3]) || 1 : 1;
+    if (cs !== 1) dg.scale.setScalar(cs);
     if (!bench) {
       dg.userData.doorDev = d.id;
-      dg.userData.panelSize = [0.07, 0.07];
-    }
+      dg.userData.panelSize = [0.075, 0.075];
+    } else dg.userData.focusId = d.id;
     hinge.add(dg);
     doorGroups.push(dg);
     const t = base(d.type);
@@ -3737,7 +5500,7 @@ function buildPanel(spec, { bench = false } = {}) {
       btn.add(glyph);
       dg.add(btn);
       hits.push({ mesh: btn, id: d.id });
-      controls.push({ id: d.id, action: "press", kind: "push", mesh: btn, z0: 0.027 });
+      controls.push({ id: d.id, action: "press", kind: "push", mesh: btn, z0: 0.027, latch: t === "pushbutton-latch" });
     }
     // Por dentro de la puerta: los bloques de contacto del mando, con sus cables.
     const blk = box(0.05, 0.05, 0.04, PM.white);
@@ -3745,9 +5508,18 @@ function buildPanel(spec, { bench = false } = {}) {
     const blkScr = box(0.04, 0.008, 0.004, PM.screw);
     blkScr.position.set(0, 0.02, -0.056);
     dg.add(blk, blkScr);
-    const tag = plate(0.1, 0.024, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
-    tag.position.set(0, -0.06, 0.012);
-    dg.add(tag);
+    if (kit && d.params?.label) {
+      // Laboratorio: el id arriba y el rótulo debajo (no se tapan entre vecinos).
+      const t1 = plate(0.075, 0.022, d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 64px sans-serif", px: 192 });
+      t1.position.set(0, -0.056, 0.012);
+      const t2 = plate(0.075, 0.018, d.params.label, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif", px: 192 });
+      t2.position.set(0, -0.076, 0.012);
+      dg.add(t1, t2);
+    } else {
+      const tag = plate(0.1, 0.024, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
+      tag.position.set(0, -0.06, 0.012);
+      dg.add(tag);
+    }
   });
   const brand = plate(0.24, 0.05, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" });
   brand.position.set(W / 2, H - 0.08, 0.012);
@@ -3755,7 +5527,254 @@ function buildPanel(spec, { bench = false } = {}) {
   hinge.rotation.y = bench ? 0 : -1.7;
   g.add(hinge);
   // Puerta (para armar a mano los mandos): su grupo y medidas; origen abajo a la izquierda, cara exterior en z = 0,011.
-  if (!bench) g.userData.door = { hinge, w: W, h: H, z: 0.011 };
+  // Mazo de la puerta (se rehace al abrir o cerrar la puerta).
+  let loom = null;
+  let reLoom = () => {};
+  if (!bench) {
+    g.userData.door = {
+      hinge, w: W, h: H, z: 0.011,
+      OPEN: -1.7,
+      /** Ángulo de la puerta (0 cerrada, -1,7 abierta), con el mazo detrás. */
+      set(angle) {
+        hinge.rotation.y = angle;
+        reLoom();
+      },
+    };
+  }
+  // Laboratorio: bornes banana (lab-kits.js) en el frente del tablero, con su
+  // rótulo; el rótulo de cada grupo va sobre su primera fila.
+  const jackAt = new Map();
+  const labJacks = [];
+  const cords = [];
+  // Maletín del módulo PLC (coordenadas del frente del tablero: x desde su
+  // borde izquierdo, y desde la mesa, z hacia adelante): cuerpo con la cara
+  // de arriba inclinada hacia el alumno, con los bornes; atrás, el PLC parado
+  // en su riel. modBox sirve para que los cables banana pasen por encima.
+  let modBox = null;
+  let modFace = null;
+  if (kit?.module) {
+    const B = kit.module.box;
+    const mg = new THREE.Group();
+    mg.position.set(B.x, 0, B.z);
+    mg.userData.focusId = modModels[0]?.id ?? "plc";
+    const shell = mat(B.color ?? 0x2a2f36, { roughness: 0.55, metalness: 0.2 });
+    const prof = new THREE.Shape([new THREE.Vector2(-B.d / 2, 0), new THREE.Vector2(B.d / 2, 0), new THREE.Vector2(B.d / 2, B.hf), new THREE.Vector2(-B.d / 2, B.hb)]);
+    const bodyG = new THREE.ExtrudeGeometry(prof, { depth: B.w, bevelEnabled: false });
+    bodyG.rotateY(-Math.PI / 2);
+    bodyG.translate(B.w / 2, 0, 0);
+    mg.add(new THREE.Mesh(bodyG, shell));
+    // Cara inclinada: x a lo ancho, y subiendo hacia atrás, z su normal.
+    const beta = Math.atan2(B.hb - B.hf, B.d);
+    const L = Math.hypot(B.hb - B.hf, B.d);
+    const fg = new THREE.Group();
+    // La cara va 3 mm por encima del cuerpo: si coinciden, las dos superficies
+    // se pelean al girar la vista (parpadea entre blanco y negro, con rayas).
+    fg.position.set(-B.w / 2, B.hf + 0.003 * Math.cos(beta), B.d / 2 + 0.003 * Math.sin(beta));
+    fg.rotation.x = beta - Math.PI / 2;
+    const face = box(B.w - 0.02, L - 0.014, 0.003, mat(0xdfe3e8, { roughness: 0.6 }));
+    face.position.set(B.w / 2, L / 2, -0.0015);
+    fg.add(face);
+    mg.add(fg);
+    // Rótulo al frente del maletín.
+    const brand = plate(B.w * 0.8, B.hf * 0.62, kit.module.name.toUpperCase(), { bg: "rgba(0,0,0,0)", fg: "#e8ecf0", font: "bold 64px sans-serif", px: 1024 });
+    brand.position.set(0, B.hf / 2, B.d / 2 + 0.001);
+    mg.add(brand);
+    // Atrás: soporte con su riel y el PLC parado encima del cuerpo.
+    const pm = modModels[0] ?? null;
+    const ph = pm?.h ?? 0.2;
+    const standH = B.hb + 0.03 + ph;
+    const stand = box(B.w, standH, 0.014, shell);
+    stand.position.set(0, standH / 2, -B.d / 2 - 0.007);
+    const railS = box(Math.min(B.w - 0.04, (pm?.w ?? 0.28) + 0.06), 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
+    railS.position.set(0, B.hb + 0.03 + ph / 2, -B.d / 2 + 0.004);
+    mg.add(stand, railS);
+    if (pm) {
+      pm.group.position.set(0, B.hb + 0.03 + ph / 2, -B.d / 2 + 0.008);
+      pm.group.userData.panelDev = pm.id;
+      pm.group.userData.panelSize = [pm.w, pm.h];
+      mg.add(pm.group);
+      // Del pie del PLC salen los cables a los bornes, por dentro del maletín.
+      const wireK = mat(0x1d2025, { roughness: 0.6 });
+      for (let k = 0; k < 6; k++) {
+        const x = -pm.w / 2 + 0.03 + k * ((pm.w - 0.06) / 5);
+        mg.add(run([[x, B.hb + 0.03, -B.d / 2 + 0.03], [x, B.hb + 0.006, -B.d / 2 + 0.035], [x * 0.9, B.hb - 0.02, -B.d / 2 + 0.05]], 0.0028, wireK));
+      }
+    }
+    // Cable de alimentación del maletín: baja por atrás y va al pie del banco.
+    const cordK = mat(0x1d2025, { roughness: 0.6 });
+    const bx = B.x - B.w / 2 + 0.04;
+    hinge.add(run([[bx, 0.05, B.z - B.d / 2 - 0.015], [bx, 0.006, B.z - B.d / 2 - 0.05], [bx - 0.05, 0.006, 0.06], [bx - 0.06, 0.02, 0.012]], 0.004, cordK));
+    hinge.add(mg);
+    mg.updateMatrix();
+    fg.updateMatrix();
+    modFace = { group: fg, toHinge: new THREE.Matrix4().multiplyMatrices(mg.matrix, fg.matrix) };
+    modBox = { x1: B.x - B.w / 2, x2: B.x + B.w / 2, z1: B.z - B.d / 2 - 0.02, z2: B.z + B.d / 2, zBack: B.z - B.d / 2, d: B.d, hf: B.hf, hb: B.hb, standH, zs: B.z };
+  }
+  /** Alto del maletín en (x, z) del frente del tablero (null: no está ahí). */
+  const modTop = (x, z) => {
+    const M = 0.015;
+    const b = modBox;
+    if (!b || x < b.x1 - M || x > b.x2 + M || z < b.z1 - M || z > b.z2 + M) return null;
+    if (z < b.zBack) return b.standH;
+    return b.hf + ((b.hb - b.hf) * Math.min(b.d, Math.max(0, b.zs + b.d / 2 - z))) / b.d;
+  };
+  if (kit) {
+    const holeM = mat(0x0d0f12, { roughness: 0.9 });
+    const nutM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
+    // Bornes de un grupo en su plano (el tablero o la cara del maletín):
+    // x, y en el plano (it.x/it.y en el tablero, it.u/it.v en el maletín).
+    const addJacks = (grp, parent, toHinge) => {
+      const its = grp.items.map((it) => ({ ...it, x: it.x ?? it.u, y: it.y ?? it.v }));
+      const first = its[0];
+      if (first && grp.title) {
+        const tw = Math.max(0.1, grp.title.length * 0.0145);
+        const tt = plate(tw, 0.028, grp.title.toUpperCase(), { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 44px sans-serif", px: Math.round(tw * 2560) });
+        const ys = Math.max(...its.map((it) => it.y));
+        tt.position.set(first.x - 0.014 + tw / 2, grp.titleY ?? ys + (its.some((it) => it.dev) ? 0.058 : 0.04), 0.004);
+        parent.add(tt);
+      }
+      // Nombre del equipo sobre sus bornes (SB1 sobre 13 y 14).
+      const byDev = new Map();
+      for (const it of its) if (it.dev) byDev.set(`${it.dev}@${it.y}`, [...(byDev.get(`${it.dev}@${it.y}`) ?? []), it]);
+      for (const [key, dv] of byDev) {
+        const xs = dv.map((it) => it.x);
+        const w = Math.max(0.05, Math.max(...xs) - Math.min(...xs) + 0.03);
+        const dl = plate(w, 0.024, key.split("@")[0], { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 84px sans-serif", px: Math.round(w * 5120) });
+        dl.position.set((Math.min(...xs) + Math.max(...xs)) / 2, dv[0].y + 0.026, 0.004);
+        parent.add(dl);
+      }
+      for (const it of its) {
+        const jg = new THREE.Group();
+        jg.position.set(it.x, it.y, 0);
+        const hex = window.JwsimLab?.jackHex?.(it.color) ?? 0x23272d;
+        const body = cyl(0.0075, 0.012, mat(hex, { roughness: 0.4 }), 18);
+        body.rotation.x = Math.PI / 2;
+        body.position.z = 0.006;
+        const nut = new THREE.Mesh(new THREE.TorusGeometry(0.0085, 0.0015, 6, 18), nutM);
+        nut.position.z = 0.001;
+        const hole = cyl(0.0024, 0.002, holeM, 12);
+        hole.rotation.x = Math.PI / 2;
+        hole.position.z = 0.0122;
+        // Zona de clic: todo el contorno del borne (invisible; no hace falta
+        // acertar al agujero). Corta: larga, mirando en ángulo tapaba al vecino.
+        // Las clavijas enchufadas también cuentan como su borne (bananaCord).
+        const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0155, 0.024, 16), JACK_HIT_MAT);
+        hit.rotation.x = Math.PI / 2;
+        hit.position.z = 0.012;
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.0118, 0.0024, 8, 32), JACK_HALO.hover);
+        halo.position.z = 0.003;
+        halo.visible = false;
+        halo.renderOrder = 6;
+        jg.add(body, nut, hole, hit, halo);
+        const tl = plate(0.05, 0.02, it.short ?? it.label, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 64px sans-serif" });
+        tl.position.set(0, it.up ? 0.02 : -0.02, 0.003);
+        jg.add(tl);
+        jg.userData.focusId = it.end.slice(0, it.end.indexOf("."));
+        parent.add(jg);
+        // Marco del borne en el frente del tablero: punto, normal (hacia
+        // donde sale la clavija) y «abajo» en su plano (hacia donde cae el cable).
+        const p = new THREE.Vector3(it.x, it.y, 0);
+        const n = new THREE.Vector3(0, 0, 1);
+        const dn = new THREE.Vector3(0, -1, 0);
+        if (toHinge) {
+          p.applyMatrix4(toHinge);
+          n.transformDirection(toHinge);
+          dn.transformDirection(toHinge);
+        }
+        // Clave del borne: su borne de equipo; el de la fila paralela, «#2».
+        const key = window.JwsimLab?.jackKey?.(it) ?? it.end;
+        jackAt.set(key, { key, end: it.end, x: p.x, y: p.y, p, n, dn, color: it.color, label: it.label, parent, lx: it.x, ly: it.y });
+        labJacks.push({ key, end: it.end, idx: it.idx ?? 1, mesh: body, hit, halo, group: jg, x: it.x, y: it.y, short: it.short ?? "", label: it.label, color: it.color, face: parent !== hinge, edited: !!it.edited });
+      }
+    };
+    for (const grp of kit.jacks ?? []) addJacks(grp, hinge, null);
+    if (modFace) for (const grp of kit.module.jacks ?? []) addJacks(grp, modFace.group, modFace.toHinge);
+  }
+  // Laboratorio: símbolos pintados (palancas y bobinas de los relés) y cajas
+  // (la botonera, con sus pulsadores por delante).
+  if (kit) {
+    const inkM = mat(0x1a1d21, { roughness: 0.8 });
+    const seg2 = (a, b) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const m = box(0.0028, len, 0.001, inkM);
+      m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.0015);
+      m.rotation.z = Math.atan2(b[1] - a[1], b[0] - a[0]) - Math.PI / 2;
+      hinge.add(m);
+    };
+    for (const dc of kit.decals ?? []) {
+      if (dc.line) seg2(dc.line[0], dc.line[1]);
+      if (dc.rect) {
+        const [x, y, w, h] = dc.rect;
+        seg2([x - w / 2, y - h / 2], [x + w / 2, y - h / 2]);
+        seg2([x - w / 2, y + h / 2], [x + w / 2, y + h / 2]);
+        seg2([x - w / 2, y - h / 2], [x - w / 2, y + h / 2]);
+        seg2([x + w / 2, y - h / 2], [x + w / 2, y + h / 2]);
+      }
+    }
+    for (const b of kit.boxes ?? []) {
+      const shellB = box(b.w, b.h, b.d - 0.004, mat(0x3a3f46, { roughness: 0.6 }));
+      shellB.position.set(b.x, b.y, (b.d - 0.004) / 2);
+      const lid = box(b.w - 0.008, b.h - 0.008, 0.004, mat(0xe6e8eb, { roughness: 0.5 }));
+      lid.position.set(b.x, b.y, b.d - 0.002);
+      hinge.add(shellB, lid);
+    }
+  }
+  // Fusibles del banco: portafusible de riel con su tapa (clic: reponer) y una
+  // ventana que se pone roja cuando el fusible se funde.
+  const fuses = [];
+  for (const f of kit?.fuses ?? []) {
+    const fg = new THREE.Group();
+    fg.position.set(f.x, f.y, 0);
+    fg.userData.focusId = f.id;
+    const baseF = box(0.036, 0.1, 0.034, mat(0x2b2f35, { roughness: 0.6 }));
+    baseF.position.set(0, 0, 0.017);
+    const cap = box(0.028, 0.056, 0.012, mat(0x5b6168, { roughness: 0.5 }));
+    cap.position.set(0, -0.012, 0.04);
+    const win = box(0.016, 0.016, 0.004, new THREE.MeshStandardMaterial({ color: 0x2fae4f, emissive: 0x0f5a24, roughness: 0.3 }));
+    win.position.set(0, 0.03, 0.0355);
+    const tag = plate(0.05, 0.026, f.label, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 90px sans-serif", px: 256 });
+    tag.position.set(0, 0.07, 0.003);
+    const sub = plate(0.1, 0.018, f.sub ?? "", { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 52px sans-serif", px: 512 });
+    sub.position.set(0, -0.066, 0.003);
+    fg.add(baseF, cap, win, tag, sub);
+    hinge.add(fg);
+    hits.push({ mesh: cap, id: f.id });
+    hits.push({ mesh: baseF, id: f.id });
+    fuses.push({ id: f.id, win, blown: null });
+  }
+  // Laboratorio electroneumático: bajo cada cilindro su 5/2 biestable con las
+  // dos bobinas y las mangueras a las tapas; arriba, la letra del cilindro.
+  if (kit?.pneu) {
+    const P = kit.pneu;
+    const s = P.scale;
+    const bodyM = mat(0x3d4652, { roughness: 0.5, metalness: 0.3 });
+    const coilM = mat(0x1d2025, { roughness: 0.6 });
+    const hoseM = mat(0x2f8be0, { roughness: 0.4 });
+    P.cylinders.forEach((_, i) => {
+      const cx = P.centers[i];
+      const vy = P.valveY;
+      const body = box(0.08, 0.026, 0.03, bodyM);
+      body.position.set(cx, vy, 0.016);
+      const coils = [-1, 1].map((k) => {
+        const c = box(0.024, 0.03, 0.032, coilM);
+        c.position.set(cx + k * 0.052, vy, 0.017);
+        return c;
+      });
+      hinge.add(body, ...coils);
+      // Mangueras a las tapas trasera y delantera del cilindro (por debajo).
+      const [lx, ly] = P.coords[i];
+      const axisY = P.y + ly * s;
+      const capBottom = axisY - (0.075 / 2) * s;
+      for (const [k, capX] of [[-1, lx + 0.025], [1, lx + 0.425]]) {
+        const px = P.x + capX * s;
+        const sx = cx + k * 0.018;
+        hinge.add(run([[sx, vy + 0.013, 0.016], [sx, vy + 0.04, 0.02], [px, capBottom - 0.02, 0.03], [px, capBottom, 0.035]], 0.0035, hoseM));
+      }
+      const letter = plate(0.07, 0.07, P.letters[i], { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 180px sans-serif", px: 256 });
+      letter.position.set(cx, P.letterY ?? P.y + P.size[1] * s - 0.05, 0.01);
+      hinge.add(letter);
+    });
+  }
   const termPts = new Map();
   wirePanel();
   // Modo Diagnóstico: un punto por borne (se ven con el multímetro abierto),
@@ -3779,7 +5798,7 @@ function buildPanel(spec, { bench = false } = {}) {
     lock.visible = false;
     g.add(lock);
   }
-  const folio = bench ? [] : [pocket, docs];
+  const folio = bench ? [] : folioMeshes;
   /**
    * Cableado real: cada cable del esquema se tiende de borne a borne. Dentro
    * del tablero sale del borne a la canaleta más cercana (por dentro de las
@@ -3832,6 +5851,19 @@ function buildPanel(spec, { bench = false } = {}) {
     const stub = (p, hex) => {
       const k = nth(`${p.x.toFixed(3)},${p.y.toFixed(3)}`);
       const x = p.x + k * 0.005;
+      if (kit) {
+        // Sale del borne hacia la canaleta y entra por su ranura en una curva.
+        const sg = Math.sign(p.toY - p.y) || -1;
+        const dy = Math.abs(p.toY - p.y);
+        const c = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(x, p.y, p.z),
+          new THREE.Vector3(x, p.y + sg * Math.min(0.012, dy * 0.3), p.z),
+          new THREE.Vector3(x, p.y + sg * dy * 0.75, (p.z + zIn) / 2 + 0.004),
+          new THREE.Vector3(x, p.toY + sg * 0.012, zIn),
+        ]);
+        g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 16, R, 6, false), wm(hex)));
+        return;
+      }
       g.add(run([[x, p.y, p.z], [x, p.y + Math.sign(p.toY - p.y) * 0.012, p.z], [x, p.toY, zIn]], R, wm(hex)));
     };
     // Bornera de salida: una borna por cada borne de campo.
@@ -3866,9 +5898,43 @@ function buildPanel(spec, { bench = false } = {}) {
       mark(end, hinge, x, y, bench ? -0.012 : -0.058);
       return id;
     };
+    // Clavijas ya enchufadas en cada borne banana (la siguiente va encima).
+    const stackAt = new Map();
+    const plcId = devs.find((d) => d.type === "jwsim/jwplc-basic")?.id ?? "plc";
+    const kEnd = (e) => (e.startsWith("plc.") ? `${plcId}${e.slice(3)}` : e);
+    const factory = new Set((kit?.wiring ?? []).flatMap((w) => [`${kEnd(w.from)}|${kEnd(w.to)}`, `${kEnd(w.to)}|${kEnd(w.from)}`]));
+    // Laboratorio: las puntas del multímetro se apoyan en los bornes banana.
+    for (const [, j] of jackAt) mark(j.end, j.parent, j.lx, j.ly, 0.016);
+    // Laboratorio: cada borne banana del PLC o de la fuente está cableado de
+    // fábrica por detrás; se ve el cable que sale del borne a la canaleta.
+    if (kit) {
+      for (const [end, j] of jackAt) {
+        if (!at.has(split(end)[0])) continue;
+        const p = railEnd(end);
+        if (p && !p.hidden) stub(p, window.JwsimLab?.jackHex?.(j.color) ?? 0x23272d);
+      }
+    }
     for (const w of spec.wiring ?? []) {
       if (!w?.from || !w?.to) continue;
       const hex = new THREE.Color(API?.wireHex?.(w) ?? "#2a2e35").getHex();
+      // Cable banana: de borne a borne, colgando por delante del tablero.
+      // Cada punta en su borne (w.lab: en qué fila, la 1 o la paralela).
+      const kOf = (e, i) => (i > 1 && jackAt.has(`${e}#${i}`) ? `${e}#${i}` : e);
+      const ka0 = kOf(w.from, Number(w.lab?.[0]) || 1);
+      const kb0 = kOf(w.to, Number(w.lab?.[1]) || 1);
+      const ja = jackAt.get(ka0);
+      const jb = jackAt.get(kb0);
+      // Cable de fábrica entre dos bornes (el maletín del PLC a la fuente del
+      // banco): va por dentro, no es un cable banana.
+      if (ja && jb && factory.has(`${w.from}|${w.to}`)) continue;
+      if (ja && jb) {
+        const ka = stackAt.get(ka0) ?? 0;
+        const kb = stackAt.get(kb0) ?? 0;
+        stackAt.set(ka0, ka + 1);
+        stackAt.set(kb0, kb + 1);
+        cords.push(bananaCord(ja, jb, hex, w, ka, kb));
+        continue;
+      }
       const ends = [w.from, w.to];
       const kind = ends.map((e) => {
         const id = split(e)[0];
@@ -3877,6 +5943,9 @@ function buildPanel(spec, { bench = false } = {}) {
         return "field";
       });
       if (kind[0] === "field" && kind[1] === "field") continue;
+      // Laboratorio: lo que va a un equipo de la placa (bobina, final de carrera)
+      // está cableado por dentro del banco (sin bornera de salida a la planta).
+      if (kit && kind.includes("field")) continue;
       ends.forEach((e, i) => {
         if (kind[i] === "rail") {
           const p = railEnd(e);
@@ -3918,9 +5987,14 @@ function buildPanel(spec, { bench = false } = {}) {
     // Mazo de la puerta: manguera en espiral desde el borde de la bisagra
     // hasta la canaleta vertical.
     if (doorWires && !bench) {
-      hinge.updateMatrix();
-      const a = new THREE.Vector3(0.04, loomY, -0.065).applyMatrix4(hinge.matrix);
-      const pts = [[a.x, a.y, a.z], [-W / 2 + 0.03, y0 + loomY, D / 2 - 0.04], [-W / 2 + 0.035, y0 + loomY, zf + 0.12], [vdX, y0 + loomY, zf + 0.07]];
+      const loomPts = () => {
+        hinge.updateMatrix();
+        const a = new THREE.Vector3(0.04, loomY, -0.065).applyMatrix4(hinge.matrix);
+        // Con la puerta cerrándose, el mazo se recoge hacia adentro.
+        const k = Math.max(0, Math.min(1, -hinge.rotation.y / 1.7));
+        return [[a.x, a.y, a.z], [-W / 2 + 0.03 + (1 - k) * 0.03, y0 + loomY, D / 2 - 0.04 - (1 - k) * 0.06], [-W / 2 + 0.035, y0 + loomY, zf + 0.12], [vdX, y0 + loomY, zf + 0.07]];
+      };
+      const pts = loomPts();
       const spiral = (() => {
         const c = document.createElement("canvas");
         c.width = 64;
@@ -3942,7 +6016,13 @@ function buildPanel(spec, { bench = false } = {}) {
         return t;
       })();
       const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.011, 8), new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 })));
+      loom = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.011, 8), new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 }));
+      g.add(loom);
+      reLoom = () => {
+        const c = new THREE.CatmullRomCurve3(loomPts().map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
+        loom.geometry.dispose();
+        loom.geometry = new THREE.TubeGeometry(c, 24, 0.011, 8);
+      };
     }
   }
   // Torres de señalización (jwsim/stack-light) sobre el techo del tablero:
@@ -3972,8 +6052,131 @@ function buildPanel(spec, { bench = false } = {}) {
     g.add(tw);
   });
   const glandX = (k, n) => -W / 2 + 0.12 + (k * (W - 0.24)) / Math.max(1, n - 1);
-  bakeStatic(g, [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live)]);
-  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio };
+  const live = [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live)];
+  // La puerta se hornea aparte (gira entera al abrir y cerrar).
+  if (!bench) bakeStatic(hinge, live);
+  bakeStatic(g, [hinge, loom, ...live]);
+  if (!bench) {
+    g.userData.folioAnim = {
+      set(k) {
+        for (const d of folioDocs) {
+          d.mesh.position.y = d.y0 + d.dy * k;
+          d.mesh.position.z = d.z0 + d.dz * k;
+          d.mesh.rotation.x = d.rx * k;
+          d.mesh.rotation.z = d.rz0 + d.rz * k;
+        }
+      },
+    };
+  }
+  /**
+   * Hasta dónde sobresale del frente lo que hay en (x, y): equipos del riel,
+   * canaletas, mandos y la placa de cilindros (coordenadas del frente). Un
+   * cable banana que pasa por ahí va por delante (con 1,2 cm de aire).
+   */
+  function clearOf(x, y) {
+    // (se arma la primera vez: lo llama wirePanel, antes de esta línea)
+    let obstacles = clearOf.obs;
+    if (!obstacles) {
+      obstacles = clearOf.obs = [];
+      const hx = (px) => px + W / 2;
+      const hy = (py) => py - y0;
+      for (const a of at.values()) obstacles.push({ x1: hx(a.cx - a.m.w / 2), x2: hx(a.cx + a.m.w / 2), y1: hy(a.y - a.m.h / 2), y2: hy(a.y + a.m.h / 2), z: 0.085 });
+      for (const r of ductRects) obstacles.push({ x1: hx(r.x1), x2: hx(r.x2), y1: hy(r.y1), y2: hy(r.y2), z: 0.068 });
+      for (const [, c] of doorAt) obstacles.push({ x1: c.cx - 0.05, x2: c.cx + 0.05, y1: c.cy - 0.05, y2: c.cy + 0.05, z: 0.075 + (c.cz ?? 0) });
+      for (const b of kit?.boxes ?? []) obstacles.push({ x1: b.x - b.w / 2, x2: b.x + b.w / 2, y1: b.y - b.h / 2, y2: b.y + b.h / 2, z: b.d + 0.01 });
+      if (kit?.pneu) {
+        const P = kit.pneu;
+        obstacles.push({ x1: P.x, x2: P.x + P.size[0] * P.scale, y1: P.y, y2: P.y + P.size[1] * P.scale, z: 0.07 });
+        for (const cx of P.centers) obstacles.push({ x1: cx - 0.07, x2: cx + 0.07, y1: P.valveY - 0.02, y2: P.valveY + 0.02, z: 0.04 });
+      }
+    }
+    const M = 0.012;
+    let z = 0;
+    for (const o of obstacles) if (x > o.x1 - M && x < o.x2 + M && y > o.y1 - M && y < o.y2 + M) z = Math.max(z, o.z + M);
+    return z;
+  }
+  /**
+   * Cable banana entre dos bornes (coordenadas del frente del tablero). Las
+   * clavijas son apilables, como las reales: ka/kb dicen cuántas hay ya en
+   * cada borne y esta se enchufa atrás de la última, en el mismo eje.
+   */
+  function bananaCord(a, b, hex, w, ka = 0, kb = 0) {
+    const cg = new THREE.Group();
+    const m = mat(hex, { roughness: 0.55 });
+    const V3 = THREE.Vector3;
+    // Marco de cada borne: punto, normal y «abajo» de su plano (tablero o maletín).
+    const fr = (j) => (j.p ? j : { p: new V3(j.x, j.y, 0), n: new V3(0, 0, 1), dn: new V3(0, -1, 0) });
+    const A = fr(a);
+    const B = fr(b);
+    const on = (J, z, down) => J.p.clone().addScaledVector(J.n, z).addScaledVector(J.dn, down);
+    const d = A.p.distanceTo(B.p);
+    const zf0 = 0.02;
+    const STEP = 0.03; // largo de una clavija apilada
+    const out = 0.025 + d * 0.04;
+    const za = zf0 + ka * STEP;
+    const zb = zf0 + kb * STEP;
+    // El cable sale de costado de la clavija (atrás queda el enchufe para otra),
+    // baja y cuelga en U entre las dos clavijas; lo que llega a la mesa queda
+    // apoyado sobre ella, hacia adelante (no la atraviesa), y pasa por encima
+    // del maletín del módulo PLC.
+    const FLOOR = 0.004; // tablero sobre la mesa: y = 0 es la cara de la mesa
+    const pa = on(A, za + 0.03, 0.03);
+    const pb = on(B, zb + 0.03, 0.03);
+    // Holgura justa: cuelga un poco más cuanto más lejos están los bornes.
+    const drop = Math.min(0.03 + d * 0.2, 0.45);
+    const mid = [];
+    const N = Math.max(16, Math.round(d * 70));
+    for (let i = 1; i < N; i++) {
+      const u = i / N;
+      const bow = 4 * u * (1 - u);
+      let y = pa.y + (pb.y - pa.y) * u - drop * bow;
+      let z = pa.z + (pb.z - pa.z) * u + out * Math.sin(Math.PI * u);
+      if (y < FLOOR) {
+        // Sobre la mesa: el sobrante se extiende hacia adelante.
+        z += (FLOOR - y) * 0.9;
+        y = FLOOR;
+      }
+      const x = pa.x + (pb.x - pa.x) * u;
+      // Por delante de los equipos, canaletas y mandos que haya detrás.
+      z = Math.max(z, clearOf(x, y));
+      const top = modTop(x, z);
+      if (top != null) y = Math.max(y, top + 0.012);
+      mid.push(new V3(x, y, z));
+    }
+    // Se separa del tablero de a poco antes de un equipo y vuelve de a poco
+    // (y sube y baja de a poco sobre el maletín).
+    const SLOPE = 0.6 * (d / N + 0.002);
+    for (let i = 1; i < mid.length; i++) mid[i].z = Math.max(mid[i].z, mid[i - 1].z - SLOPE);
+    for (let i = mid.length - 2; i >= 0; i--) mid[i].z = Math.max(mid[i].z, mid[i + 1].z - SLOPE);
+    if (modBox) {
+      const SY = 1.5 * (d / N + 0.002);
+      for (let i = 1; i < mid.length; i++) mid[i].y = Math.max(mid[i].y, mid[i - 1].y - SY);
+      for (let i = mid.length - 2; i >= 0; i--) mid[i].y = Math.max(mid[i].y, mid[i + 1].y - SY);
+    }
+    const pts = [on(A, za + 0.022, 0.007), on(A, za + 0.026, 0.018), pa, ...mid, pb, on(B, zb + 0.026, 0.018), on(B, zb + 0.022, 0.007)];
+    const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(64, Math.round(curve.getLength() * 260)), 0.0026, 8, false), m);
+    cg.add(tube);
+    // Clavijas: punta (o el enchufe de la de abajo), cuerpo del color del cable y,
+    // atrás, el enchufe hembra donde se apila la siguiente (en el eje del borne).
+    const holeM = mat(0x0d0f12, { roughness: 0.9 });
+    const plugs = [];
+    const Y = new V3(0, 1, 0);
+    for (const [J, z, end] of [[A, za, a.key ?? w.from], [B, zb, b.key ?? w.to]]) {
+      const plug = cyl(0.0058, 0.026, m, 14);
+      const grip = cyl(0.0068, 0.012, m, 14);
+      const back = cyl(0.0024, 0.002, holeM, 10);
+      for (const [q, dz] of [[plug, 0.012], [grip, 0.026], [back, 0.0325]]) {
+        q.quaternion.setFromUnitVectors(Y, J.n);
+        q.position.copy(on(J, z + dz, 0));
+      }
+      cg.add(plug, grip, back);
+      for (const q of [plug, grip, back]) plugs.push({ mesh: q, end });
+    }
+    hinge.add(cg);
+    return { group: cg, meshes: [tube], plugs, from: w.from, to: w.to, mat: m };
+  }
+  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, fuses, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
 }
 
 // Electrobomba y válvulas de la sala de bombas. Eje de la bomba a lo largo de z
@@ -4207,10 +6410,10 @@ function buildBuilding(p, spec = { devices: [] }) {
   const floors = 5;
   const FH = 2.8;
   const BH = floors * FH;
-  const We = Math.max(5.6, 3.6 + 0.9 * n); // ancho de azotea que ocupan los equipos
+  const We = Math.ceil(Math.max(5.6, 3.6 + 0.9 * n) / 0.25) * 0.25; // ancho de azotea múltiplo de 0,25 m
   const DP = 6;
-  const CW = 2.8; // caja de escalera
-  const cx0 = We + 0.3;
+  const CW = 2.75; // caja de escalera múltiplo de 0,25 m
+  const cx0 = We + 0.25;
   const W = cx0 + CW;
   const WT = 0.15; // muros de la caja
   const steel = mat(0xb8c0c8, { metalness: 0.6, roughness: 0.35, map: tex("cepillado", 1, 4) });
@@ -4231,7 +6434,7 @@ function buildBuilding(p, spec = { devices: [] }) {
       g.add(w);
     }
   for (let f = 1; f < floors; f++) {
-    const slabLine = box(cx0 + 0.04, 0.12, DP + 0.04, trimM);
+    const slabLine = box(cx0 + 0.05, 0.125, DP + 0.05, trimM);
     slabLine.position.set(cx0 / 2, f * FH, 0);
     g.add(slabLine);
   }
@@ -4396,6 +6599,7 @@ function buildBuilding(p, spec = { devices: [] }) {
       const tag = label(fl.id);
       tag.position.set(tie[0] + 0.25, tank.H + 0.55, tie[2]);
       top.add(weight, floatB, free, tag);
+      floatB.userData.focusId = fl.id;
       dyn.push(floatB, free);
       const reach = Math.max(0.06, ((hi - lo) / 2) * tank.H + 0.05);
       floatRig = {
@@ -4429,6 +6633,7 @@ function buildBuilding(p, spec = { devices: [] }) {
     const ep = electroPump(id, ay);
     ep.group.position.set(x, 0, pz);
     top.add(ep.group);
+    focusTag(ep.group, id);
     // Acople que gira con la velocidad: eje, cubos y chaveta.
     const rotor = new THREE.Group();
     const shaft = cyl(0.025, 0.12, steel, 12);
@@ -4512,6 +6717,11 @@ function buildBuilding(p, spec = { devices: [] }) {
     const tag = label(pt.id);
     tag.position.set(tx2, 1.45, pz - 0.16);
     top.add(body, head, lcd.plane, tag);
+    const ptMark = new THREE.Group();
+    ptMark.position.set(tx2, 1.22, pz - 0.16);
+    ptMark.userData.focusId = pt.id;
+    top.add(ptMark);
+    focusProxy(ptMark, [0.12, 0.24, 0.12]);
     ptPos = [tx2, 1.27, pz - 0.16];
     ptRig = { id: pt.id, lcd };
     dyn.push(lcd.plane);
@@ -4600,10 +6810,12 @@ function buildBuilding(p, spec = { devices: [] }) {
   const height = BH + 1.6;
   const flows = [sucF, disF, bajF, ...pumps.flatMap((pm) => [pm.suc, pm.dis]), ...(refill ? [refill.flow] : [])];
   g.updateMatrixWorld(true);
-  const obstacles = [panel.group, tank?.group, skid, hydro, hfoot, ...pumps.map((pm) => pm.grp)].filter(Boolean).map((o) => {
+  const obstacles = [tank?.group, skid, hydro, hfoot, ...pumps.map((pm) => pm.grp)].filter(Boolean).map((o) => {
     const b = new THREE.Box3().setFromObject(o);
     return [b.min.x, b.max.x, b.min.z, b.max.z];
   });
+  // Gabinete del tablero (sin contar la puerta abierta para poder acercarse a los mandos).
+  obstacles.push([cx - panel.W / 2, cx + panel.W / 2, cz - panel.D / 2, cz + panel.D / 2]);
   // Tuberías a la altura del cuerpo: colector de descarga y su subida por el muro de la caseta.
   obstacles.push([px0 - 0.2, downX + 0.06, zd0 - 0.06, zd0 + 0.06], [downX - 0.06, cx0, zd0 - 0.06, zUp + 0.06]);
   // Sombras de contacto de los equipos sobre la losa de la azotea.
@@ -5095,14 +7307,138 @@ function checkQuality(now) {
   console.info(`[3D] ${V.frames.length} FPS: calidad reducida (sin reflejos del entorno)`);
 }
 
+// ------------------------------------------------------------ puerta del tablero
+// Abre o cierra la puerta con un giro suave (bisagra), no de golpe.
+V.doorOpen = true;
+V.doorAngle = null;
+function setDoor(open, immediate = false) {
+  V.doorOpen = !!open;
+  if (!immediate) return;
+  const dr = V.panel?.group?.userData?.door;
+  if (!dr?.set) return;
+  V.doorRef = dr;
+  V.doorAngle = V.doorOpen ? dr.OPEN : 0;
+  V.doorAnim = null;
+  dr.set(V.doorAngle);
+  V.panel?.group?.updateMatrixWorld(true);
+}
+function doorFrame() {
+  const dr = V.panel?.group?.userData?.door;
+  if (!dr?.set) return;
+  const target = V.doorOpen ? dr.OPEN : 0;
+  if (V.doorAngle === null || dr !== V.doorRef) {
+    // Tablero nuevo (se rearmó la planta): queda como estaba, sin animar.
+    V.doorRef = dr;
+    V.doorAngle = target;
+    V.doorAnim = null;
+    dr.set(target);
+    return;
+  }
+  if (V.doorAngle === target && !V.doorAnim) return;
+  // Giro con arranque y llegada suaves, por tiempo (igual con pocos cuadros):
+  // ~1 s de abierta a cerrada.
+  const now = performance.now();
+  if (!V.doorAnim || V.doorAnim.to !== target) {
+    const T = 1000 * Math.max(0.25, Math.abs(target - V.doorAngle) / Math.abs(dr.OPEN));
+    V.doorAnim = { from: V.doorAngle, to: target, t0: now, T };
+  }
+  const { from, to, t0, T } = V.doorAnim;
+  const u = Math.min(1, (now - t0) / T);
+  const k = u * u * (3 - 2 * u);
+  V.doorAngle = u >= 1 ? to : from + (to - from) * k;
+  if (u >= 1) V.doorAnim = null;
+  dr.set(V.doorAngle);
+  if (u >= 1) {
+    V.panel?.group?.updateMatrixWorld(true);
+    const cb = V.afterDoor;
+    V.afterDoor = null;
+    cb?.();
+  }
+}
+
+// Hojas del portaplanos: salen y se abanican al abrir los planos, y vuelven al cerrar.
+V.folioOpen = false;
+V.folioLift = 0;
+function folioFrame() {
+  const fa = V.panel?.group?.userData?.folioAnim;
+  if (!fa) return;
+  const target = V.folioOpen ? 1 : 0;
+  if (fa !== V.folioAnimRef) {
+    V.folioAnimRef = fa;
+    V.folioLift = target;
+    V.folioAnim = null;
+    fa.set(target);
+    return;
+  }
+  if (V.folioLift === target && !V.folioAnim) return;
+  const now = performance.now();
+  if (!V.folioAnim || V.folioAnim.to !== target) {
+    const T = 320 * Math.max(0.25, Math.abs(target - V.folioLift));
+    V.folioAnim = { from: V.folioLift, to: target, t0: now, T };
+  }
+  const { from, to, t0, T } = V.folioAnim;
+  const u = Math.min(1, (now - t0) / T);
+  const k = 1 - Math.pow(1 - u, 3);
+  V.folioLift = u >= 1 ? to : from + (to - from) * k;
+  if (u >= 1) V.folioAnim = null;
+  fa.set(V.folioLift);
+}
+
+/**
+ * Aviso de falla en la Planta 3D (cortocircuito, fusible fundido, cruce…):
+ * cada falla nueva de la simulación aparece arriba, en rojo, unos segundos.
+ */
+function faultAlert() {
+  // Solo con la simulación en marcha (una vista previa detenida no avisa).
+  if (!window.JwsimScene?.running?.()) {
+    V.faultSeen = 0;
+    return;
+  }
+  const fs = V.snap?.faults ?? [];
+  if (fs.length < (V.faultSeen ?? 0)) V.faultSeen = 0; // simulación nueva o rearme
+  if (fs.length === (V.faultSeen ?? 0)) return;
+  const fresh = fs.slice(V.faultSeen ?? 0);
+  V.faultSeen = fs.length;
+  if (!V.faultEl) {
+    V.faultEl = document.createElement("div");
+    V.faultEl.className = "view3d-fault";
+    V.faultEl.setAttribute("role", "alert");
+    document.getElementById("view3d")?.append(V.faultEl);
+  }
+  const f = fresh.find((x) => x.type === "fuse") ?? fresh[0];
+  const fix = f.type === "fuse"
+    ? "Detenga la simulación, corrija el cableado y vuelva a ejecutar (el fusible se repone con clic en él o con Rearmar)."
+    : "Detenga la simulación, corrija el cableado y vuelva a ejecutar (o use Rearmar).";
+  // Sin la lista de bornes unidos (queda en el panel de fallas del esquema).
+  V.faultEl.textContent = `⚠ ${String(f.message).replace(/\s*\([^()]*\)\s*$/, "")}. ${fix}`.replace(/\.\./g, ".");
+  V.faultEl.hidden = false;
+  clearTimeout(V.faultT);
+  V.faultT = setTimeout(() => V.faultEl && (V.faultEl.hidden = true), 9000);
+  window.JwsimSound?.click?.("contactor", false);
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   if (!V.visible) {
     V.qualityFrom = null;
     return;
   }
+  doorFrame();
+  folioFrame();
+  faultAlert();
   V.frames.push(now);
   while (V.frames.length && now - V.frames[0] > 1000) V.frames.shift();
+  // Contador de cuadros por segundo: discreto, abajo a la derecha (cada 0,5 s).
+  if (now - (V.fpsAt ?? 0) > 500) {
+    V.fpsAt = now;
+    if (!V.fpsEl) {
+      V.fpsEl = document.createElement("div");
+      V.fpsEl.className = "view3d-fps";
+      V.fpsEl.setAttribute("aria-hidden", "true");
+      document.getElementById("view3d")?.append(V.fpsEl);
+    }
+    V.fpsEl.textContent = `${V.frames.length} FPS`;
+  }
   checkQuality(now);
   const running = !!window.JwsimScene?.isRunning?.();
   // Tiempo simulado desde la última instantánea (extrapolación).
@@ -5124,7 +7460,7 @@ function frame(now) {
       if (m.blade) m.blade.position.y = out.topeArriba ? 0.8 : 0.62;
       if (m.paddle) m.paddle.position.z = out.desviadorAfuera ? m.W / 2 - 0.02 : -m.W / 2 + 0.02;
     } else if (FLOW.has(o.type)) {
-      m.update(out);
+      m.update(out, m.pusherId ? outOf(m.pusherId) : null, dt);
     } else if (o.type === "jwsim/tank") {
       const lvl = Math.max(0.001, Math.min(1, Number(out.nivelPct ?? 0) / 100));
       m.water.scale.y = lvl * m.H;
@@ -5214,11 +7550,13 @@ function frame(now) {
       m.led.material.emissive.setHex(out.running ? 0x1f8a46 : 0x000000);
     } else if (o.type === "jwsim/service-unit") {
       needleTo(m.gauge, Number(out.pressure ?? 0), 10);
+    } else if (o.type === "jwsim/kuka-kr60") {
+      m.update(out, dt, V.snap ? Number(V.snap.t_ms) / 1000 + dt : null, running);
     } else {
       const pos = Math.max(0, Math.min(1, Number(out.position ?? 0)));
       // Vástago desde el interior de la tapa hasta la tuerca de la cabeza.
-      const x0 = CYL.front - 0.05;
-      const x1 = headX(pos) - 0.03;
+      const x0 = CYL.front - 0.025;
+      const x1 = headX(pos) - 0.025;
       m.rod.scale.y = x1 - x0;
       m.rod.position.set((x0 + x1) / 2, CYL.y, CYL.z);
       m.tip.position.set(x1, CYL.y, CYL.z);
@@ -5247,6 +7585,13 @@ function frame(now) {
       l.lens.material.color.setHex(lit ? l.hex : (l.off ?? dimHex(l.hex)));
     }
     for (const k of V.panel.mods ?? []) k.update(outOf(k.id));
+    for (const f of V.panel.fuses ?? []) {
+      const b = !!outOf(f.id).blown;
+      if (f.blown === b) continue;
+      f.blown = b;
+      f.win.material.color.setHex(b ? 0xd8282d : 0x2fae4f);
+      f.win.material.emissive.setHex(b ? 0x7a0d10 : 0x0f5a24);
+    }
     for (const k of V.panel.contactors ?? []) {
       const on = !!outOf(k.id).closed;
       if (k.on === on) continue;
@@ -5259,7 +7604,8 @@ function frame(now) {
     }
     if (V.panel.lock) V.panel.lock.visible = !!(running && V.snap?.lockedOut);
     for (const c of V.panel.controls ?? []) {
-      const on = !!window.JwsimScene?.actionState?.(c.id, c.action);
+      // Con enclavamiento queda hundido mientras está enclavado.
+      const on = !!window.JwsimScene?.actionState?.(c.id, c.action) || (c.latch && !!V.snap?.devices.find((d) => d.id === c.id)?.outputs?.latched);
       if (c.kind === "push") c.mesh.position.z = c.z0 - (on ? 0.007 : 0);
       else c.mesh.rotation.z = on ? -0.6 : 0.6;
     }
@@ -5302,6 +7648,7 @@ window.Jwsim3D = {
     V.camera.position.set(...pos);
     V.controls.target.set(...target);
     V.controls.update();
+    V.userMoved = true;
   },
   /** Para pruebas: punto de pantalla (px del cliente) de un mando o equipo clicable. */
   screenOf(id) {
@@ -5338,26 +7685,49 @@ window.Jwsim3D = {
     if (visible) {
       const spec = window.JwsimScene?.specForView?.() ?? { devices: [] };
       // El tablero muestra todos los equipos eléctricos: cualquier alta o baja rearma la planta.
-      const sig = JSON.stringify([spec.devices.map((d) => (PLANT.has(d.type) || SENSORS.has(d.type) ? [d.id, d.type, d.x, d.params, d.p3] : [d.id, d.type, d.params?.color, d.params?.label, d.p3])), spec.plant3d ?? null]);
+      // (los bornes movidos con el editor del laboratorio no reencuadran la vista)
+      const p3v = spec.plant3d?.lab?.jacks ? { ...spec.plant3d, lab: { ...spec.plant3d.lab, jacks: undefined } } : (spec.plant3d ?? null);
+      const lay = JSON.stringify([spec.devices.map((d) => (PLANT.has(d.type) || SENSORS.has(d.type) ? [d.id, d.type, d.x, d.params, d.p3] : [d.id, d.type, d.params?.color, d.params?.label, d.p3])), p3v]);
+      // Laboratorio: cada cable banana se ve al tenderlo (rearma el banco).
+      const sig = `${lay}|${spec.plant3d?.lab ? JSON.stringify([(spec.wiring ?? []).map((w) => [w.from, w.to, w.color, w.lab]), spec.plant3d.lab.jacks ?? null]) : ""}`;
       if (sig !== V.sig) {
+        // Mismo banco con otro cable: se rearma sin mover la cámara.
+        V.keepOnce = !!spec.plant3d?.lab && V.lay === lay;
         V.sig = sig;
+        V.lay = lay;
         rebuild(spec);
+        V.keepOnce = false;
+        // El borne o el cable elegidos siguen resaltados en el banco rearmado.
+        V.paintLab?.();
       }
+      window.JwsimComponentTree?.refresh?.();
       resize();
     }
   },
   onSnapshot(snap) {
     const wall = performance.now();
-    if (V.snap && snap && V.snapWall) {
-      const dSim = (snap.t_ms - V.snap.t_ms) / 1000;
-      const dWall = (wall - V.snapWall) / 1000;
-      if (dWall > 0 && dSim >= 0) V.simRate = 0.7 * V.simRate + 0.3 * Math.min(100, dSim / dWall);
+    // Ritmo de la simulación (s simulados por s de pared), medido sobre
+    // ventanas de al menos 0,3 s: dos instantáneas casi juntas daban un
+    // cociente enorme y la extrapolación (cintas, robot) pegaba saltos.
+    if (snap) {
+      const w0 = V.rateWin;
+      if (!w0 || snap.t_ms < w0.t) V.rateWin = { wall, t: snap.t_ms };
+      else if (wall - w0.wall >= 300) {
+        const r = (snap.t_ms - w0.t) / (wall - w0.wall);
+        V.simRate = 0.6 * V.simRate + 0.4 * Math.max(0, Math.min(100, r));
+        V.rateWin = { wall, t: snap.t_ms };
+      }
     }
     V.snap = snap;
     V.snapWall = wall;
   },
   // Para las pruebas: cuadros por segundo del último segundo y objetos dibujados.
   fps: () => V.frames.length,
+  /** Puerta del tablero: abrir (true) o cerrar (false), con animación (o inmediato si immediate=true); sin argumento, el ángulo actual. */
+  door(open, immediate = false) {
+    if (open !== undefined) setDoor(!!open, immediate);
+    return V.doorAngle;
+  },
   /** Para pruebas: true si la vista bajó la calidad por falta de cuadros. */
   lowQuality: () => !!V.lowQuality,
   /** Modo Presentación (giro lento de la cámara, sin rótulos). */
@@ -5397,6 +7767,8 @@ window.Jwsim3D = {
     V.root?.traverse((o) => o.userData?.isLabel && out.push({ visible: o.visible, h: o.scale.y, att: o.material.sizeAttenuation }));
     return out;
   },
+  /** Para pruebas: elemento interactivo actualmente resaltado con borde, o null. */
+  highlighted: () => V.hiKey || null,
   objects: () => [...V.objects.entries()].map(([id, o]) => ({ id, type: o.type, beacons: o.beacons.length })),
   /** La escena cambió (esquema, Ctrl+Z, armado): si la vista está abierta, se vuelve a dibujar. */
   onSpec() {
@@ -5443,6 +7815,18 @@ window.Jwsim3D = {
   bench: () => !!V.panel?.bench,
   contactorsClosed: () => (V.panel?.contactors ?? []).filter((k) => k.on).map((k) => k.id),
   lampsLit: () => (V.panel?.lamps ?? []).filter((l) => l.lens.material.emissive.getHex() !== 0).map((l) => l.id),
+  /** Laboratorio virtual (pruebas): módulo, bornes banana, cables banana y estado del cableado en curso. */
+  lab: () => (V.panel?.kit ? { kind: V.panel.kit.kind, jacks: V.panel.labJacks.map((j) => j.key), edit: V.labEdit?.on ? { sel: V.labEdit.sel } : null, cords: V.panel.cords.map((c) => `${c.from} ${c.to}`), from: V.lab?.from ?? null, cord: V.lab?.cord ?? null, hover: V.lab?.hover ?? null } : null),
+  /** Punto de pantalla de un borne banana (pruebas). */
+  jackScreen(end) {
+    const j = V.panel?.labJacks?.find((q) => q.key === end) ?? V.panel?.labJacks?.find((q) => q.end === end);
+    if (!j) return null;
+    const v = new THREE.Vector3();
+    j.mesh.getWorldPosition(v);
+    v.project(V.camera);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+  },
   /** Para pruebas: dónde quedaron las puntas (nombre del borne de cada una). */
   probesAt() {
     const M = V.diagMarks;
@@ -5455,6 +7839,108 @@ window.Jwsim3D = {
   armar(on) {
     if (on !== undefined) V.armarUi?.setOn(!!on);
     return V.armarUi ? { ...V.armarUi.state(), ids: [...(V.armIndex?.keys() ?? [])] } : null;
+  },
+  /** Enfoca y resalta un equipo o pieza en la vista 3D; opcionalmente abre Armar para editarlo. */
+  focusComponent(kind, id, { edit = false } = {}) {
+    if (!V.ready || !V.controls || !V.camera) return false;
+    V.afterDoor = null;
+    let obj = (!edit && kind === "dev" ? V.objects?.get(id)?.model?.focusObj : null) ?? V.armIndex?.get(`${kind}:${id}`) ?? (kind === "dev" ? V.objects?.get(id)?.model?.group : null);
+    let inBoard = false;
+    let inDoor = false;
+    // Equipos que dibuja otra planta y no tienen grupo propio: los sensores
+    // montados en ella (finales de piso, contactos de puerta, celda de
+    // carga…), los pulsadores de su botonera y el motor que la mueve.
+    if (!obj && kind === "dev") {
+      for (const o of V.objects?.values() ?? []) {
+        const b = o.beacons?.find((q) => q.id === id)?.b;
+        if (b) {
+          obj = b;
+          break;
+        }
+      }
+    }
+    if (!obj && kind === "dev") {
+      const call = [...(V.objects?.values() ?? [])].flatMap((o) => o.model?.calls ?? []).find((c) => c.id === id);
+      obj = call?.btn?.parent ?? call?.btn ?? null;
+    }
+    if (!obj && kind === "dev") {
+      const host = [...(V.objects?.values() ?? [])].find((o) => o.motor === id && o.model?.group);
+      const mr = host?.model.motorRotor;
+      if (host) obj = (mr?.isObject3D ? mr : mr?.group?.isObject3D ? mr.group : null) ?? host.model.group;
+    }
+    if (!obj && kind === "dev") obj = V.field?.find((f) => f.id === id)?.m?.group ?? null;
+    // Partes marcadas con focusTag (bombas, transmisor, flotador, empujador…).
+    if (!obj && kind === "dev") {
+      V.root?.traverse((o) => {
+        if (!obj && o.userData?.focusId === id && o.visible !== false) obj = o;
+      });
+    }
+    if (!obj && kind === "dev" && V.panel?.group) {
+      V.panel.group.traverse((o) => {
+        if (!obj && (o.userData?.panelDev === id || o.userData?.doorDev === id)) {
+          obj = o;
+          inBoard = true;
+          inDoor = !!o.userData?.doorDev;
+        }
+      });
+    }
+    const doorOpenNow = V.doorOpen || Math.abs(V.doorAngle ?? 0) > 1e-4;
+    if (inBoard && !inDoor && !V.doorOpen) setDoor(true);
+    if (edit && !window.JwsimScene?.isRunning?.()) {
+      if (inDoor && doorOpenNow) setDoor(false, true);
+      if (!V.armarUi?.state()?.on) V.armarUi?.setOn(true);
+      if (V.armIndex?.has(`${kind}:${id}`)) {
+        V.armarUi?.select({ kind, id });
+      } else if (inBoard && V.panel && !V.panel.bench) {
+        V.armarUi?.setBoard?.(true, { door: inDoor, sel: id });
+      }
+    }
+    // Acoplado a otro (el térmico bajo su contactor): se enfoca su anfitrión.
+    if (!obj && kind === "dev") {
+      const host = window.JwsimScene?.specForView?.()?.devices?.find((d) => d.id === id)?.mount;
+      if (host && host !== id) return window.Jwsim3D.focusComponent(kind, host, { edit });
+    }
+    if (!obj) return false;
+    const frameObj = () => {
+      obj.updateWorldMatrix(true, true);
+      V.focusFlash?.(obj);
+      if (V.walking) return true;
+      const bb = new THREE.Box3().setFromObject(obj);
+      if (bb.isEmpty()) return false;
+      const c = bb.getCenter(new THREE.Vector3());
+      const sz = bb.getSize(new THREE.Vector3());
+      const dist = Math.max(1.1, Math.min(8, Math.max(sz.x, sz.y, sz.z) * 2.1 + 0.8));
+      if (inBoard) {
+        const n = new THREE.Vector3(0, 0, 1).applyQuaternion(V.panel.group.getWorldQuaternion(new THREE.Quaternion()));
+        V.camera.position.copy(c).addScaledVector(n, Math.max(1.0, dist * 0.7));
+      } else {
+        V.camera.position.set(c.x + dist * 0.65, Math.max(0.6, c.y + dist * 0.55), c.z + dist * 0.85);
+      }
+      V.controls.target.copy(c);
+      V.controls.update();
+      V.userMoved = true;
+      return true;
+    };
+    if (inDoor && !edit && doorOpenNow) {
+      V.clearFocusHi?.();
+      const plate = V.panel?.group?.userData?.plate;
+      if (!V.walking && plate) {
+        V.panel.group.updateMatrixWorld(true);
+        const cCab = V.panel.group.localToWorld(new THREE.Vector3(-plate.w * 0.15, plate.bottom + plate.h / 2, plate.z));
+        const n = new THREE.Vector3(0, 0, 1).applyQuaternion(V.panel.group.getWorldQuaternion(new THREE.Quaternion()));
+        V.camera.position.copy(cCab).addScaledVector(n, Math.max(plate.w, plate.h) * 1.45 + 0.55);
+        V.controls.target.copy(cCab);
+        V.controls.update();
+        V.userMoved = true;
+      }
+      V.afterDoor = () => {
+        if (!V.ready || !V.controls || !V.camera) return;
+        frameObj();
+      };
+      setDoor(false);
+      return true;
+    }
+    return frameObj();
   },
   /** Para pruebas: lugar de un equipo en la placa del tablero (m, esquina inferior izquierda) y su punto de pantalla. */
   boardDev(id) {
@@ -5532,6 +8018,29 @@ window.Jwsim3D = {
   modelSize(id) {
     const m = V.objects.get(id)?.model;
     return m ? { L: m.L ?? null, H: m.H ?? null, A: m.A ?? null } : null;
+  },
+  /** Espejo del KUKA real: ejes A1…A6 (°) que manda el robot; null lo apaga. Sin argumento, los últimos. */
+  espejo(ejes) {
+    if (ejes !== undefined) V.espejo = ejes ? { ejes: [...ejes], t: performance.now() } : null;
+    return V.espejo?.ejes ?? null;
+  },
+  /** Para pruebas: TCP dibujado del robot y el que informa su modelo (x, y, z en mm), en el mundo. */
+  robotTcp(id) {
+    const m = V.objects.get(id)?.model;
+    if (!m?.tcp) return null;
+    const o = outOf(id);
+    m.update(o, 0);
+    m.group.updateMatrixWorld(true);
+    const a = new THREE.Vector3();
+    m.tcp.getWorldPosition(a);
+    const b = m.rf.localToWorld(new THREE.Vector3(Number(o.x) / 1000, Number(o.y) / 1000, Number(o.z) / 1000));
+    return { dibujado: a.toArray().map((v) => +v.toFixed(3)), modelo: b.toArray().map((v) => +v.toFixed(3)), dist: +a.distanceTo(b).toFixed(4) };
+  },
+  /** Para pruebas: TCP del robot tal como se dibuja en este cuadro (sin recalcular). */
+  tcpDrawn(id) {
+    const m = V.objects.get(id)?.model;
+    if (!m?.tcp) return null;
+    return m.tcp.getWorldPosition(new THREE.Vector3()).toArray();
   },
   objectAt(id) {
     const g = V.objects.get(id)?.model.group;

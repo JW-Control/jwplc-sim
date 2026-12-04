@@ -109,6 +109,7 @@
     comped: '<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>',
     route: '<path d="M12 21s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/>',
     archs: '<path d="M3 21V9l6-4v16"/><path d="M9 21V5l12 4v12"/><path d="M13 12h4M13 16h4"/>',
+    lab: '<rect x="3" y="4" width="18" height="14" rx="2"/><circle cx="8" cy="14" r="1.5"/><circle cx="12" cy="14" r="1.5"/><circle cx="16" cy="14" r="1.5"/><path d="M6 8h6M15 8h3M8 18v3M16 18v3"/>',
     examples: '<path d="M4 5h7v14H4zM13 5h7v14h-7z"/><path d="M6 9h3M15 9h3M6 12h3M15 12h3"/>',
     home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
     lesson: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 00-3.5 10.9V16h7v-2.1A6 6 0 0012 3z"/>',
@@ -215,14 +216,17 @@
   const hex = (t, extra = "") => `<span class="ini-hex ${t.total && t.done === t.total ? "full" : ""} ${t.open ? "" : "locked"} ${extra}">${icon(t.open ? t.icon : "lock")}</span>`;
 
   function ribbon() {
-    const b = (act, ico, label, title, cls = "") => `<button class="ini-rb ${cls}" data-act="${act}" title="${esc(title)}">${icon(ico)}<span>${label}</span></button>`;
+    const b = (act, ico, label, title, cls = "", sub = "") =>
+      `<button class="ini-rb ${cls}" data-act="${act}" title="${esc(title)}">${icon(ico)}<span>${label}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
     return (
       `<nav class="ini-ribbon" aria-label="Accesos">` +
-      `<div class="ini-rgroup"><small>Archivo</small><div>` +
-      b("new", "new", "Nuevo proyecto", "Arduino (C++) u OpenPLC (Ladder, ST, FBD…)", "start-big") +
-      b("open", "open", "Abrir", "Un sketch (.ino) o un proyecto del OpenPLC Editor", "start-big") +
-      b("openJwsim", "jwsim", "Proyecto JWPLC Sim", "Escena, simulación y programa (.jwsim)", "start-big") +
-      b("blank", "blank", "Sketch en blanco", "Seguir con un sketch nuevo, como Arduino IDE", "start-big") +
+      `<div class="ini-rgroup"><small>Nuevo</small><div>` +
+      b("new", "new", "Nuevo proyecto", "Asistente para crear un proyecto Arduino (C++) u OpenPLC (Ladder, ST, FBD…)", "start-big", "C++ · OpenPLC") +
+      b("blank", "blank", "Sketch en blanco", "Cerrar Inicio y seguir con un sketch .ino vacío, como en Arduino IDE", "start-big", ".ino nuevo") +
+      `</div></div>` +
+      `<div class="ini-rgroup"><small>Abrir</small><div>` +
+      b("openJwsim", "jwsim", "Abrir proyecto", "Abrir un proyecto completo de JWPLC Sim (.jwsim: escena 2D/3D, simulación y programa)", "start-big", ".jwsim") +
+      b("open", "open", "Abrir código", "Abrir un sketch de Arduino (.ino) o un proyecto del OpenPLC Editor (project.json)", "start-big", ".ino · OpenPLC") +
       `</div></div>` +
       `<div class="ini-rgroup"><small>Componentes</small><div>` +
       b("devices", "devices", "Dispositivos propios", "Equipos propios en la paleta del esquema") +
@@ -231,6 +235,7 @@
       `<div class="ini-rgroup"><small>Aprender</small><div>` +
       b("route", "route", "Ruta de aprendizaje", "Curso JWPLC Basic y retos por nivel") +
       b("archs", "archs", "Arquitecturas", "Casos industriales completos: bombeo, montacargas, tratamiento") +
+      b("labs", "lab", "Laboratorio", "Laboratorio virtual: módulos prearmados que se cablean con cables banana en la Planta 3D") +
       b("examples", "examples", "Ejemplos", "Ejemplos de las librerías del JWPLC Basic") +
       `</div></div>` +
       `<div class="ini-brand"><img class="app-logo" src="../icon/icon.svg" alt="" width="32" height="32"/><div><b>JWPLC Sim</b><small>JW Control</small></div>` +
@@ -445,6 +450,24 @@
     return html + `</section></div></div>`;
   }
 
+  // Laboratorio virtual: bancos prearmados (JWPLC_Aprende/extras/laboratorio).
+  function labsView() {
+    const all = st.labs;
+    let html =
+      `<div class="ini-route"><div class="ini-strip"><button class="ini-rb" data-act="home">${icon("home")}<span>Inicio</span></button>` +
+      `<b class="ini-h">Laboratorio virtual</b><small class="muted">Módulos prearmados: se cablean con cables banana en la Planta 3D</small>` +
+      `<button class="icon ini-close" data-act="close" title="Cerrar (Esc)" aria-label="Cerrar">✕</button></div>` +
+      `<div class="ini-labs">`;
+    if (!all) html += `<p class="muted">Cargando…</p>`;
+    else if (!all.length) html += `<p class="muted">Sin bancos de laboratorio instalados.</p>`;
+    for (const l of all ?? []) {
+      html +=
+        `<section class="ini-card ini-lab"><span class="ini-eyebrow sm">${icon("lab")}Banco prearmado</span><b class="ini-show-title">${esc(l.title)}</b>` +
+        `<p>${esc(l.summary ?? "")}</p><button class="ini-outline" data-act="lab" data-id="${esc(l.id)}">${icon("open")}Abrir en la Planta 3D</button></section>`;
+    }
+    return html + `</div></div>`;
+  }
+
   async function refreshLearn() {
     const [learn, course, courseIec, lessons, archs] = await Promise.all([
       api.learnState().catch(() => null),
@@ -522,9 +545,9 @@
     const caret = document.activeElement?.selectionStart;
     const full = st.view !== "wizard";
     box.classList.toggle("full", full);
-    box.setAttribute("aria-label", { home: "Inicio", learn: "Ruta de aprendizaje", examples: "Ejemplos" }[st.view] ?? "Nuevo proyecto");
+    box.setAttribute("aria-label", { home: "Inicio", learn: "Ruta de aprendizaje", examples: "Ejemplos", labs: "Laboratorio virtual" }[st.view] ?? "Nuevo proyecto");
     if (full) {
-      const body = st.view === "learn" ? routeView() : st.view === "examples" ? examplesView() : home();
+      const body = st.view === "learn" ? routeView() : st.view === "examples" ? examplesView() : st.view === "labs" ? labsView() : home();
       box.innerHTML =
         `<div class="ini">${st.view === "home" ? ribbon() : ""}<div class="ini-body">${body}</div>` +
         `<footer class="start-foot"><label><input type="checkbox" id="start-show" ${store.get(SHOW_KEY, true) ? "checked" : ""}/> Mostrar al iniciar</label>` +
@@ -602,6 +625,7 @@
   function close() {
     if (st.busy) return;
     el().hidden = true;
+    if (!current()) window.ensureBlankSketch?.();
   }
 
   async function next() {
@@ -613,6 +637,7 @@
       if (st.step === 2) setTimeout(() => $("start-name")?.focus(), 0);
       return;
     }
+    if (!(await window.guardUnsaved?.("crear un proyecto nuevo"))) return;
     st.busy = true;
     st.error = "";
     render();
@@ -620,12 +645,14 @@
       if (st.kind === "arduino") {
         const sketch = await api.createArduino(st.name, st.parent);
         window.loadSketch(sketch);
+        window.JwsimScene?.load?.({});
         st.busy = false;
         close();
         return;
       }
       const sketch = await api.createOpenPlc({ name: st.name, parent: st.parent, language: st.language, interval: st.interval });
       window.loadSketch(sketch);
+      window.JwsimScene?.load?.({});
       st.busy = false;
       close();
       window.consoleWrite?.(`[jwsim] proyecto OpenPLC «${sketch.name}» creado en ${sketch.dir}\n`, "sys");
@@ -650,7 +677,9 @@
     const r = recents()[i];
     if (!r) return;
     try {
-      window.loadSketch(r.kind === "openplc" ? await api.openPlcProject(r.dir) : await api.openDir(r.dir));
+      const sketch = r.kind === "openplc" ? await api.openPlcProject(r.dir) : await api.openDir(r.dir);
+      if (!(await window.guardUnsaved?.("abrir el proyecto reciente"))) return;
+      window.loadSketch(sketch);
       close();
     } catch (err) {
       store.set(RECENT_KEY, recents().filter((x) => x.dir !== r.dir));
@@ -711,6 +740,7 @@
       close();
       // Con práctica evaluada se abre su banco; se da por hecha al cumplir los objetivos.
       if (hit.item.lesson.graded) return window.openLessonById?.(hit.item.id, b.dataset.lang);
+      if (!(await window.guardUnsaved?.("abrir la lección"))) return;
       try {
         window.loadSketch(await api.openExample(hit.item.lesson.dir));
         window.showLessonGuide?.(hit.item.lesson);
@@ -738,6 +768,16 @@
       sh?.scrollIntoView({ block: "center", behavior: "smooth" });
       sh?.classList.add("flash");
       setTimeout(() => sh?.classList.remove("flash"), 900);
+    } else if (act === "labs") {
+      st.view = "labs";
+      render();
+      if (!st.labs) {
+        st.labs = await api.listLabs().catch(() => []);
+        render();
+      }
+    } else if (act === "lab") {
+      close();
+      window.openLabById?.(b.dataset.id);
     } else if (act === "examples") {
       st.view = "examples";
       render();
@@ -751,6 +791,7 @@
       render();
     } else if (act === "example") {
       close();
+      if (!(await window.guardUnsaved?.("abrir el ejemplo"))) return;
       try {
         window.loadSketch(await api.openExample(b.dataset.dir));
       } catch (err) {
@@ -767,7 +808,7 @@
     else if (act === "open") {
       close();
       const s = await api.openDialog();
-      if (s) window.loadSketch(s);
+      if (s && (await window.guardUnsaved?.("abrir otro código"))) window.loadSketch(s);
     } else if (act === "openJwsim") {
       close();
       window.openProject?.();
@@ -827,12 +868,17 @@
     close,
     /** app.js al terminar de arrancar: la pantalla Proyectos, salvo si vino un proyecto del editor. */
     async onReady({ openedFromEditor }) {
+      let shown = false;
       try {
-        if (!openedFromEditor && store.get(SHOW_KEY, true) && (await api.startScreen())) open("home");
+        if (!openedFromEditor && store.get(SHOW_KEY, true) && (await api.startScreen())) {
+          open("home");
+          shown = true;
+        }
       } finally {
         // Ya se decidió qué se ve primero: se muestra la ventana (theme-init.js).
         document.documentElement.classList.remove("booting");
       }
+      return shown;
     },
     state: () => ({ ...st, hidden: el().hidden }),
   };

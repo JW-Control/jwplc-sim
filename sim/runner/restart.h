@@ -46,7 +46,7 @@ Resume read_resume(const std::string &path);
 // Tras un jwsim_run() que volvió por un reinicio: guarda el estado y escribe
 // el archivo de reanudación. Si `state_dir` está vacío crea uno temporal (y
 // pone `temp` en true). Devuelve la ruta del archivo.
-std::string prepare_restart(jwsim::boards::JwplcBasic &board, std::string &state_dir, bool &temp,
+std::string prepare_restart(jwsim::boards::RunnerBoard &board, std::string &state_dir, bool &temp,
                             uint32_t restarts, const std::vector<uint32_t> &applied);
 
 // Re-ejecuta el runner con los mismos argumentos más --resume (y --state si

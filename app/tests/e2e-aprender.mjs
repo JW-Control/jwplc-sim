@@ -32,6 +32,7 @@ const CAT = JSON.parse(readFileSync(join(ROOT, "JWPLC_Aprende", "catalogo.json")
 const UNITS = CAT.curso.length;
 const STEPS = CAT.curso.reduce((n, u) => n + u.lecciones.length, 0) + CAT.retos.length;
 const ARQS = CAT.arquitecturas.length; // miniaturas de la vitrina
+const RETOS = CAT.retos.length;
 const OUT = join(ROOT, "build", "gates", "aprender");
 mkdirSync(OUT, { recursive: true });
 const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
@@ -91,7 +92,7 @@ try {
   await win.click('#start [data-act="tier"][data-k="n1"]');
   await win.screenshot({ path: join(OUT, "02-ruta.png") });
   criteria.LEARN_LEVELS = {
-    ok: lv.length === UNITS + 3 && /^Unidad 1/.test(lv[0]) && /^Nivel 1/.test(lv[UNITS]) && !lv[UNITS].includes("🔒") && lv[UNITS + 1].includes("🔒") && it[0] === "01-marcha-parada:next" && it.length === 10 && it.filter((x) => x.endsWith("locked!")).length === 7,
+    ok: lv.length === UNITS + 3 && /^Unidad 1/.test(lv[0]) && /^Nivel 1/.test(lv[UNITS]) && !lv[UNITS].includes("🔒") && lv[UNITS + 1].includes("🔒") && it[0] === "01-marcha-parada:next" && it.length === RETOS && it.filter((x) => x.endsWith("locked!")).length === RETOS - 3,
     levels: lv,
     items: it,
   };
@@ -175,7 +176,7 @@ try {
   await win.waitForTimeout(300);
   const it3 = await allRetos();
   await win.screenshot({ path: join(OUT, "06-desbloqueado.png") });
-  criteria.UNLOCK = { ok: it3.length === 10 && !it3.some((x) => x.endsWith("!")), items: it3 };
+  criteria.UNLOCK = { ok: it3.length === RETOS && !it3.some((x) => x.endsWith("!")), items: it3 };
   log(`UNLOCK ${JSON.stringify(criteria.UNLOCK)}`);
   await win.click("#learn-unlock");
   await win.click('#start [data-act="close"]');

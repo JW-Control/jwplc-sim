@@ -134,21 +134,19 @@ export function resolveWeakPE(tc, objectFiles, outDir) {
   for (const x of [...weakRefs].sort()) {
     if (strong.has(x)) continue;
     const d = defaults.get(x);
-    if (d && d.type !== "T") {
-      dataWeak.push(x);
-      continue;
-    }
     lines.push(`.globl "${x}"`);
-    if (d) {
+    if (d && d.type !== "T") {
+      // Variable weak con valor por defecto (p. ej. OPLC_DEVICE_NAME del
+      // runtime OpenPLC con red): X es otro nombre de esa definición.
+      lines.push(`.set "${x}", "${d.name}"`);
+      dataWeak.push(x);
+    } else if (d) {
       lines.push(`"${x}": jmp "${d.name}"`);
       thunks++;
     } else {
       lines.push(`.set "${x}", 0`);
       zeros++;
     }
-  }
-  if (dataWeak.length) {
-    throw new Error(`variables weak sin definición fuerte no soportadas en Windows: ${dataWeak.join(", ")}`);
   }
   const asm = join(outDir, "jwsim_weak_pe.S");
   const text = lines.join("\n") + "\n";

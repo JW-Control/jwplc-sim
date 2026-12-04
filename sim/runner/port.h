@@ -21,7 +21,7 @@ struct RestartInfo {
 // un esp_restart() del firmware: entonces llama a `restart`, informa
 // {"type":"restart"} y devuelve kRestartExitCode (la interfaz lanza el
 // proceso nuevo con --resume).
-int run_port(jwsim::boards::JwplcBasic &board, const std::function<RestartInfo()> &restart);
+int run_port(jwsim::boards::RunnerBoard &board, const std::function<RestartInfo()> &restart);
 
 } // namespace jwsim::runner
 

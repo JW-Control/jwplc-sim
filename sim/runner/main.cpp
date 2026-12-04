@@ -65,7 +65,8 @@ std::time_t jwsim_timegm(const std::tm *tm) {
   return static_cast<std::time_t>(days * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec);
 }
 
-void write_screen(jwsim::models::ST7789 &tft, const std::string &file) {
+template <class Screen>
+void write_screen(Screen &tft, const std::string &file) {
   std::string out = "JWFB";
   auto u16 = [&out](int v) {
     out.push_back(static_cast<char>(v & 0xff));
@@ -219,7 +220,7 @@ int main(int argc, char **argv) {
   // arranque (en el ESP32 es de hardware), pero sigue siendo reproducible.
   if (seeded || resume.restarts) jwsim_seed_random((seeded ? seed : 0x4A57504C4353494DULL) + 0x9E3779B97F4A7C15ULL * resume.restarts);
 
-  static jwsim::boards::JwplcBasic board;
+  static jwsim::boards::RunnerBoard board;
   board.set_echo(!quiet);
   // Red del W5500 fuera de la interfaz: lo que el chip envía no llega a
   // nadie; las respuestas vienen del .stim (líneas "net", p. ej. una sesión
@@ -305,7 +306,7 @@ int main(int argc, char **argv) {
     if (shot.when < jwsim_boot_ns()) continue;
     jwsim_schedule_external_event(shot.when, [](void *arg, jwsim_ns_t) {
       auto *s = static_cast<ScreenShot *>(arg);
-      write_screen(static_cast<jwsim::boards::JwplcBasic &>(jwsim::board()).tft(), s->file);
+      write_screen(static_cast<jwsim::boards::RunnerBoard &>(jwsim::board()).tft(), s->file);
     }, &shot);
   }
   for (auto &s : stims) {
@@ -404,6 +405,11 @@ int main(int argc, char **argv) {
                 static_cast<double>(i2c->busy_ns) / 1e6);
     std::printf("VSPI: %llu bytes (%llu sin dispositivo seleccionado)\n", static_cast<unsigned long long>(spi->bytes),
                 static_cast<unsigned long long>(spi->unselected_bytes));
+    // HSPI solo en placas que la usan (p. ej. un GLCD en el segundo bus).
+    if (jwsim::SPIBus *hspi = board.spi_bus(2)) {
+      std::printf("HSPI: %llu bytes (%llu sin dispositivo seleccionado)\n", static_cast<unsigned long long>(hspi->bytes),
+                  static_cast<unsigned long long>(hspi->unselected_bytes));
+    }
   }
   auto bits = [](uint8_t v) {
     std::string s = "0b";

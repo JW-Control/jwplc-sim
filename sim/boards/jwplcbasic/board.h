@@ -105,6 +105,11 @@ class JwplcBasic : public Board {
   UartLink uart_link_;
 };
 
+// Placa que usa el runner (sim/runner): cada carpeta de placa virtual define
+// RunnerBoard con la misma interfaz pública (señales, buses, tft(), rtc(),
+// eth(), estado). Así el runner se compila igual para otra placa.
+using RunnerBoard = JwplcBasic;
+
 } // namespace jwsim::boards
 
 #endif

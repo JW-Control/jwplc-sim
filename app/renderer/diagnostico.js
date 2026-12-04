@@ -240,19 +240,24 @@
   let in3d = false;
   const isOpen = () => (in3d && !$("view3d")?.hidden) || (document.querySelector(".scene-main")?.dataset.pane === "diag" && !$("scene-view")?.hidden);
 
-  /** Lleva el panel (órdenes, multímetro, reparación) a la tarjeta de la planta 3D o lo devuelve. */
+  /** Lleva el panel (órdenes, multímetro, reparación) al panel derecho de la planta 3D o lo devuelve. */
   function show3d(on) {
     const card = $("view3d-diag");
     const root = $("diag-root");
     const btn = $("view3d-diag-btn");
     if (!card || !root) return;
-    in3d = !!on;
+    const next = !!on;
+    if (in3d === next && ((next && root.parentElement === card && !card.hidden) || (!next && card.hidden))) return;
+    in3d = next;
     card.hidden = !in3d;
     btn?.classList.toggle("on", in3d);
+    btn?.classList.toggle("active", in3d);
     btn?.setAttribute("aria-pressed", String(in3d));
     const home = document.querySelector('.side-pane[data-pane="diag"]');
     if (in3d && root.parentElement !== card) card.appendChild(root);
     else if (!in3d && home && root.parentElement !== home) home.appendChild(root);
+    if (in3d) window.JwsimPlantPane?.setRightPane?.("diag");
+    else if (window.JwsimPlantPane?.rightPane?.() === "diag") window.JwsimPlantPane?.setRightPane?.(null);
     paint();
     paintProbes();
   }

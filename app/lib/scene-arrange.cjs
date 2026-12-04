@@ -39,6 +39,7 @@
   const termOf = (end) => String(end).slice(String(end).indexOf(".") + 1);
   const isPlc = (t) => /jwplc-basic|remote-io/.test(t);
   const isSource2 = (t) => /power-24vdc|power-230vac/.test(t);
+  const CS = typeof module === "object" && module.exports ? require("./cylinder-sensors.cjs") : globalThis.JwsimCylinderSensors;
 
   /**
    * @param {{ sheets: any[] }} model  esquema IEC (scene/iec.mjs)
@@ -51,13 +52,41 @@
     const byId = new Map(devs.map((d) => [d.id, d]));
     const mounted = new Set(devs.filter((d) => d.mount && byId.has(d.mount)).map((d) => d.id));
     const guestOf = (id) => devs.filter((d) => d.mount === id);
+    // Finales de carrera y sensores magnéticos vinculados a un cilindro: se mantienen
+    // siempre encima de su cilindro en lugar de separarse a la banda de entradas.
+    const cylHostOf = new Map();
+    const cylSensorRel = new Map();
+    const cylSensorsOf = new Map();
+    if (CS) {
+      for (const d of devs) {
+        const v = CS.linkedValveOf(devs, d);
+        if (!v || mounted.has(d.id)) continue;
+        cylHostOf.set(d.id, v.id);
+        if (!cylSensorsOf.has(v.id)) cylSensorsOf.set(v.id, []);
+        cylSensorsOf.get(v.id).push(d);
+      }
+      for (const [vid, list] of cylSensorsOf) {
+        const v0 = { ...byId.get(vid), x: 0, y: 0 };
+        const placedLocal = [];
+        for (const info of CS.sensorsForValve([v0, ...list], vid)) {
+          const s = byId.get(info.id);
+          if (!s) continue;
+          const coords = CS.sensorPlacement(v0, info.kind, info.pos, placedLocal, s.id);
+          cylSensorRel.set(s.id, { dx: coords.x, dy: coords.y });
+          placedLocal.push({ ...s, x: coords.x, y: coords.y });
+        }
+      }
+    }
+    const cylList = (id) => cylSensorsOf.get(id) ?? [];
     /** Alto con lo acoplado debajo (térmico bajo el contactor). */
     const fullH = (d) => Math.max(d.h, ...guestOf(d.id).map((g) => (opts.mountDy?.[g.type] ?? d.h) + g.h));
-    const fullW = (d) => Math.max(d.w, ...guestOf(d.id).map((g) => g.w));
+    /** Espacio reservado arriba del equipo para sus sensores de cilindro. */
+    const topPad = (d) => Math.max(0, ...cylList(d.id).map((s) => -(cylSensorRel.get(s.id)?.dy ?? 0)));
+    const fullW = (d) => Math.max(d.w, ...guestOf(d.id).map((g) => g.w), ...cylList(d.id).map((s) => (cylSensorRel.get(s.id)?.dx ?? 0) + s.w));
     /** @type {Map<string, { x: number, y: number }>} */
     const pos = new Map();
     const bands = { rail: [], left: [], above: [], below: [], feed: [], aside: [], power: [], plant: [], rest: [] };
-    const free = (id) => byId.has(id) && !pos.has(id) && !mounted.has(id);
+    const free = (id) => byId.has(id) && !pos.has(id) && !mounted.has(id) && !cylHostOf.has(id);
     const place = (id, x, y, band) => {
       pos.set(id, { x, y });
       bands[band].push(id);
@@ -265,7 +294,8 @@
       const mids = Math.max(0, ...outsG.map((g) => g.devs.length - 1));
       const rowH = [];
       for (let r = 0; r < mids; r++) rowH[r] = Math.max(0, ...outsG.map((g) => (g.devs.length - 1 > r ? byId.get(g.devs[r]).h : 0)));
-      const loadY = y0 + rowH.reduce((a, h) => a + h + GAP, 0);
+      const maxLoadTopPad = Math.max(0, ...outsG.map((g) => topPad(byId.get(g.devs.at(-1)))));
+      const loadY = y0 + rowH.reduce((a, h) => a + h + GAP, 0) + maxLoadTopPad;
       let loadBottom = loadY;
       for (const g of outsG) {
         const w = colW(g);
@@ -311,6 +341,7 @@
       for (const id of g.devs) {
         if (!free(id)) continue;
         const d = byId.get(id);
+        y += topPad(d);
         place(id, snap(asideX + (w - GAP - d.w) / 2), snap(y), "aside");
         y += fullH(d) + GAP;
       }
@@ -395,6 +426,7 @@
     let ry = top;
     for (const d of devs) {
       if (!free(d.id)) continue;
+      ry += topPad(d);
       place(d.id, snap(px), snap(ry), "rest");
       ry += fullH(d) + GAP;
     }
@@ -406,9 +438,15 @@
     for (const id of order) {
       const d = byId.get(id);
       const p = pos.get(id);
-      const box = () => ({ x1: p.x, y1: p.y, x2: p.x + fullW(d), y2: p.y + fullH(d) });
+      const box = () => ({ x1: p.x, y1: p.y - topPad(d), x2: p.x + fullW(d), y2: p.y + fullH(d) });
       for (let k = 0; k < 200 && hit(box()); k++) p.x += GRID;
       boxes.push(box());
+    }
+    // Ubicar los sensores acoplados encima de su cilindro antes de normalizar origen.
+    for (const [sid, vid] of cylHostOf) {
+      const vp = pos.get(vid);
+      const rel = cylSensorRel.get(sid);
+      if (vp && rel) pos.set(sid, { x: snap(vp.x + rel.dx), y: snap(vp.y + rel.dy) });
     }
     // Origen arriba a la izquierda.
     const mx = Math.min(...[...pos.values()].map((p) => p.x));

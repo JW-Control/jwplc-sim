@@ -192,13 +192,17 @@ export const feeder = {
     { id: "cada", label: "Pieza nueva cada", type: "number", default: 4, unit: "s", hint: "0 = solo a mano" },
     { id: "habilita", label: "Habilita", type: "string", default: "", hint: "dispositivo.salida que lo activa; vacío = siempre" },
     { id: "stock", label: "Stock", type: "number", default: 0, hint: "piezas en el alimentador; 0 = sin límite" },
+    { id: "empujador", label: "Empujador", type: "string", default: "", hint: "cilindro que empuja la pieza de abajo del cargador a la cinta (p. ej. Y1): entrega una por cada salida completa; sin él, entrega por tiempo" },
   ],
   terminals: [],
   actions: [
     { id: "poner", label: "Poner pieza", kind: "momentary" },
     { id: "reponer", label: "Reponer", kind: "momentary" },
   ],
-  reads: (p) => (p.habilita ? [{ id: "habilita", source: String(p.habilita) }] : []),
+  reads: (p) => [
+    ...(p.habilita ? [{ id: "habilita", source: String(p.habilita) }] : []),
+    ...(p.empujador ? [{ id: "empuja", source: String(p.empujador).includes(".") ? String(p.empujador) : `${p.empujador}.extended` }] : []),
+  ],
   create(ctx) {
     const p = ctx.params;
     const every = Math.max(0, num(p.cada, 4));
@@ -207,6 +211,8 @@ export const feeder = {
     let quedan = stock;
     let lastPut = false;
     let lastFill = false;
+    let lastPush = false;
+    const pusher = !!p.empujador;
     /** @type {bigint | null} */
     let next = null;
     const give = () => {
@@ -223,7 +229,11 @@ export const feeder = {
         const put = !!inp.actions.poner;
         if (put && !lastPut) give();
         lastPut = put;
-        if (!on || every <= 0) next = null;
+        // Con empujador: una pieza por cada vez que el vástago llega afuera.
+        const push = isOn(inp.values.empuja);
+        if (pusher && push && !lastPush && on) give();
+        lastPush = push;
+        if (pusher || !on || every <= 0) next = null;
         else {
           if (next === null) next = t; // al habilitarse entrega la primera
           if (t >= next) {

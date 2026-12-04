@@ -64,7 +64,7 @@ const USAGE = `uso:
   jwsim-cli scene normalize <entrada.json> [-o salida.jwsim] [--json]
   jwsim-cli scene validate <archivo.jwsim> [--fast] [--strict] [--json]
   jwsim-cli scene preview <archivo.jwsim> [--out dir] [--view 2d|3d|both] [--smoke-ms ms] [--json]
-  jwsim-cli scene build <entrada.json> --out <dir> [--create-ino] [--strict] [--json]`;
+  jwsim-cli scene build <entrada.json> --out <dir> [--create-ino] [--ino archivo.ino] [--strict] [--json]`;
 
 class CliError extends Error {
   constructor(code, message) {
@@ -110,6 +110,7 @@ function parse(argv) {
     else if (a === "--strict") opts.strict = true;
     else if (a === "--fast") opts.fast = true;
     else if (a === "--create-ino") opts.createIno = true;
+    else if (a === "--ino") opts.ino = value(++i, a);
     else if (a === "--smoke-ms") opts.smokeMs = Number(value(++i, a));
     else if (a.startsWith("--")) throw new CliError(EXIT.USAGE, `opción desconocida ${a}`);
     else opts._.push(a);
@@ -272,6 +273,7 @@ async function main() {
       if (!opts.json) {
         const why = r.ok ? "" : ` [${r.stage}] ${r.error ?? r.runs.flatMap((x) => x.failures).join("; ")}`;
         console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name} (${(r.wall_ms / 1000).toFixed(1)} s)${why}`);
+        for (const w of r.warnings ?? []) console.log(`  AVISO ${w}`);
       }
     }
     const passed = results.filter((r) => r.ok).length;

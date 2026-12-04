@@ -21,12 +21,30 @@ import * as THREE from "three";
 const EYE = 1.6; // altura de los ojos (m)
 const WALK = 1.5; // m/s
 const RUN = 3.2;
+const FLY_V = 4.5; // m/s ascenso/descenso al volar
+const FLY_RUN = 7.5; // m/s desplazamiento horizontal al volar con Mayús
+const GRAVITY = 12.0; // m/s² caída al soltar el vuelo
+const DIST_MAX = 2.4; // m máximos de alejamiento con la rueda (3 pasos de ~0,8 m)
 const STEP_UP = 0.45; // desnivel máximo de un paso a otro
 const REACH = 2.6; // distancia para accionar un mando
 const ACT = { lever: "palanca", knob: "perilla", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
 
 export function setupCaminar({ V, host, canvas }) {
-  const st = { active: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, keys: new Set(), saved: null, last: 0 };
+  const st = {
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    pitch: 0,
+    dist: 0,
+    fly: false,
+    vy: 0,
+    lastSpace: 0,
+    keys: new Set(),
+    saved: null,
+    last: 0,
+  };
 
   // ---- interfaz: botón, mira y ayuda
   const btn = document.createElement("button");
@@ -48,7 +66,9 @@ export function setupCaminar({ V, host, canvas }) {
       <strong>Caminar</strong>
       <span id="vw-lock">Clic en la vista para mirar con el mouse</span>
       <span>W A S D o flechas: caminar · Mayús: correr</span>
-      <span>Clic: accionar lo que está en la mira</span>
+      <span>Rueda: alejar cámara / volver a 1.ª persona</span>
+      <span>Doble Espacio: flotar y volar (Espacio sube, C/Ctrl baja)</span>
+      <span>Clic: accionar lo que está en la mira o cablear (borne → borne)</span>
       <span>Esc: soltar el mouse · Esc otra vez: salir</span>
       <span class="vw-where" id="vw-where"></span>
       <button type="button" id="vw-exit">Salir</button>
@@ -60,21 +80,112 @@ export function setupCaminar({ V, host, canvas }) {
     for (const o of V.objects?.values?.() ?? []) if (o.type === "jwsim/building-water" && o.model?.walk) return o.model;
     return null;
   };
+  const WORLD = new THREE.Group();
+  let flatCache = { sig: null, model: null };
+  const bodyBox = (root) => {
+    const bb = new THREE.Box3();
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      if (o.userData?.isLabel || o.isSprite || !o.isMesh) return;
+      let p = o.parent;
+      while (p && p !== root) {
+        if (p.userData?.isLabel) return;
+        p = p.parent;
+      }
+      bb.expandByObject(o, false);
+    });
+    return bb;
+  };
+  const flatModel = () => {
+    const hasPlant = (V.objects?.size ?? 0) > 0 || !!V.panel;
+    if (!hasPlant) return null;
+    if (flatCache.sig === V.sig && flatCache.model) return flatCache.model;
+    const obstacles = [];
+    const seen = new Set();
+    let minX = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    const addObs = (g) => {
+      if (!g || seen.has(g)) return;
+      seen.add(g);
+      const bb = bodyBox(g);
+      if (bb.isEmpty()) return;
+      obstacles.push([bb.min.x, bb.max.x, bb.min.z, bb.max.z]);
+      minX = Math.min(minX, bb.min.x);
+      maxX = Math.max(maxX, bb.max.x);
+      maxZ = Math.max(maxZ, bb.max.z);
+    };
+    if (V.panel?.group) addObs(V.panel.group);
+    for (const o of V.objects?.values?.() ?? []) addObs(o.model?.group);
+    for (const f of V.field ?? []) addObs(f.m?.group);
+    const cx = Number.isFinite(minX) ? (minX + maxX) / 2 : 1;
+    const cz = Number.isFinite(maxZ) ? Math.max(maxZ + 2.8, (V.zFront ?? 0) + 3.2) : 3.5;
+    const model = {
+      group: WORLD,
+      walk: {
+        flat: true,
+        r: 0.3,
+        roofY: 0,
+        footprint: [1, -1, 1, -1],
+        rects: [],
+        obstacles,
+        spawn: { x: cx, z: cz, yaw: 0, pitch: -0.08 },
+      },
+    };
+    flatCache = { sig: V.sig, model };
+    return model;
+  };
+  const activeTarget = () => building() || flatModel();
 
   // ---- dónde se puede pisar
   function groundAt(walk, x, z, y) {
     const [fx0, fx1, fz0, fz1] = walk.footprint;
     let best = null;
+    const blocked = (r) => walk.obstacles.some(([a, b, c, d]) => x > a - r && x < b + r && z > c - r && z < d + r);
     const take = (h) => {
       if (Math.abs(h - y) <= STEP_UP && (best === null || Math.abs(h - y) < Math.abs(best - y))) best = h;
     };
-    if (!(x > fx0 && x < fx1 && z > fz0 && z < fz1) && Math.abs(x) < 60 && Math.abs(z) < 60) take(0);
+    if (!(x > fx0 && x < fx1 && z > fz0 && z < fz1) && Math.abs(x) < 80 && Math.abs(z) < 80) {
+      if (!walk.flat || !blocked(walk.r)) take(0);
+    }
     for (const r of walk.rects) {
       if (x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) continue;
-      if (r.roof && walk.obstacles.some(([a, b, c, d]) => x > a - walk.r && x < b + walk.r && z > c - walk.r && z < d + walk.r)) continue;
+      if (r.roof && blocked(walk.r)) continue;
       take(typeof r.y === "function" ? r.y(x, z) : r.y);
     }
     return best;
+  }
+
+  /** Piso más alto debajo de (x, z, y) para aterrizar al soltar el vuelo. */
+  function floorBelow(walk, x, z, y) {
+    const [fx0, fx1, fz0, fz1] = walk.footprint;
+    let best = null;
+    const take = (h) => {
+      if (h <= y + 0.25 && (best === null || h > best)) best = h;
+    };
+    if (!(x > fx0 && x < fx1 && z > fz0 && z < fz1) && Math.abs(x) < 80 && Math.abs(z) < 80) take(0);
+    for (const r of walk.rects) {
+      if (x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) continue;
+      take(typeof r.y === "function" ? r.y(x, z) : r.y);
+    }
+    return best;
+  }
+
+  /** Si al caer queda sobre un obstáculo o muro, busca el punto caminable más cercano. */
+  function settleWalkable(walk) {
+    if (groundAt(walk, st.x, st.z, st.y) !== null) return;
+    for (let rad = 0.25; rad <= 3.0; rad += 0.25) {
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const nx = st.x + Math.cos(a) * rad;
+        const nz = st.z + Math.sin(a) * rad;
+        const h = groundAt(walk, nx, nz, st.y);
+        if (h !== null) {
+          st.x = nx;
+          st.z = nz;
+          st.y = h;
+          return;
+        }
+      }
+    }
   }
 
   function move(walk, dx, dz) {
@@ -94,13 +205,23 @@ export function setupCaminar({ V, host, canvas }) {
   function place(model) {
     const g = model.group;
     g.updateMatrixWorld(true);
-    V.camera.position.copy(g.localToWorld(new THREE.Vector3(st.x, st.y + EYE, st.z)));
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(st.pitch, st.yaw, 0, "YXZ"));
+    const pos = new THREE.Vector3(st.x, st.y + EYE, st.z);
+    if (st.dist > 0) {
+      const back = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+      pos.addScaledVector(back, st.dist);
+    }
+    const worldPos = g.localToWorld(pos);
+    if (st.dist > 0) worldPos.y = Math.max(0.25, worldPos.y);
+    V.camera.position.copy(worldPos);
     V.camera.quaternion.copy(g.getWorldQuaternion(new THREE.Quaternion()).multiply(q));
   }
 
   function where(model) {
+    if (st.fly) return "Volando · movimiento libre";
+    if (st.vy < -0.5) return "Cayendo…";
     const w = model.walk;
+    if (w.flat) return "Planta · nivel de piso";
     const roof = w.rects.find((r) => r.roof);
     if (Math.abs(st.y - w.roofY) < 0.3) return st.x < roof.x1 + 0.3 ? "Azotea · sala de bombas" : "Caseta de la escalera";
     const [fx0, fx1, fz0, fz1] = w.footprint;
@@ -120,11 +241,24 @@ export function setupCaminar({ V, host, canvas }) {
 
   // ---- entrar y salir
   function start() {
-    const model = building();
+    const model = activeTarget();
     if (!model || st.active) return false;
     st.saved = { pos: V.camera.position.clone(), target: V.controls.target.clone(), quat: V.camera.quaternion.clone() };
     const sp = model.walk.spawn;
-    Object.assign(st, { active: true, x: sp.x, y: 0, z: sp.z, yaw: sp.yaw, pitch: 0.12, last: performance.now() });
+    Object.assign(st, {
+      active: true,
+      x: sp.x,
+      y: 0,
+      z: sp.z,
+      yaw: sp.yaw,
+      pitch: sp.pitch ?? 0.12,
+      dist: 0,
+      fly: false,
+      vy: 0,
+      lastSpace: 0,
+      last: performance.now(),
+    });
+    if (model.walk.flat) settleWalkable(model.walk);
     st.keys.clear();
     V.walking = true;
     V.controls.enabled = false;
@@ -132,6 +266,7 @@ export function setupCaminar({ V, host, canvas }) {
     labelsDepth(true);
     btn.classList.add("on");
     btn.setAttribute("aria-pressed", "true");
+    btn.blur?.();
     place(model);
     return true;
   }
@@ -139,7 +274,11 @@ export function setupCaminar({ V, host, canvas }) {
   function stop() {
     if (!st.active) return;
     st.active = false;
+    st.fly = false;
+    st.vy = 0;
+    st.dist = 0;
     V.walking = false;
+    V.setHighlight?.(null);
     if (document.pointerLockElement === canvas) document.exitPointerLock?.();
     hud.hidden = true;
     labelsDepth(false);
@@ -175,8 +314,10 @@ export function setupCaminar({ V, host, canvas }) {
   window.addEventListener(
     "pointerdown",
     (e) => {
-      if (!st.active || e.__walk || e.target !== canvas) return;
+      if (!st.active || e.__walk || V.folioOpen || e.target !== canvas) return;
       if (!locked()) {
+        // Sin captura: un clic sobre un borne banana o un cable cablea (como fuera de Caminar).
+        if (e.button === 0 && (V.labJackAt?.(e.clientX, e.clientY) || V.labCordAt?.(e.clientX, e.clientY))) return;
         if (e.button === 0) {
           // Primer clic: captura el mouse (si el sistema lo permite) y, sin captura, arrastra para mirar.
           canvas.requestPointerLock?.()?.catch?.(() => {});
@@ -204,9 +345,13 @@ export function setupCaminar({ V, host, canvas }) {
   canvas.addEventListener(
     "wheel",
     (e) => {
-      if (st.active) e.stopImmediatePropagation();
+      if (!st.active || V.folioOpen) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const next = Math.max(0, Math.min(DIST_MAX, st.dist + e.deltaY * 0.008));
+      st.dist = next < 0.08 ? 0 : next;
     },
-    { capture: true },
+    { capture: true, passive: false },
   );
 
   // ---- teclado
@@ -216,11 +361,22 @@ export function setupCaminar({ V, host, canvas }) {
     (e) => {
       if (!st.active || typing(e)) return;
       if (e.key === "Escape") {
-        if (!locked()) stop();
+        // Con un cable banana en curso, Esc lo suelta (scene3d.js) y no sale de Caminar.
+        if (!locked() && !V.lab?.from && !V.lab?.cord) stop();
         return;
       }
       const k = e.code;
-      if (/^(KeyW|KeyA|KeyS|KeyD|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|ShiftLeft|ShiftRight)$/.test(k)) {
+      if (k === "Space" && !e.repeat) {
+        const now = performance.now();
+        if (now - st.lastSpace < 320) {
+          st.fly = !st.fly;
+          st.vy = 0;
+          st.lastSpace = 0;
+        } else {
+          st.lastSpace = now;
+        }
+      }
+      if (/^(KeyW|KeyA|KeyS|KeyD|KeyC|Space|ControlLeft|ControlRight|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|ShiftLeft|ShiftRight)$/.test(k)) {
         st.keys.add(k);
         e.preventDefault();
         e.stopPropagation();
@@ -237,9 +393,11 @@ export function setupCaminar({ V, host, canvas }) {
   function aimed() {
     if (!V.hits?.length) return null;
     ray.setFromCamera(center, V.camera);
-    ray.far = REACH;
-    const hit = ray.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
-    return hit ? V.hits.find((h) => h.mesh === hit.object) : null;
+    ray.far = REACH + st.dist;
+    return V.pickRay ? V.pickRay(ray) : (() => {
+      const hit = ray.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
+      return hit ? V.hits.find((h) => h.mesh === hit.object) : null;
+    })();
   }
 
   function step(model, dt, input) {
@@ -247,11 +405,43 @@ export function setupCaminar({ V, host, canvas }) {
     const side = (input.has("KeyD") ? 1 : 0) - (input.has("KeyA") ? 1 : 0);
     const turn = (input.has("ArrowLeft") ? 1 : 0) - (input.has("ArrowRight") ? 1 : 0);
     st.yaw += turn * 1.8 * dt;
-    if (!fwd && !side) return;
-    const sp = (input.has("ShiftLeft") || input.has("ShiftRight") ? RUN : WALK) * dt;
+    const fast = input.has("ShiftLeft") || input.has("ShiftRight");
     const n = Math.hypot(fwd, side);
     const s = Math.sin(st.yaw);
     const c = Math.cos(st.yaw);
+
+    if (st.fly) {
+      const sp = (fast ? FLY_RUN : FLY_V) * dt;
+      if (n > 0) {
+        st.x = Math.max(-80, Math.min(80, st.x + ((-s * fwd + c * side) / n) * sp));
+        st.z = Math.max(-80, Math.min(80, st.z + ((-c * fwd - s * side) / n) * sp));
+      }
+      const up = (input.has("Space") ? 1 : 0) - (input.has("KeyC") || input.has("ControlLeft") || input.has("ControlRight") ? 1 : 0);
+      if (up) st.y = Math.max(0, Math.min(80, st.y + up * FLY_V * dt));
+      return;
+    }
+
+    const floorY = floorBelow(model.walk, st.x, st.z, st.y);
+    const falling = floorY === null || st.y > floorY + 0.02 || st.vy < -0.01;
+    if (falling) {
+      if (n > 0) {
+        const sp = (fast ? RUN : WALK) * dt;
+        st.x = Math.max(-80, Math.min(80, st.x + ((-s * fwd + c * side) / n) * sp));
+        st.z = Math.max(-80, Math.min(80, st.z + ((-c * fwd - s * side) / n) * sp));
+      }
+      const targetY = floorBelow(model.walk, st.x, st.z, st.y) ?? 0;
+      st.vy -= GRAVITY * dt;
+      st.y += st.vy * dt;
+      if (st.y <= targetY) {
+        st.y = targetY;
+        st.vy = 0;
+        settleWalkable(model.walk);
+      }
+      return;
+    }
+
+    if (!fwd && !side) return;
+    const sp = (fast ? RUN : WALK) * dt;
     // yaw = 0 mira hacia −z (hacia el edificio desde la calle).
     const dx = ((-s * fwd + c * side) / n) * sp;
     const dz = ((-c * fwd - s * side) / n) * sp;
@@ -262,9 +452,12 @@ export function setupCaminar({ V, host, canvas }) {
 
   /** Se llama en cada cuadro desde scene3d.js; devuelve true si la cámara es la de caminar. */
   function update() {
-    const model = building();
-    btn.hidden = !model;
+    const bld = building();
+    const hasPlant = !!bld || (V.objects?.size ?? 0) > 0 || !!V.panel;
+    btn.hidden = !hasPlant;
+    btn.title = bld ? "Entrar al edificio y subir por la escalera hasta la azotea (primera persona)" : "Caminar por la planta en primera persona";
     if (!st.active) return false;
+    const model = activeTarget();
     if (!model || !V.visible) {
       stop();
       return false;
@@ -276,10 +469,40 @@ export function setupCaminar({ V, host, canvas }) {
     step(model, dt, st.keys);
     place(model);
     if ((st.frame = (st.frame ?? 0) + 1) % 30 === 0) labelsDepth(true); // rótulos nuevos tras reconstruir
-    const h = locked() ? aimed() : null;
+    const run = !!window.JwsimScene?.running?.();
     const tg = $("vw-target");
-    tg.hidden = !h;
-    if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
+    // Laboratorio: borne banana en la mira (se ilumina como con el mouse).
+    const r = canvas.getBoundingClientRect();
+    const jk = locked() && V.labJackAt ? V.labJackAt(r.left + r.width / 2, r.top + r.height / 2) : null;
+    if ((jk?.key ?? null) !== (V.lab?.hover ?? null) && V.lab) {
+      V.lab.hover = jk?.key ?? null;
+      V.paintLab?.();
+    }
+    if (jk) {
+      V.setHighlight?.(null);
+      tg.hidden = false;
+      tg.textContent = run
+        ? `${jk.label} · detenga la simulación para cablear`
+        : V.lab.from
+          ? V.lab.from === jk.key
+            ? `${jk.label} · clic: soltar`
+            : `Clic: cable banana ${V.lab.from.split("#")[0]} → ${jk.end}`
+          : `Clic: cable banana desde ${jk.label} (${jk.end})`;
+      tg.classList.toggle("warn", run);
+      $("vw-where").textContent = where(model);
+      return true;
+    }
+    const cd = locked() && !V.lab?.from && V.labCordAt ? V.labCordAt(r.left + r.width / 2, r.top + r.height / 2) : null;
+    const aim = cd ? null : aimed();
+    V.setHighlight?.(aim);
+    const h = locked() ? aim : null;
+    tg.hidden = !h && !cd;
+    if (cd) tg.textContent = `Clic: elegir el cable ${cd.from} → ${cd.to} (Supr lo quita)`;
+    else if (h?.door) tg.textContent = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
+    else if (h?.folio) tg.textContent = "Clic: abrir planos del tablero";
+    else if (h && !run) tg.textContent = `${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : ""} · Inicia la simulación para accionar`;
+    else if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
+    tg.classList.toggle("warn", !!h && !h.door && !h.folio && !run);
     $("vw-where").textContent = where(model);
     return true;
   }
@@ -337,21 +560,42 @@ export function setupCaminar({ V, host, canvas }) {
     get active() {
       return st.active;
     },
-    state: () => ({ active: st.active, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch }),
+    state: () => ({ active: st.active, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch, dist: st.dist, fly: st.fly, vy: st.vy }),
     /** Para pruebas: coloca al caminante (coordenadas del edificio) y su vista. */
     put(x, z, yaw = st.yaw, pitch = st.pitch, y = null) {
-      const model = building();
+      const model = activeTarget();
       if (!model) return null;
       if (!st.active) start();
-      Object.assign(st, { x, z, yaw, pitch });
+      Object.assign(st, { x, z, yaw, pitch, fly: false, vy: 0, dist: 0 });
       st.y = y ?? groundAt(model.walk, x, z, model.walk.roofY) ?? groundAt(model.walk, x, z, 0) ?? 0;
       place(model);
       return st.y;
     },
     aimed: () => aimed()?.id ?? null,
+    /** Para pruebas: se para a `dist` m delante de un borne banana y lo mira (la mira en el borne). */
+    __mirarBorne(key, dist = 0.7) {
+      const model = activeTarget();
+      const j = V.panel?.labJacks?.find((q) => q.key === key);
+      if (!model || !j) return false;
+      if (!st.active) start();
+      const g = model.group;
+      g.updateMatrixWorld(true);
+      const w = j.mesh.getWorldPosition(new THREE.Vector3());
+      const n = new THREE.Vector3(0, 0, 1).transformDirection(j.mesh.parent.matrixWorld);
+      const p = g.worldToLocal(w.clone());
+      const back = g.worldToLocal(w.clone().addScaledVector(n, dist));
+      Object.assign(st, { x: back.x, z: back.z, fly: true, vy: 0, dist: 0 });
+      st.y = Math.max(0, back.y - EYE + 0.15);
+      const d = p.sub(new THREE.Vector3(st.x, st.y + EYE, st.z));
+      st.yaw = Math.atan2(-d.x, -d.z);
+      st.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+      place(model);
+      V.camera.updateMatrixWorld(true);
+      return true;
+    },
     /** Para pruebas: un paso de `dt` segundos con esas teclas apretadas. */
     __paso(dt, keys) {
-      const model = building();
+      const model = activeTarget();
       if (model && st.active) {
         step(model, dt, new Set(keys));
         place(model);
@@ -387,7 +631,7 @@ export function setupCaminar({ V, host, canvas }) {
         const z = p.z + Math.cos(a) * 1.1;
         const y = groundAt(model.walk, x, z, model.walk.roofY);
         if (y === null) continue;
-        Object.assign(st, { x, z, y });
+        Object.assign(st, { x, z, y, fly: false, vy: 0, dist: 0 });
         st.yaw = Math.atan2(-(p.x - x), -(p.z - z));
         st.pitch = Math.atan2(p.y - (y + EYE), Math.hypot(p.x - x, p.z - z));
         place(model);

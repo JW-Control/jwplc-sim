@@ -4,10 +4,15 @@
 // Validador semántico, geométrico y eléctrico orientado a agentes
 // (PROPUESTA_AGENTES_JSON.md §4.4). Corre en Node puro en milisegundos.
 
+import { createRequire } from "node:module";
+
 import { canMount, mountPos } from "../../scene/mount.mjs";
 import { migrateScene, Scene } from "../../scene/scene.mjs";
 import { validate as validateSchema } from "./project.mjs";
 import { buildRegistry, describeDevice, discoverOutputs, getDeviceLayout } from "./scene-spec.mjs";
+
+const require = createRequire(import.meta.url);
+const CS = require("../../app/lib/cylinder-sensors.cjs");
 
 const GRID = 20;
 
@@ -37,6 +42,15 @@ const TYPE_ALIASES = {
   "borne-paso": "jwsim/feedthrough",
   bornera: "jwsim/feedthrough",
   tierra: "jwsim/earth-bar",
+  transformador: "jwsim/transformer",
+  "jwsim/transformador": "jwsim/transformer",
+  chispero: "jwsim/igniter",
+  "jwsim/chispero": "jwsim/igniter",
+  encendedor: "jwsim/igniter",
+  robot: "jwsim/kuka-kr60",
+  kuka: "jwsim/kuka-kr60",
+  "kr60": "jwsim/kuka-kr60",
+  "jwsim/robot": "jwsim/kuka-kr60",
   "jwsim/diferencial": "jwsim/rcd",
   "jwsim/llave-termica": "jwsim/breaker",
   "jwsim/final-carrera": "jwsim/limit-switch",
@@ -216,6 +230,15 @@ export function validateSceneProject(project, { fast = false, strict = false, re
       );
     }
   });
+
+  // Sensores acoplados encima de su cilindro (la roldana toca el émbolo a propósito).
+  for (const d of devices) {
+    if (!CS.isValve(d)) continue;
+    for (const s of CS.groupedSensorsForValve(devices, d.id)) {
+      validMounts.add(`${d.id}->${s.id}`);
+      validMounts.add(`${s.id}->${d.id}`);
+    }
+  }
 
   for (let i = 0; i < devices.length; i++) {
     const a = devices[i];

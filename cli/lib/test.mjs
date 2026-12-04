@@ -311,6 +311,40 @@ function compareScreens(shots, testFile, { record, work, prefix }) {
   return failures;
 }
 
+// Detecta condiciones comunes que suelen hacer fallar una prueba antes de tiempo:
+//   - sketch Arduino con setup()+loop() vacíos (plantilla STARTER_INO sin editar), o loop() vacío en escena
+//   - pulsadores ("press") en escena programados durante el arranque (< 500 ms)
+const stripCppComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+
+export function collectTestWarnings(test, sketchDir) {
+  const warnings = [];
+  if (sketchDir && existsSync(sketchDir) && !isOpenPlcProject(sketchDir)) {
+    const inoFiles = readdirSync(sketchDir).filter((f) => f.endsWith(".ino"));
+    if (inoFiles.length) {
+      const code = stripCppComments(inoFiles.map((f) => readFileSync(join(sketchDir, f), "utf8")).join("\n"));
+      const emptySetup = /\bvoid\s+setup\s*\(\s*(?:void)?\s*\)\s*\{\s*\}/.test(code);
+      const emptyLoop = /\bvoid\s+loop\s*\(\s*(?:void)?\s*\)\s*\{\s*\}/.test(code);
+      if ((emptySetup && emptyLoop) || (test.scene && emptyLoop && !/\bxTaskCreate/.test(code))) {
+        warnings.push("el sketch tiene loop() vacío (posible plantilla STARTER_INO sin firmware real)");
+      }
+    }
+  }
+  if (test.scene) {
+    const earlyPress = [];
+    for (const [i, r] of (test.runs ?? []).entries()) {
+      for (const a of r.actions ?? []) {
+        if (a?.action === "press" && Number(a.at_ms) < 500) {
+          earlyPress.push(`${a.device ?? "?"}@${a.at_ms} ms${test.runs.length > 1 ? ` (run ${i})` : ""}`);
+        }
+      }
+    }
+    if (earlyPress.length) {
+      warnings.push(`acción 'press' temprana (< 500 ms: ${earlyPress.join(", ")}): puede caer antes del primer loop() tras initPeripherals(); usa >= 1000 ms`);
+    }
+  }
+  return warnings;
+}
+
 // Ejecuta una prueba: compila (o reutiliza la caché) y corre cada corrida.
 // Nunca lanza por fallas del sketch: el resultado dice en qué etapa falló.
 export async function runTest(test, { pkg, target = "native", buildRoot, record = false, log = () => {} }) {
@@ -323,6 +357,8 @@ export async function runTest(test, { pkg, target = "native", buildRoot, record 
   } catch (err) {
     return { ...out, error: err.message, wall_ms: Date.now() - t0 };
   }
+  const warnings = collectTestWarnings(test, sketchDir);
+  if (warnings.length) out.warnings = warnings;
   let exe;
   try {
     const rel = relative(pkg.root, sketchDir).startsWith("..") ? relative(ROOT, sketchDir) : relative(pkg.root, sketchDir);

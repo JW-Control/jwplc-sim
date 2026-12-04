@@ -26,7 +26,7 @@ import { openArg, openPlcDir } from "./lib/open-arg.mjs";
 import { MARK, syncExample, syncExercise } from "./lib/exercise-copy.mjs";
 import { checkGoals, GoalTracker } from "./lib/goals.mjs";
 import { levels, loadProgress, markDone, markLesson, nextAfter, saveProgress } from "./lib/learning.mjs";
-import { APRENDE, ARQUITECTURAS, imageOf, lessonById, listAprendeExamples, listArquitecturas, listCurso, listCursoIec, listRetos, PRACTICAS, RETOS } from "../cli/lib/aprende.mjs";
+import { APRENDE, ARQUITECTURAS, imageOf, LABORATORIO, lessonById, listAprendeExamples, listArquitecturas, listCurso, listCursoIec, listLaboratorio, listRetos, PRACTICAS, RETOS } from "../cli/lib/aprende.mjs";
 import { DebugSession } from "./lib/debug-session.mjs";
 import { IoBridge } from "./lib/io-bridge.mjs";
 import { ComBridge, comAvailable, listComPorts } from "./lib/com-bridge.mjs";
@@ -46,6 +46,8 @@ import { createUpdater } from "./lib/updater.mjs";
 import { createLadderEditor } from "./lib/ladder-edit.mjs";
 import { PlcDebugLink, debugMapFor } from "./lib/plc-debug.mjs";
 import { LiveRunner, LiveSession } from "./lib/plc-live.mjs";
+import { abrirEspejo } from "./lib/kuka-espejo.mjs";
+import { externalBoardFor } from "./lib/placas-externas.mjs";
 
 // Portable (scripts/dist.mjs): la app empaquetada sin el desinstalador al
 // lado guarda sus datos (compilaciones, estado y dispositivos instalados) en
@@ -128,11 +130,51 @@ let debug = null; // DebugSession adjunta al runner actual
 let debugAttaching = null;
 const breakpoints = new Map(); // ruta absoluta -> líneas
 let watcher = null;
+let watcherDir = null;
 let projectWatcher = null;
 let projectWatchTimer = null;
 // Contenido que la propia app escribió: un evento de fs.watch con ese mismo
 // contenido no es una edición externa.
 const ownWrites = new Map();
+// Carpetas sketch_AAAAMMDD creadas en blanco en esta sesión: si siguen vacías
+// (solo <nombre>.ino === TEMPLATE), se borran al cambiar de proyecto o salir.
+const blankDrafts = new Set();
+
+function isUntouchedBlankDraft(dir) {
+  const abs = resolve(dir);
+  if (!blankDrafts.has(abs) || !existsSync(abs)) return false;
+  try {
+    if (!statSync(abs).isDirectory()) return false;
+    const mainFile = `${basename(abs)}.ino`;
+    const entries = readdirSync(abs);
+    if (entries.length !== 1 || entries[0] !== mainFile) return false;
+    const filePath = join(abs, mainFile);
+    if (!statSync(filePath).isFile()) return false;
+    return readFileSync(filePath, "utf8") === TEMPLATE;
+  } catch {
+    return false;
+  }
+}
+
+function pruneBlankDrafts(exceptDir = null) {
+  const keep = exceptDir ? resolve(exceptDir) : null;
+  for (const dir of [...blankDrafts]) {
+    if (keep && dir === keep) continue;
+    if (!isUntouchedBlankDraft(dir)) {
+      blankDrafts.delete(dir);
+      continue;
+    }
+    if (watcherDir === dir) {
+      watcher?.close();
+      watcher = null;
+      watcherDir = null;
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      blankDrafts.delete(dir);
+    } catch {}
+  }
+}
 
 // Carpeta de trabajo: los ejemplos del package se copian aquí antes de
 // editarlos (el package fijado nunca se modifica).
@@ -161,6 +203,7 @@ function readOpenPlc(dir) {
 }
 
 function readSketch(dir) {
+  pruneBlankDrafts(dir);
   if (isOpenPlcProject(dir)) return readOpenPlc(dir);
   const name = basename(dir);
   const files = readdirSync(dir)
@@ -588,6 +631,20 @@ ipcMain.handle("archs:open", (_e, id) => {
   return { ...res, showcase: existsSync(card) ? readFileSync(card, "utf8") : "" };
 });
 
+// ---------------------------------------------------------------- laboratorio virtual
+// Bancos prearmados (JWPLC_Aprende/extras/laboratorio/<id>): se abren como
+// copia en la carpeta de trabajo (Laboratorio/<id>) y se cablean en 3D.
+ipcMain.handle("labs:list", () => listLaboratorio());
+ipcMain.handle("labs:open", (_e, id) => {
+  if (!/^[\w.-]+$/.test(id)) throw new Error(`banco de laboratorio inválido: ${id}`);
+  const src = join(LABORATORIO, id);
+  const dst = join(workspaceDir(), "Laboratorio", id);
+  syncExercise(src, dst);
+  const res = openProject(join(dst, `${id}.jwsim`));
+  const guide = join(dst, "GUIA.md");
+  return { ...res, guide: existsSync(guide) ? readFileSync(guide, "utf8") : "" };
+});
+
 // Objetivos en vivo del ejercicio abierto (null: ninguno). Cuentan desde la
 // corrida siguiente o, si ya corre, desde ahora.
 ipcMain.handle("goals:set", (_e, goals) => {
@@ -655,12 +712,14 @@ ipcMain.handle("sketch:openExample", (_e, srcDir) => {
 });
 
 ipcMain.handle("sketch:new", () => {
+  pruneBlankDrafts();
   const stamp = new Date().toISOString().slice(0, 10).replaceAll("-", "");
   let name = `sketch_${stamp}`;
   for (let i = 2; existsSync(join(workspaceDir(), name)); i++) name = `sketch_${stamp}_${i}`;
   const dir = join(workspaceDir(), name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${name}.ino`), TEMPLATE);
+  blankDrafts.add(resolve(dir));
   return readSketch(dir);
 });
 
@@ -701,6 +760,9 @@ ipcMain.handle("sketch:save", (_e, { dir, files }) => {
     ownWrites.set(p, f.content);
     writeFileSync(p, f.content);
   }
+  const absDir = resolve(dir);
+  const mainIno = `${basename(absDir)}.ino`;
+  if (files.length > 1 || files.some((f) => f.name !== mainIno || f.content !== TEMPLATE)) blankDrafts.delete(absDir);
   return true;
 });
 
@@ -715,6 +777,7 @@ ipcMain.handle("sketch:addFile", (_e, { dir, name }) => {
   const content = newFileContent(file);
   ownWrites.set(p, content);
   writeFileSync(p, content, { flag: "wx" });
+  blankDrafts.delete(resolve(root));
   return { name: file, path: p, content };
 });
 
@@ -753,6 +816,7 @@ ipcMain.handle("sketch:importFiles", async (_e, dir) => {
     writeFileSync(p, content, { flag: "wx" });
     added.push({ name: file, path: p, content });
   }
+  if (added.length) blankDrafts.delete(resolve(root));
   return { added, skipped };
 });
 
@@ -773,6 +837,19 @@ ipcMain.handle("sketch:deleteFile", (_e, { dir, name }) => {
 // proyectos IEC los crea y los edita el OpenPLC Editor (app/lib/openplc-editor.mjs).
 // En las pruebas (JWSIM_WORKSPACE) no se muestra, salvo JWSIM_START_SCREEN=1.
 ipcMain.handle("app:startScreen", () => (process.env.JWSIM_START_SCREEN ?? (process.env.JWSIM_WORKSPACE ? "0" : "1")) === "1");
+
+// ------------------------------------------------------- cambios sin guardar
+// El aviso «¿Guardar los cambios?» sale al cerrar la ventana y antes de abrir
+// otro proyecto. En las pruebas (JWSIM_WORKSPACE) no sale, salvo JWSIM_UNSAVED_PROMPT=1.
+const unsavedPromptOn = () => (process.env.JWSIM_UNSAVED_PROMPT ?? (process.env.JWSIM_WORKSPACE ? "0" : "1")) === "1";
+ipcMain.handle("app:unsavedPrompt", () => unsavedPromptOn());
+let closeApproved = false;
+let appQuitting = false;
+app.on("before-quit", () => (appQuitting = true));
+ipcMain.handle("app:closeConfirm", () => {
+  closeApproved = true;
+  win?.close();
+});
 
 const editorCfgFile = () => join(app.getPath("userData"), "openplc-editor.json");
 function configuredEditor() {
@@ -875,6 +952,7 @@ ipcMain.handle("project:save", async (_e, { file, project, sketchDir, simulation
   });
   const abs = resolve(target);
   if (existsSync(abs)) ownWrites.set(abs, readFileSync(abs, "utf8"));
+  blankDrafts.delete(resolve(sketchDir));
   return { file: target, project: saved };
 });
 
@@ -922,17 +1000,21 @@ ipcMain.handle("project:watch", (_e, file) => {
 ipcMain.handle("watch:set", (_e, dir) => {
   watcher?.close();
   watcher = null;
+  watcherDir = null;
   if (!dir) return false;
   const pending = new Map();
+  const absDir = resolve(dir);
+  watcherDir = absDir;
   // Proyecto OpenPLC: lo que guarda el editor (project.json, pous/, devices/,
   // hmi/), en subcarpetas; nunca su salida (build/).
-  const plc = isOpenPlcProject(dir);
+  const plc = isOpenPlcProject(absDir);
   const relevant = (name) =>
     plc ? !/^build[\\/]/.test(name) && (name === "project.json" || /^(pous|devices|hmi)[\\/]/.test(name)) : isSketchFile(name);
-  watcher = watch(dir, { recursive: plc }, (_event, rawName) => {
+  watcher = watch(absDir, { recursive: plc }, (_event, rawName) => {
+    if (watcherDir !== absDir) return;
     const name = rawName && String(rawName).split(sep).join("/");
     if (!name || !relevant(name)) return;
-    const p = join(dir, name);
+    const p = join(absDir, name);
     clearTimeout(pending.get(p));
     // Los editores suelen escribir en varios pasos: se espera a que se asiente.
     pending.set(
@@ -1108,7 +1190,10 @@ ipcMain.handle("sketch:build", async (_e, dir) => {
   if (buildCancelled) return { ok: false, cancelled: true, message: "Compilación cancelada.", diagnostics: [], output: "", ms: 0 };
   const outDir = join(app.getPath("userData"), "build", basename(dir));
   const t0 = Date.now();
-  const r = await buildInWorker(dir, outDir);
+  // Modo desarrollador: placa que no es del Sim (JWSIM_PLACAS_EXTERNAS).
+  const ext = externalBoardFor(dir);
+  if (ext) forward("build:log", `[build] placa externa (modo desarrollador): ${ext.nombre}`);
+  const r = await buildInWorker(dir, outDir, ext ? { options: ext.options } : {});
   const ms = Date.now() - t0;
   if (r.ok && ms > AV_SLOW_MS && !readPref("antivirusAviso")) setTimeout(() => offerAvExclusion(true), 1500);
   return { ...r, ms };
@@ -1857,6 +1942,34 @@ ipcMain.handle("equipo:open", async (_e, kind) => {
 });
 
 // ------------------------------------------------- Ejecutar en vivo (alpha.19)
+// Espejo del KUKA real (app/lib/kuka-espejo.mjs): el JWPLC imprime $AXIS_ACT
+// por el USB y la Planta 3D mueve el robot del Sim con esos ejes.
+let espejo = null;
+ipcMain.handle("espejo:start", async (_e, { port, baud }) => {
+  if (espejo) await espejo.close();
+  espejo = null;
+  try {
+    espejo = await abrirEspejo({
+      path: port,
+      baud: Number(baud) || 115200,
+      onEjes: (ejes) => forward("espejo:ejes", ejes),
+      onClose: (err) => {
+        espejo = null;
+        forward("espejo:closed", { error: err ? err.message : null });
+      },
+    });
+    return { ok: true };
+  } catch (err) {
+    return { error: `no se pudo abrir ${port}: ${err.message} (¿está abierto en el Monitor Serie de Arduino?)` };
+  }
+});
+ipcMain.handle("espejo:stop", async () => {
+  const e = espejo;
+  espejo = null;
+  if (e) await e.close();
+  return { ok: true };
+});
+
 // El Sim muestra el JWPLC real conectado por USB (app/lib/plc-live.mjs).
 let live = null;
 let liveValues = null;
@@ -2098,7 +2211,7 @@ function buildMenu() {
           { label: "Ruta de aprendizaje…", click: send("learnCenter") },
           { label: "Nuevo proyecto…", accelerator: "CmdOrCtrl+Alt+N", click: send("newProject") },
           { label: "Nuevo sketch", accelerator: "CmdOrCtrl+N", click: send("new") },
-          { label: "Abrir…", accelerator: "CmdOrCtrl+O", click: send("open") },
+          { label: "Abrir código (.ino / OpenPLC)…", accelerator: "CmdOrCtrl+O", click: send("open") },
           { label: "Guardar", accelerator: "CmdOrCtrl+S", click: send("save") },
           { type: "separator" },
           { label: "Ejemplos", submenu: examplesSubmenu() },
@@ -2106,13 +2219,13 @@ function buildMenu() {
           { label: "Nuevo archivo en el sketch…", accelerator: "CmdOrCtrl+Shift+N", click: send("newFile") },
           { label: "Agregar archivos al sketch…", click: send("importFiles") },
           { type: "separator" },
-          { label: "Abrir proyecto…", accelerator: "CmdOrCtrl+Shift+O", click: send("openProject") },
-          { label: "Guardar proyecto", accelerator: "CmdOrCtrl+Shift+S", click: send("saveProject") },
+          { label: "Abrir proyecto (.jwsim)…", accelerator: "CmdOrCtrl+Shift+O", click: send("openProject") },
+          { label: "Guardar proyecto (.jwsim)", accelerator: "CmdOrCtrl+Shift+S", click: send("saveProject") },
           { type: "separator" },
           { label: "Abrir en OpenPLC Editor", click: send("openInEditor") },
           { label: "Abrir carpeta de trabajo", click: () => shell.openPath(workspaceDir()) },
           { type: "separator" },
-          { role: "quit", label: "Salir" },
+          { label: "Salir", accelerator: process.platform === "darwin" ? "Cmd+Q" : undefined, click: () => win?.close() },
         ],
       },
       {
@@ -2283,6 +2396,16 @@ app.whenReady().then(() => {
       sandbox: true,
     },
   });
+  // Cerrar la ventana (✕ o Archivo ▸ Salir): la interfaz pregunta si hay cambios sin guardar.
+  // app.quit() desde el actualizador o las pruebas cierra sin preguntar.
+  win.on("close", (e) => {
+    if (closeApproved || appQuitting || !rendererReady || !unsavedPromptOn()) return;
+    e.preventDefault();
+    forward("app:closeRequest");
+  });
+  win.on("closed", () => {
+    closeApproved = false;
+  });
   win.loadFile(join(import.meta.dirname, "renderer", "index.html"));
   win.webContents.once("did-finish-load", () => {
     setTimeout(warmCompiler, 1500);
@@ -2292,6 +2415,9 @@ app.whenReady().then(() => {
 
 app.on("window-all-closed", async () => {
   watcher?.close();
+  watcher = null;
+  watcherDir = null;
+  pruneBlankDrafts();
   await stopBuilder();
   await stopRunner();
   await stopLive();
@@ -2302,6 +2428,7 @@ app.on("window-all-closed", async () => {
 // Cerrar la ventana, Archivo ▸ Salir o app.quit(): todos pasan por will-quit.
 // El pedido sale en un proceso aparte que sigue aunque el Sim termine.
 app.on("will-quit", () => {
+  pruneBlankDrafts();
   if (!editorLinked || process.env.JWSIM_CLOSE_EDITOR === "0") return;
   editorLinked = false;
   const ed = findEditor();

@@ -162,3 +162,16 @@ test("sensores declarados por separado sin id ni x/y reciben nombres A0/A1.. y s
   assert.equal(byId.B0.y, byId.Y2.y - 120);
   assert.equal(byId.B1.y, byId.Y2.y - 120);
 });
+
+test("remote-io-tcp se ubica en el riel DIN superior (y = 0) junto al PLC", () => {
+  const out = normalizeProject({
+    name: "RemotoTcp",
+    scene: {
+      devices: [{ type: "power-24vdc" }, { type: "jwplc-basic" }, { type: "remote-io-tcp" }],
+      wiring: ["PS1.+V1 -> plc.24VDC", "PS1.-V1 -> plc.M0"],
+    },
+  });
+  const byId = Object.fromEntries(out.scene.devices.map((d) => [d.id, d]));
+  assert.equal(byId.KF1.y, 0);
+  assert.ok(byId.KF1.x > byId.plc.x);
+});

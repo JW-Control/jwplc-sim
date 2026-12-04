@@ -11,7 +11,7 @@
 namespace jwsim::runner {
 namespace {
 
-jwsim::boards::JwplcBasic *g_board = nullptr;
+jwsim::boards::RunnerBoard *g_board = nullptr;
 
 void apply(void *arg, jwsim_ns_t) {
   auto *ev = static_cast<InputEvent *>(arg);
@@ -177,7 +177,7 @@ std::string parse_input(const std::string &text, InputEvent &out) {
   return "";
 }
 
-std::string validate_input(jwsim::boards::JwplcBasic &board, const InputEvent &ev) {
+std::string validate_input(jwsim::boards::RunnerBoard &board, const InputEvent &ev) {
   if (ev.op == InputOp::Net) return board.ethernet() ? "" : "la placa no tiene el W5500 (--eth)";
   if (ev.op == InputOp::Noise) return ev.port == 2 ? "" : "el ruido se aplica a la UART 2 (RS-485): uart" + std::to_string(ev.port);
   if (ev.op == InputOp::Uart) {
@@ -194,7 +194,7 @@ std::string validate_input(jwsim::boards::JwplcBasic &board, const InputEvent &e
   return "";
 }
 
-void schedule_input(jwsim::boards::JwplcBasic &board, InputEvent *ev) {
+void schedule_input(jwsim::boards::RunnerBoard &board, InputEvent *ev) {
   g_board = &board;
   jwsim_schedule_external_event(ev->when, apply, ev);
 }

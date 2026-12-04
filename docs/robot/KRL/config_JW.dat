@@ -1,0 +1,25 @@
+;---------------------------------------------------------------------
+; JW Control  Variables de la celda para KUKAVARPROXY
+; Pegar dentro de $config.dat (KRC:\R1\System\$config.dat), en la
+; seccion USER GLOBALS, antes de ENDDAT. El JWPLC Basic las lee y
+; escribe por Ethernet (TCP 7000).
+;---------------------------------------------------------------------
+; Ordenes del JWPLC al robot
+DECL BOOL JW_START=FALSE      ; TRUE = correr JW_PROG (el robot la vuelve a FALSE)
+DECL INT JW_PROG=0            ; 1 paletizar, 2 dejar en la salida, 3 reposo
+DECL BOOL JW_MOVER=FALSE      ; TRUE = mover a JW_DESTINO (el robot la vuelve a FALSE)
+DECL BOOL JW_PINZA=FALSE      ; TRUE cierra, FALSE abre la pinza
+DECL BOOL JW_ACUSAR=FALSE     ; TRUE = borrar JW_FALLA
+DECL E6POS JW_DESTINO={X 1200.0,Y 0.0,Z 900.0,A 0.0,B 90.0,C 0.0,S 2,T 2,E1 0.0,E2 0.0,E3 0.0,E4 0.0,E5 0.0,E6 0.0}
+; Respuestas del robot al JWPLC
+DECL BOOL JW_OCUPADO=FALSE    ; ejecutando un programa o un movimiento
+DECL BOOL JW_FIN=FALSE        ; programa terminado (el JWPLC la baja a FALSE)
+DECL BOOL JW_EN_POS=FALSE     ; llego a JW_DESTINO
+DECL INT JW_FALLA=0           ; 0 ok, 1 programa inexistente, 2 pallet lleno (robot en reposo), 3 fuera de alcance
+                              ; (el Sim usa además 4 paro, 5 sin accionamientos, 6 pieza soltada y 7 colisión;
+                              ; en el KR C4 real la colisión es un mensaje del sistema con $STOPMESS: se acusa
+                              ; en el smartPAD y, al reiniciar JW_CELDA, el robot sube, va a HOME y da JW_FIN)
+DECL BOOL JW_TOMA=FALSE       ; hay caja en la toma (sensor en $IN[JW_IN_CAJA])
+DECL BOOL JW_TOMA_LIBRE=TRUE  ; la pinza salio de la toma: el JWPLC ya puede mover la cinta
+DECL INT JW_PALLET=0          ; cajas en el pallet (el JWPLC puede escribir 0 al cambiarlo)
+DECL INT JW_CICLOS=0          ; programas terminados

@@ -8,7 +8,8 @@
 import { Delay, earliest, ms } from "../device-kit.mjs";
 import { NR2_25_RANGES } from "./drives.mjs";
 
-const RATINGS = ["24VDC", "230VAC"];
+// 24/110 VAC: bobinas de mando desde un transformador (lavandería, secadora).
+const RATINGS = ["24VDC", "24VAC", "110VAC", "230VAC"];
 const fmtA = (v) => `${Number(v.toFixed(2))}`.replace(".", ",");
 
 /**
@@ -227,6 +228,33 @@ export const stackLight = {
       outputs: { red: inp.loads.R.on, amber: inp.loads.A.on, green: inp.loads.V.on, buzzer: inp.loads.Z.on },
     }),
   }),
+};
+
+// ------------------------------------------------------------------ fusible
+/**
+ * Portafusible con su fusible (1 entrada, 2 salida). Lo funde la escena
+ * (scene.mjs): si un cortocircuito o un cruce desaparece al abrir el fusible,
+ * se funde él y la fuente no dispara. Queda abierto hasta reponerlo (acción
+ * «Reponer») o rearmar la escena; con el corto todavía puesto vuelve a fundirse.
+ * @type {import("../../sdk/jwsim-device.js").DeviceDefinition}
+ */
+export const fuse = {
+  type: "jwsim/fuse",
+  version: "1.0.0",
+  name: "Fusible",
+  category: "Protección",
+  description:
+    "Portafusible con fusible de vidrio de 5×20: entrada 1 y salida 2. Un cortocircuito aguas abajo lo funde (se abre y su ventana se pone roja) antes que la protección de la fuente. Se repone con «Reponer» o al rearmar; si el corto sigue, se vuelve a fundir.",
+  fuse: true,
+  parameters: [{ id: "In", label: "Corriente nominal", type: "enum", options: ["0.5", "1", "2", "4", "6.3", "10"], default: "2", unit: "A" }],
+  terminals: [{ id: "1", label: "1 (entrada)" }, { id: "2", label: "2 (salida)" }],
+  actions: [{ id: "reponer", label: "Reponer el fusible", kind: "momentary" }],
+  electrical: () => ({ contacts: { "1-2": ["1", "2"] } }),
+  create(ctx) {
+    return {
+      update: (_t, inp) => ({ contacts: { "1-2": !inp.blown }, outputs: { blown: !!inp.blown, rating: `${ctx.params.In} A` } }),
+    };
+  },
 };
 
 // ------------------------------------------------------------------ termomagnético

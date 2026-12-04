@@ -86,3 +86,69 @@ export const power3ph = {
   electrical: () => ({ sources: [{ id: "", kind: "AC3", volts: 220, phases: { L1: "L1", L2: "L2", L3: "L3" } }] }),
   create: () => ({ update: (_t, inp) => ({ outputs: { on: !inp.tripped } }) }),
 };
+
+// ------------------------------------------------------------------ transformador
+// Transformador de mando monofásico (tablero de lavandería, secadora,
+// quemadores): primario H1-H2 de 220 VAC y secundario X1-X2 aislado de 24 o
+// 110 VAC. El secundario es una fuente propia de la netlist: solo da tensión
+// con el primario energizado (acInput estricto: sin cablear el primario
+// tampoco hay salida) y, si se cortocircuita, su protección dispara y se
+// rearma desde la escena. Como está aislado, unir X1 o X2 a la red no es un
+// cruce de fuentes que el transformador permita: la netlist lo marca.
+const TRAFO_SEC = ["24VAC", "110VAC"];
+
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const transformer = {
+  type: "jwsim/transformer",
+  version: "1.0.0",
+  name: "Transformador de mando",
+  category: "Alimentación",
+  description:
+    "Transformador monofásico de mando: primario H1-H2 de 220 VAC (entre L y N, o entre dos fases de la red trifásica) y secundario X1-X2 aislado de 24 VAC o 110 VAC (parámetro Secundario). Sin tensión en el primario no hay salida. Un cortocircuito en el secundario dispara su protección (se rearma desde la escena). La carcasa lleva borne PE: únala a la barra de tierra. Con 110 VAC alimente bobinas, chisperos y válvulas de 110 VAC; con 24 VAC, los de 24 VAC (una carga de 24 V en 110 V se quema).",
+  parameters: [
+    { id: "secondary", label: "Secundario", type: "enum", options: TRAFO_SEC, default: "24VAC" },
+    { id: "va", label: "Potencia", type: "enum", options: ["50", "100", "250", "500"], default: "100", unit: "VA" },
+  ],
+  terminals: [
+    { id: "H1", label: "H1 (primario 220 VAC)" },
+    { id: "H2", label: "H2 (primario 220 VAC)" },
+    { id: "X1", label: "X1 (secundario)" },
+    { id: "X2", label: "X2 (secundario, común)" },
+    { id: "PE", label: "PE (tierra)" },
+  ],
+  acInput: "pri",
+  acInputRequired: true,
+  electrical: (p) => ({
+    sources: [{ id: "", pos: "X1", neg: "X2", kind: "AC", volts: p.secondary === "110VAC" ? 110 : 24 }],
+    loads: [{ id: "pri", a: "H1", b: "H2", rating: "220VAC" }],
+  }),
+  // Corriente del secundario (cargas aguas abajo de X1): se refleja en el
+  // primario con la relación de tensiones, más la de vacío.
+  currentSensors: () => [{ id: "sec", terminals: ["X1"] }],
+  create: (ctx) => {
+    const sec = ctx.params.secondary === "110VAC" ? 110 : 24;
+    const va = Number(ctx.params.va) || 100;
+    return {
+      update: (_t, inp) => {
+        const pri = !!inp.loads.pri?.on;
+        const on = pri && !inp.tripped;
+        const isec = on ? Number(inp.currents?.sec?.X1) || 0 : 0;
+        const ipri = pri ? Math.round(((isec * sec) / 220 + va * 0.0002) * 1000) / 1000 : 0;
+        return {
+          currents: pri ? { H1: ipri, H2: ipri } : {},
+          outputs: {
+            on,
+            primario: pri,
+            // Con primario y sin salida: la protección del secundario disparó.
+            tripped: pri && !!inp.tripped,
+            vsec: on ? sec : 0,
+            secTxt: `${sec} VAC`,
+            corriente: Math.round(isec * 1000) / 1000,
+            // Carga en % de la potencia nominal (más de 100 %: sobrecargado).
+            carga: Math.round(((isec * sec) / va) * 100),
+          },
+        };
+      },
+    };
+  },
+};

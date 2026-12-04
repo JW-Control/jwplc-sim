@@ -78,7 +78,7 @@ Resume read_resume(const std::string &path) {
   return out;
 }
 
-std::string prepare_restart(jwsim::boards::JwplcBasic &board, std::string &state_dir, bool &temp, uint32_t restarts,
+std::string prepare_restart(jwsim::boards::RunnerBoard &board, std::string &state_dir, bool &temp, uint32_t restarts,
                             const std::vector<uint32_t> &applied) {
   // El nuevo arranque cae en el próximo tick (los ticks de FreeRTOS cuentan
   // desde el arranque). No se modela el tiempo del bootloader, igual que en

@@ -11,6 +11,8 @@
 //   servidor  E/S remotas Modbus TCP en su IP: el PLC es el cliente
 //             (connect a esa IP y puerto); responde con su mapa Modbus
 //             (los mismos modbusRead/Write... de los esclavos RS-485).
+//   kvp       servidor KUKAVARPROXY (robot KUKA, TCP 7000): el PLC lee y
+//             escribe variables de KRL (scene/devices/robot.mjs).
 //   cliente   HMI/SCADA maestro Modbus TCP: se conecta al puerto del PLC
 //             (toma un socket del PLC en LISTEN) y pregunta cada pollMs;
 //             las escrituras salen de sus acciones (inst.netWrites()).
@@ -196,6 +198,7 @@ export class VirtualNet {
   // ---------------------------------------------------------------- servidor
   // Tramas completas del PLC hacia unas E/S remotas: se responden con su mapa.
   #serve(s, c) {
+    if (c.dev.net.protocol === "kvp") return this.#serveKvp(s, c);
     while (c.rx.length >= 8) {
       const len = (c.rx[4] << 8) | c.rx[5];
       if (c.rx.length < 6 + len) return;
@@ -212,6 +215,22 @@ export class VirtualNet {
       const body = r.bytes.slice(1, -2);
       this.#in({ op: "data", s, hex: hex([frame[0], frame[1], 0, 0, ((body.length + 1) >> 8) & 255, (body.length + 1) & 255, unit, ...body]) });
     }
+  }
+
+  // KUKAVARPROXY (robot KUKA): [id 2][largo 2][cuerpo]; el equipo responde
+  // y lo que escribió el PLC cambia el robot: se reevalúa la escena.
+  #serveKvp(s, c) {
+    while (c.rx.length >= 4) {
+      const len = (c.rx[2] << 8) | c.rx[3];
+      if (c.rx.length < 4 + len) return;
+      const frame = c.rx.splice(0, 4 + len);
+      if (!this.#online(c.dev) || !c.dev.inst.kvp) continue;
+      const rep = c.dev.inst.kvp(frame, this.t);
+      this.frames++;
+      this.dirty = true;
+      this.#in({ op: "data", s, hex: hex(rep) });
+    }
+    this.#refresh();
   }
 
   // ---------------------------------------------------------------- cliente

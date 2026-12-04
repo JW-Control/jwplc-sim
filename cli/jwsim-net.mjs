@@ -4,7 +4,7 @@
 // jwsim-net — un PLC simulado con el W5500 conectado a la red del host
 // (gates JWSIM_G4_W5500_MODEL y JWSIM_G4_MODBUS_TCP_HOST).
 //
-//   node cli/jwsim-net.mjs <sketch_dir> [opciones]
+//   node cli/jwsim-net.mjs <sketch_dir | proyecto_openplc> [opciones]
 //     --ip <a.b.c.d>        IP que entrega el DHCP de la red virtual (192.168.250.10)
 //     --listen-host <h>     dónde se publican los puertos de escucha del PLC
 //                           (127.0.0.1; 0.0.0.0 para la LAN)
@@ -25,6 +25,7 @@ import { basename, resolve } from "node:path";
 import { NetBridge } from "../app/lib/net-bridge.mjs";
 import { RunnerProcess } from "../app/lib/sim-port.mjs";
 import { buildSketch } from "./lib/build.mjs";
+import { buildOpenPlcProject, isOpenPlcProject } from "./lib/openplc.mjs";
 
 const args = process.argv.slice(2);
 const hosts = {};
@@ -51,7 +52,10 @@ if (args.length !== 1) {
 }
 
 const dir = resolve(args[0]);
-const { exe } = await buildSketch(dir, { target, log: (m) => console.error(m) });
+// Un proyecto del OpenPLC Editor (project.json) pasa por la cadena del editor
+// fijada en editor.lock: su servidor Modbus TCP queda en la red igual que un sketch.
+const bopts = { target, log: (m) => console.error(m) };
+const { exe } = isOpenPlcProject(dir) ? await buildOpenPlcProject(dir, bopts) : await buildSketch(dir, bopts);
 const proc = new RunnerProcess();
 const bridge = new NetBridge({ plcIp, listenHost, hosts, ...(offset !== undefined ? { listenPort: (p) => p + Number(offset) } : {}) });
 const inputs = [];

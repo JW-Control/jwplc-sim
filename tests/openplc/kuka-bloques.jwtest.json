@@ -1,0 +1,18 @@
+{
+  "$schema": "../../schema/jwsim-test-1.json",
+  "$comment": "Bloques KUKA en C++ para el OpenPLC Editor (KUKA_CONNECT + KUKA_AXIS) contra el KR C4 emulado de la arquitectura 05 (KUKAVARPROXY en 192.168.250.30:7000). El JWPLC tiene IP fija 192.168.250.10. Q0_1 conectado, Q0_4 ejes leídos, Q0_5 robot en HOME (A2 -90, A3 90), Q0_2 falla.",
+  "sketch": "kuka-bloques",
+  "scene": "../../JWPLC_Aprende/extras/arquitecturas/05-celda-robot-kuka/05-celda-robot-kuka.jwsim",
+  "until_ms": 15000,
+  "expect": {
+    "signals": [
+      {
+        "at_ms": 14000,
+        "DO": "0b00110010"
+      }
+    ],
+    "scene": {
+      "faults": []
+    }
+  }
+}

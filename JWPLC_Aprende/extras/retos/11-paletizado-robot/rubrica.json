@@ -1,0 +1,493 @@
+{
+  "$schema": "../../../../schema/jwsim-rubric-1.json",
+  "id": "11-paletizado-robot",
+  "goals": [
+    {
+      "id": "enlinea",
+      "description": "H1 encendido: el JWPLC habla con el KR C4",
+      "when": {
+        "H1.lit": true
+      },
+      "hold_ms": 500
+    },
+    {
+      "id": "marcha",
+      "description": "Pulsa S1: la cinta arranca",
+      "when": {
+        "Q0_0": true
+      },
+      "after": "enlinea",
+      "hold_ms": 300
+    },
+    {
+      "id": "toma",
+      "description": "La cinta se detiene con la caja en la toma (B2)",
+      "when": {
+        "I0_2": true,
+        "Q0_0": false
+      },
+      "after": "marcha",
+      "hold_ms": 300
+    },
+    {
+      "id": "paletiza",
+      "description": "El robot deja la primera caja en el pallet",
+      "when": {
+        "R1.enPallet": [
+          1,
+          6
+        ]
+      },
+      "after": "toma",
+      "hold_ms": 200,
+      "hint": "Con la caja en la toma y el robot libre: JW_PROG = 1 y JW_START = TRUE. Al terminar, baja JW_FIN."
+    },
+    {
+      "id": "lleno",
+      "description": "Pallet lleno: H1 apagado y H2 parpadeando",
+      "when": {
+        "R1.falla": 2,
+        "H1.lit": false
+      },
+      "after": "paletiza",
+      "hold_ms": 1000
+    },
+    {
+      "id": "sigue",
+      "description": "Pulsa «Cambiar pallet» en R1 y luego S1: la celda sigue",
+      "when": {
+        "R1.falla": 0,
+        "R1.enPallet": [
+          1,
+          5
+        ],
+        "H1.lit": true
+      },
+      "after": "lleno",
+      "hold_ms": 500,
+      "hint": "S1 con una falla escribe JW_ACUSAR = TRUE y vuelve a pedir el programa."
+    }
+  ],
+  "cases": [
+    {
+      "name": "Ciclo: de la cinta al pallet",
+      "until_ms": 45000,
+      "actions": [
+        {
+          "at_ms": 11000,
+          "device": "S1",
+          "action": "press",
+          "value": true
+        },
+        {
+          "at_ms": 11100,
+          "device": "S1",
+          "action": "press",
+          "value": false
+        }
+      ],
+      "checks": [
+        {
+          "description": "H1 encendido: el JWPLC habla con el KR C4 (requisito)",
+          "points": 2,
+          "prerequisite": true,
+          "from_ms": 0,
+          "to_ms": 11000,
+          "eventually": {
+            "H1.lit": true
+          }
+        },
+        {
+          "description": "Antes de S1 la cinta no se mueve",
+          "points": 1,
+          "from_ms": 0,
+          "to_ms": 10990,
+          "always": {
+            "Q0_0": false
+          }
+        },
+        {
+          "description": "S1 arranca la cinta",
+          "points": 2,
+          "from_ms": 11000,
+          "to_ms": 11600,
+          "eventually": {
+            "Q0_0": true
+          }
+        },
+        {
+          "description": "La cinta se detiene cuando B2 ve la caja en la toma",
+          "points": 3,
+          "from_ms": 11000,
+          "to_ms": 45000,
+          "responds": {
+            "when": {
+              "I0_2": true
+            },
+            "expect": {
+              "Q0_0": false
+            }
+          },
+          "within_ms": 100
+        },
+        {
+          "description": "La cinta no se mueve mientras la pinza está en la toma (JW_TOMA_LIBRE)",
+          "points": 3,
+          "from_ms": 11000,
+          "to_ms": 45000,
+          "never": {
+            "Q0_0": true,
+            "R1.tomaLibre": false
+          }
+        },
+        {
+          "description": "El robot toma la primera caja de la cinta",
+          "points": 3,
+          "from_ms": 11000,
+          "to_ms": 30000,
+          "eventually": {
+            "R1.tomadas": [
+              1,
+              100
+            ]
+          }
+        },
+        {
+          "description": "Paletiza las cajas una tras otra (3 o más)",
+          "points": 3,
+          "from_ms": 11000,
+          "to_ms": 45000,
+          "eventually": {
+            "R1.enPallet": [
+              3,
+              6
+            ]
+          }
+        },
+        {
+          "description": "Sin fallas del robot en el ciclo normal",
+          "points": 2,
+          "from_ms": 0,
+          "to_ms": 45000,
+          "never": {
+            "R1.falla": [
+              1,
+              99
+            ]
+          }
+        },
+        {
+          "description": "Sin fallas eléctricas",
+          "points": 1,
+          "from_ms": 0,
+          "to_ms": 45000,
+          "no_faults": true
+        }
+      ]
+    },
+    {
+      "name": "Paro con S2 y nueva marcha",
+      "until_ms": 75000,
+      "actions": [
+        {
+          "at_ms": 11000,
+          "device": "S1",
+          "action": "press",
+          "value": true
+        },
+        {
+          "at_ms": 11100,
+          "device": "S1",
+          "action": "press",
+          "value": false
+        },
+        {
+          "at_ms": 30000,
+          "device": "S2",
+          "action": "press",
+          "value": true
+        },
+        {
+          "at_ms": 30100,
+          "device": "S2",
+          "action": "press",
+          "value": false
+        },
+        {
+          "at_ms": 46000,
+          "device": "S1",
+          "action": "press",
+          "value": true
+        },
+        {
+          "at_ms": 46100,
+          "device": "S1",
+          "action": "press",
+          "value": false
+        }
+      ],
+      "checks": [
+        {
+          "description": "Antes del paro el ciclo corre: el robot toma una caja (requisito)",
+          "points": 2,
+          "prerequisite": true,
+          "from_ms": 11000,
+          "to_ms": 30000,
+          "eventually": {
+            "R1.tomadas": [
+              1,
+              100
+            ]
+          }
+        },
+        {
+          "description": "Con S2 la cinta queda parada",
+          "points": 3,
+          "from_ms": 30300,
+          "to_ms": 45900,
+          "always": {
+            "Q0_0": false
+          }
+        },
+        {
+          "description": "El robot termina la caja que lleva y queda en reposo",
+          "points": 2,
+          "from_ms": 30000,
+          "to_ms": 45900,
+          "eventually": {
+            "R1.ocupado": false,
+            "R1.enReposo": true
+          },
+          "for_ms": 2000
+        },
+        {
+          "description": "S1 vuelve a arrancar y el robot sigue paletizando",
+          "points": 2,
+          "from_ms": 46000,
+          "to_ms": 75000,
+          "eventually": {
+            "R1.enPallet": [
+              4,
+              6
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Pallet lleno, cambio de pallet y acuse",
+      "until_ms": 105000,
+      "actions": [
+        {
+          "at_ms": 11000,
+          "device": "S1",
+          "action": "press",
+          "value": true
+        },
+        {
+          "at_ms": 11100,
+          "device": "S1",
+          "action": "press",
+          "value": false
+        },
+        {
+          "at_ms": 90000,
+          "device": "R1",
+          "action": "pallet",
+          "value": true
+        },
+        {
+          "at_ms": 90100,
+          "device": "R1",
+          "action": "pallet",
+          "value": false
+        },
+        {
+          "at_ms": 91000,
+          "device": "S1",
+          "action": "press",
+          "value": true
+        },
+        {
+          "at_ms": 91100,
+          "device": "S1",
+          "action": "press",
+          "value": false
+        }
+      ],
+      "checks": [
+        {
+          "description": "Con el pallet lleno H1 se apaga",
+          "points": 2,
+          "prerequisite": true,
+          "from_ms": 60000,
+          "to_ms": 89000,
+          "eventually": {
+            "R1.falla": 2,
+            "H1.lit": false
+          },
+          "for_ms": 1000
+        },
+        {
+          "description": "H2 parpadea mientras dura la falla",
+          "points": 3,
+          "from_ms": 75000,
+          "to_ms": 89900,
+          "period": "H2.lit",
+          "on_ms": [
+            300,
+            500
+          ],
+          "off_ms": [
+            300,
+            500
+          ],
+          "cycles": 3
+        },
+        {
+          "description": "Avisa FALLA 2 por el monitor serie",
+          "points": 1,
+          "from_ms": 55000,
+          "to_ms": 89900,
+          "console": "FALLA 2"
+        },
+        {
+          "description": "Tras cambiar el pallet, S1 acusa y el robot deja otra caja",
+          "points": 3,
+          "from_ms": 91000,
+          "to_ms": 105000,
+          "eventually": {
+            "R1.falla": 0,
+            "R1.enPallet": 1
+          }
+        },
+        {
+          "description": "Acusada la falla: H1 encendido y H2 apagado",
+          "points": 1,
+          "from_ms": 91000,
+          "to_ms": 105000,
+          "eventually": {
+            "H1.lit": true,
+            "H2.lit": false
+          },
+          "for_ms": 1500
+        }
+      ]
+    },
+    {
+      "name": "Paro de emergencia del smartPAD",
+      "until_ms": 38000,
+      "actions": [
+        {
+          "at_ms": 11000,
+          "device": "S1",
+          "action": "press",
+          "value": true
+        },
+        {
+          "at_ms": 11100,
+          "device": "S1",
+          "action": "press",
+          "value": false
+        },
+        {
+          "at_ms": 28300,
+          "device": "R1",
+          "action": "emergencia",
+          "value": true
+        }
+      ],
+      "checks": [
+        {
+          "description": "Antes de la emergencia el ciclo corre: el robot toma una caja (requisito)",
+          "points": 2,
+          "prerequisite": true,
+          "from_ms": 11000,
+          "to_ms": 28000,
+          "eventually": {
+            "R1.tomadas": [
+              1,
+              100
+            ]
+          }
+        },
+        {
+          "description": "Con la falla del robot la cinta se detiene",
+          "points": 3,
+          "from_ms": 28900,
+          "to_ms": 38000,
+          "always": {
+            "Q0_0": false
+          }
+        },
+        {
+          "description": "H2 parpadea",
+          "points": 2,
+          "from_ms": 29000,
+          "to_ms": 38000,
+          "period": "H2.lit",
+          "on_ms": [
+            300,
+            500
+          ],
+          "off_ms": [
+            300,
+            500
+          ],
+          "cycles": 3
+        },
+        {
+          "description": "Avisa FALLA 4 por el monitor serie",
+          "points": 1,
+          "from_ms": 28300,
+          "to_ms": 38000,
+          "console": "FALLA 4"
+        }
+      ]
+    }
+  ],
+  "goal_runs": [
+    {
+      "name": "Pallet lleno y cambio de pallet",
+      "until_ms": 100000,
+      "actions": [
+        {
+          "at_ms": 11000,
+          "device": "S1",
+          "action": "press",
+          "value": true
+        },
+        {
+          "at_ms": 11100,
+          "device": "S1",
+          "action": "press",
+          "value": false
+        },
+        {
+          "at_ms": 80000,
+          "device": "R1",
+          "action": "pallet",
+          "value": true
+        },
+        {
+          "at_ms": 80100,
+          "device": "R1",
+          "action": "pallet",
+          "value": false
+        },
+        {
+          "at_ms": 81000,
+          "device": "S1",
+          "action": "press",
+          "value": true
+        },
+        {
+          "at_ms": 81100,
+          "device": "S1",
+          "action": "press",
+          "value": false
+        }
+      ]
+    }
+  ]
+}

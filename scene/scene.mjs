@@ -535,6 +535,13 @@ export class Scene {
   /** Evalúa la escena en t hasta el punto fijo. */
   evaluate(t) {
     this.t = t;
+    // Fusibles: «Reponer» (flanco) los vuelve a cerrar.
+    for (const dev of this.devices.values()) {
+      if (!dev.def.fuse) continue;
+      const r = !!dev.actions?.reponer;
+      if (r && !dev.reponerSeen) dev.blown = false;
+      dev.reponerSeen = r;
+    }
     let sol;
     for (let iter = 0; ; iter++) {
       if (iter >= MAX_ITER) {
@@ -544,6 +551,15 @@ export class Scene {
       const off = this.#mainSwitches();
       const net = this.#netlist();
       sol = solve(net, new Set([...this.tripped, ...off]));
+      // Un corto que se va al abrir un fusible lo funde a él (no dispara la fuente).
+      const fused = this.#fuseFor(sol, off);
+      if (fused) {
+        const f0 = sol.faults.find((f) => f.type === "short" || f.type === "cross");
+        fused.blown = true;
+        fused.step = { ...fused.step, contacts: { ...(fused.step.contacts ?? {}), "1-2": false }, outputs: { ...(fused.step.outputs ?? {}), blown: true } };
+        this.#log({ t, kind: "fault", type: "fuse", device: fused.id, message: `Fusible ${fused.id} fundido por cortocircuito. ${f0?.message ?? ""}`.trim() });
+        continue;
+      }
       const earth = this.#insulationFaults().length ? this.#leaks(sol, net) : { leaks: new Map(), warns: [] };
       sol.warnings.push(...earth.warns);
       for (const f of sol.faults) {
@@ -560,7 +576,9 @@ export class Scene {
         const inId = dev.def.acInput;
         if (!inId) continue;
         const load = (dev.el.loads ?? []).find((l) => l.id === inId);
-        const ok = !load || ![load.a, load.b].some((x) => dev.wired.has(x)) || !!sol.loads.get(`${dev.id}.${inId}`)?.on;
+        // acInputRequired (transformador): sin cablear la entrada tampoco hay salida.
+        const loose = !dev.def.acInputRequired && ![load?.a, load?.b].some((x) => dev.wired.has(x));
+        const ok = !load || loose || !!sol.loads.get(`${dev.id}.${inId}`)?.on;
         if (ok !== (dev.acInputOk ?? true)) {
           dev.acInputOk = ok;
           changed = true;
@@ -626,7 +644,9 @@ export class Scene {
         for (const s of dev.def.signals?.in ?? []) signals[s] = this.signals[s] ? 1 : 0;
         const tripped = this.#sourcesOf(dev).some((id) => this.tripped.has(id) || this.switchedOff.has(id));
         const leak = earth.leaks.get(dev.id) ?? 0;
-        const step = dev.inst.update(t, { loads, phases, links, values, actions, signals, wired: dev.wired, tripped, currents, leak }) ?? {};
+        // earthInput (chispero): ¿su borne PE llega a la barra de tierra?
+        const earthed = dev.def.earthInput ? this.#earthed(dev) : undefined;
+        const step = dev.inst.update(t, { loads, phases, links, values, actions, signals, wired: dev.wired, tripped, currents, leak, earthed, blown: !!dev.blown }) ?? {};
         // Soldado (relé, contactor): los contactos se pegan en la primera
         // vez que cierra y ya no abren aunque la bobina caiga.
         const welded = this.injected.get(`welded:${dev.id}`);
@@ -1062,13 +1082,33 @@ export class Scene {
     return off;
   }
 
-  /** Rearma las fuentes disparadas y repone las cargas quemadas. */
+  /**
+   * Fusible que corta el cortocircuito (o el cruce) de `sol`: el primero
+   * intacto y cerrado tal que, abierto, el corto desaparece. null si no hay.
+   */
+  #fuseFor(sol, off) {
+    const bad = (s) => s.faults.filter((f) => f.type === "short" || f.type === "cross").length;
+    const n0 = bad(sol);
+    if (!n0) return null;
+    for (const dev of this.devices.values()) {
+      if (!dev.def.fuse || dev.blown || !dev.step.contacts?.["1-2"]) continue;
+      const saved = dev.step;
+      dev.step = { ...saved, contacts: { ...saved.contacts, "1-2": false } };
+      const n1 = bad(solve(this.#netlist(), new Set([...this.tripped, ...off])));
+      dev.step = saved;
+      if (n1 < n0) return dev;
+    }
+    return null;
+  }
+
+  /** Rearma las fuentes disparadas, repone las cargas quemadas y los fusibles. */
   rearm(t) {
     if (t < this.t) t = this.t;  // nunca hacia atrás
     this.advanceTo(t);
     this.tripped = new Set();
     this.damaged = new Set();
     for (const dev of this.devices.values()) if (dev.def.mainSwitch) dev.mainOn = true;
+    for (const dev of this.devices.values()) if (dev.def.fuse) dev.blown = false;
     this.#log({ t, kind: "rearm" });
     this.evaluate(t);
   }
