@@ -10,7 +10,7 @@
 //   - cambios en las librerías que arrastra el autoload (sketch vacío) y en la
 //     lista de librerías del package, contra lo registrado en
 //     sim/package-parity.json.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
 import { buildSketch, ROOT } from "./build.mjs";
@@ -45,7 +45,10 @@ export async function checkParity(pkg, { target = "native", log = () => {}, upda
   const files = coreSources(join(tree, "cores", "jwcontrol"));
   const classified = [...manifest.compile, ...Object.keys(manifest.replaced), ...Object.keys(manifest.excluded)];
   const unclassified = files.filter((f) => !classified.includes(f));
-  const vanished = classified.filter((f) => !files.includes(f));
+  // Las fuentes solo de cores/esp32 (placa «ESP32 Board») también cuentan como existentes.
+  const espCore = join(tree, "cores", "esp32");
+  const espFiles = existsSync(espCore) ? coreSources(espCore) : [];
+  const vanished = classified.filter((f) => !files.includes(f) && !espFiles.includes(f));
   unclassified.forEach((f) => differences.push(`core: fuente sin clasificar en sim/core-manifest.json: ${f}`));
   vanished.forEach((f) => differences.push(`core: clasificada en sim/core-manifest.json pero ya no existe: ${f}`));
 
