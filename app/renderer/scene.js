@@ -1898,7 +1898,7 @@
   }
 
   function nextId(type) {
-    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "pushbutton-latch": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", buzzer: "HA", relay: "K", "relay-4": "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", ssr: "K", breaker: "Q", rcd: "Q", "earth-bar": "XE", transformer: "TR", igniter: "EI", "kuka-kr60": "R", feedthrough: "X", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD" }[type.split("/")[1]] ?? "D";
+    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "pushbutton-latch": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", fuse: "F", buzzer: "HA", relay: "K", "relay-4": "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", ssr: "K", breaker: "Q", rcd: "Q", "earth-bar": "XE", transformer: "TR", igniter: "EI", "kuka-kr60": "R", feedthrough: "X", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD" }[type.split("/")[1]] ?? "D";
     for (let n = 1; ; n++) if (!devById(`${prefix}${n}`)) return `${prefix}${n}`;
   }
 
@@ -3852,6 +3852,36 @@
       for (const k of kitL?.devices ?? []) {
         const d = devById(k.id);
         if (d?.type === "jwsim/relay" && k.type === "jwsim/relay-4") d.type = k.type;
+      }
+      // Cables que el banco ya no trae de fábrica (los cablea el alumno): solo
+      // si están todos (un proyecto guardado antes del cambio); así no se
+      // tocan los que el alumno tendió igual a uno de ellos.
+      const sig = (w) => `${w.from}|${w.to}|${w.color}`;
+      const retired = new Set((kitL?.retiredWiring ?? []).map(sig));
+      const has = new Set(S.spec.wiring.filter((w) => !w.lab).map(sig));
+      if (retired.size && [...retired].every((k) => has.has(k))) S.spec.wiring = S.spec.wiring.filter((w) => w.lab || !retired.has(sig(w)));
+      // Fusibles (2026-12-04): un proyecto sin ellos los recibe con sus cables
+      // de fábrica, y lo que iba a la barra +24 V pasa a la salida de F1.
+      const fm = kitL?.fuseMigration;
+      if (fm && !devById(fm.marker)) {
+        const pair = (w) => [w.from, w.to].sort().join("|");
+        let cx = 0;
+        for (const d of S.spec.devices) if (!isBlockMember(d.id)) cx = Math.max(cx, (d.x ?? 0) + symbolFor(d).w);
+        cx = snap(cx + 120);
+        for (const k of kitL.devices) {
+          if (devById(k.id)) continue;
+          S.spec.devices.push({ id: k.id, type: k.type, ...(k.params ? { params: structuredClone(k.params) } : {}), x: cx, y: 0 });
+          cx = snap(cx + symbolFor({ type: k.type, params: k.params ?? {} }).w + 80);
+        }
+        const drop = new Set(fm.drop.map(pair));
+        const factory = new Set(kitL.wiring.map(pair));
+        S.spec.wiring = S.spec.wiring.filter((w) => !drop.has(pair(w)));
+        for (const w of S.spec.wiring) {
+          if (factory.has(pair(w))) continue;
+          for (const k of ["from", "to"]) if (fm.ends[w[k]]) w[k] = fm.ends[w[k]];
+        }
+        const now = new Set(S.spec.wiring.map(pair));
+        for (const w of kitL.wiring) if (!now.has(pair(w))) S.spec.wiring.push({ ...w });
       }
       S.snap = null;
       S.sel = null;

@@ -48,6 +48,7 @@ export const PREFIX_BY_TYPE = {
   "pressure-switch": "BP",
   thermostat: "BT",
   lamp: "H",
+  fuse: "F",
   "stack-light": "H",
   buzzer: "HA",
   relay: "K",

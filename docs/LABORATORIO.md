@@ -234,3 +234,51 @@ del tablero; sus cables a los equipos de la placa van por dentro.
   X1/X2 al costado. Verificado: relé de 4 contactos (31-34 y 41-42),
   secuencia Ladder y paro, resaltado de la barra +24 V. E2E banco-3d y
   3d-armar PASS; el proyecto 02 valida.
+- 2026-12-04 (7): cableado en «Caminar». Con el mouse capturado, la mira
+  ilumina el borne o el cable que tiene delante y la etiqueta dice qué hará
+  el clic («Clic: cable banana desde…», «… → K1.A1»); el clic tiende el
+  cable como fuera de Caminar. Sin captura, un clic sobre un borne o un cable
+  cablea en vez de capturar el mouse. Con un cable en curso, Esc lo suelta
+  sin salir de Caminar. Ayudante de pruebas `walk.__mirarBorne(key)`;
+  `walk.put` y `__paso` sirven también fuera del edificio. Verificado: dos
+  cables sin captura y dos con captura. E2E 3d-caminar, banco-3d y
+  3d-armar PASS.
+- 2026-12-04 (8): barras de 24 VDC con los bornes más espaciados (paso
+  de 4,6 a 7 cm, ocupan el ancho libre hasta los bornes del piloto); las
+  filas siguen a 0,15 y 0,06 m. Piloto H1 ×1,5 (un cuarto valor en `controls` escala el mando)
+  y sus bornes X1/X2 en la columna de los bornes de la botonera, a la altura
+  del piloto. E2E banco-3d PASS.
+- 2026-12-04 (9): contador de FPS en la Planta 3D (abajo a la derecha,
+  texto de 10 px semitransparente, sin clics); usa los cuadros del último
+  segundo que ya medía la vista (`V.frames`) y se refresca cada 0,5 s.
+- 2026-12-04 (10): las dos filas de cada cilindro ya no son copias en
+  paralelo: arriba el + (rojo) y abajo el − (negro) de cada elemento
+  (bobina A+: A+1/A+2, A-: A-1/A-2; final a0/a1: 13/14). Rótulos iguales;
+  la corriente va de arriba hacia abajo. Un cable guardado con `lab` a la
+  fila 2 cae en el borne único (kOf). Resaltado de los bornes unidos más
+  tenue (cuerpo 0x5c8e98, aro al 20 %). Verificado: secuencia Ladder,
+  paro, piloto; E2E banco-3d y 3d-caminar PASS.
+- 2026-12-04 (11): pedido del jefe: el banco ya no trae de fábrica los
+  cables de sensores y alimentación de los cilindros (− de cada bobina a
+  0 V y + de cada final a +24 V); los cablea el alumno desde las barras.
+  Se mantienen L1 → Q1 → PS1 y la alimentación del módulo PLC. Un proyecto
+  guardado con los 16 cables viejos completos los pierde al abrirse
+  (`retiredWiring` del kit); si están solo algunos, no se toca nada.
+  Proyecto 02 y GUIA.md al día. Verificado: secuencia Ladder con el
+  cableado del alumno, paro, piloto y migración; E2E banco-3d y 3d-armar
+  PASS.
+- 2026-12-04 (12): fusibles y aviso de cortocircuito. Equipo nuevo
+  `jwsim/fuse` (scene/devices/panel.mjs): la escena (scene.mjs,
+  `#fuseFor`) funde el primer fusible intacto cuyo abrir hace desaparecer
+  el corto o el cruce, y así la fuente no dispara; se repone con la acción
+  «Reponer» (clic en él) o con Rearmar. Banco 02: F1 (4 A) entre PS1 y la
+  barra +24 V (los bornes de la barra son F1.2) y F2 (2 A) para el módulo
+  PLC (F2.2 → plc.24VDC); en 3D, portafusibles arriba a la izquierda con
+  ventana verde/roja. Aviso rojo en la Planta 3D con cada falla nueva
+  durante la simulación (`.view3d-fault`, 9 s). Un proyecto sin F1 recibe
+  F1/F2 y sus cables, y lo que iba a PS1.+V1 pasa a F1.2
+  (`fuseMigration`). Verificado: corto en la barra → F1 fundido, F2 y PLC
+  en servicio, fuente sin disparar, aviso; tras corregir y ejecutar, F1
+  sano; Ladder completo; migración del proyecto del último commit.
+  Pruebas nuevas scene/tests/fuse.test.mjs; E2E banco-3d, 3d-armar y
+  3d-caminar PASS.

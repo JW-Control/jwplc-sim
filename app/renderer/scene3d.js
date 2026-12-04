@@ -1670,7 +1670,7 @@ function setupPicking(canvas) {
   const jackHiMat = new THREE.MeshBasicMaterial({ color: 0x00d9ff });
   const cordHiMat = new THREE.MeshBasicMaterial({ color: 0x00d9ff });
   // Bornes unidos por dentro con el elegido: mismo tono, más tenue.
-  const jackLinkMat = new THREE.MeshBasicMaterial({ color: 0x7fd9e8 });
+  const jackLinkMat = new THREE.MeshBasicMaterial({ color: 0x5c8e98 });
   /**
    * Puntas unidas por dentro con un borne: las otras filas del mismo punto
    * (filas en paralelo, barras de 24 V) y lo cableado de fábrica (p. ej. la
@@ -2009,8 +2009,9 @@ function setupPicking(canvas) {
     V.lastPtr = { clientX: e.clientX, clientY: e.clientY };
     // Laboratorio: ayuda sobre bornes y cables banana.
     // En Caminar con el mouse capturado, la mira la resuelve scene3d-caminar.js.
-    const jh = (!V.walking || !document.pointerLockElement) && !V.diagOn ? jackHit(e) : null;
-    if ((jh?.key ?? null) !== V.lab.hover) {
+    const walkLock = V.walking && !!document.pointerLockElement;
+    const jh = !walkLock && !V.diagOn ? jackHit(e) : null;
+    if (!walkLock && (jh?.key ?? null) !== V.lab.hover) {
       V.lab.hover = jh?.key ?? null;
       paintLab();
     }
@@ -4994,7 +4995,7 @@ const JACK_HIT_MAT = new THREE.MeshBasicMaterial({ visible: false });
 const JACK_HALO = {
   hover: new THREE.MeshBasicMaterial({ color: 0xff5a1f, depthTest: false, transparent: true, opacity: 0.95 }),
   from: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.95 }),
-  link: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.4 }),
+  link: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.2 }),
 };
 function buildPanel(spec, { bench = false, kit = null } = {}) {
   const g = new THREE.Group();
@@ -5405,6 +5406,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // Cada mando es un grupo (se arrastra entero en «Armar el tablero»).
     const dg = new THREE.Group();
     dg.position.set(cx, cy, cz);
+    // Laboratorio: un cuarto valor agranda el mando (p. ej. el piloto del banco).
+    const cs = Array.isArray(dxy) ? Number(dxy[3]) || 1 : 1;
+    if (cs !== 1) dg.scale.setScalar(cs);
     if (!bench) {
       dg.userData.doorDev = d.id;
       dg.userData.panelSize = [0.075, 0.075];
@@ -5706,6 +5710,29 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       lid.position.set(b.x, b.y, b.d - 0.002);
       hinge.add(shellB, lid);
     }
+  }
+  // Fusibles del banco: portafusible de riel con su tapa (clic: reponer) y una
+  // ventana que se pone roja cuando el fusible se funde.
+  const fuses = [];
+  for (const f of kit?.fuses ?? []) {
+    const fg = new THREE.Group();
+    fg.position.set(f.x, f.y, 0);
+    fg.userData.focusId = f.id;
+    const baseF = box(0.036, 0.1, 0.034, mat(0x2b2f35, { roughness: 0.6 }));
+    baseF.position.set(0, 0, 0.017);
+    const cap = box(0.028, 0.056, 0.012, mat(0x5b6168, { roughness: 0.5 }));
+    cap.position.set(0, -0.012, 0.04);
+    const win = box(0.016, 0.016, 0.004, new THREE.MeshStandardMaterial({ color: 0x2fae4f, emissive: 0x0f5a24, roughness: 0.3 }));
+    win.position.set(0, 0.03, 0.0355);
+    const tag = plate(0.05, 0.026, f.label, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 90px sans-serif", px: 256 });
+    tag.position.set(0, 0.07, 0.003);
+    const sub = plate(0.1, 0.018, f.sub ?? "", { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 52px sans-serif", px: 512 });
+    sub.position.set(0, -0.066, 0.003);
+    fg.add(baseF, cap, win, tag, sub);
+    hinge.add(fg);
+    hits.push({ mesh: cap, id: f.id });
+    hits.push({ mesh: baseF, id: f.id });
+    fuses.push({ id: f.id, win, blown: null });
   }
   // Laboratorio electroneumático: bajo cada cilindro su 5/2 biestable con las
   // dos bobinas y las mangueras a las tapas; arriba, la letra del cilindro.
@@ -6141,7 +6168,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     hinge.add(cg);
     return { group: cg, meshes: [tube], plugs, from: w.from, to: w.to, mat: m };
   }
-  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
+  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, fuses, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
 }
 
 // Electrobomba y válvulas de la sala de bombas. Eje de la bomba a lo largo de z
@@ -7349,6 +7376,39 @@ function folioFrame() {
   fa.set(V.folioLift);
 }
 
+/**
+ * Aviso de falla en la Planta 3D (cortocircuito, fusible fundido, cruce…):
+ * cada falla nueva de la simulación aparece arriba, en rojo, unos segundos.
+ */
+function faultAlert() {
+  // Solo con la simulación en marcha (una vista previa detenida no avisa).
+  if (!window.JwsimScene?.running?.()) {
+    V.faultSeen = 0;
+    return;
+  }
+  const fs = V.snap?.faults ?? [];
+  if (fs.length < (V.faultSeen ?? 0)) V.faultSeen = 0; // simulación nueva o rearme
+  if (fs.length === (V.faultSeen ?? 0)) return;
+  const fresh = fs.slice(V.faultSeen ?? 0);
+  V.faultSeen = fs.length;
+  if (!V.faultEl) {
+    V.faultEl = document.createElement("div");
+    V.faultEl.className = "view3d-fault";
+    V.faultEl.setAttribute("role", "alert");
+    document.getElementById("view3d")?.append(V.faultEl);
+  }
+  const f = fresh.find((x) => x.type === "fuse") ?? fresh[0];
+  const fix = f.type === "fuse"
+    ? "Detenga la simulación, corrija el cableado y vuelva a ejecutar (el fusible se repone con clic en él o con Rearmar)."
+    : "Detenga la simulación, corrija el cableado y vuelva a ejecutar (o use Rearmar).";
+  // Sin la lista de bornes unidos (queda en el panel de fallas del esquema).
+  V.faultEl.textContent = `⚠ ${String(f.message).replace(/\s*\([^()]*\)\s*$/, "")}. ${fix}`.replace(/\.\./g, ".");
+  V.faultEl.hidden = false;
+  clearTimeout(V.faultT);
+  V.faultT = setTimeout(() => V.faultEl && (V.faultEl.hidden = true), 9000);
+  window.JwsimSound?.click?.("contactor", false);
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   if (!V.visible) {
@@ -7357,8 +7417,20 @@ function frame(now) {
   }
   doorFrame();
   folioFrame();
+  faultAlert();
   V.frames.push(now);
   while (V.frames.length && now - V.frames[0] > 1000) V.frames.shift();
+  // Contador de cuadros por segundo: discreto, abajo a la derecha (cada 0,5 s).
+  if (now - (V.fpsAt ?? 0) > 500) {
+    V.fpsAt = now;
+    if (!V.fpsEl) {
+      V.fpsEl = document.createElement("div");
+      V.fpsEl.className = "view3d-fps";
+      V.fpsEl.setAttribute("aria-hidden", "true");
+      document.getElementById("view3d")?.append(V.fpsEl);
+    }
+    V.fpsEl.textContent = `${V.frames.length} FPS`;
+  }
   checkQuality(now);
   const running = !!window.JwsimScene?.isRunning?.();
   // Tiempo simulado desde la última instantánea (extrapolación).
@@ -7505,6 +7577,13 @@ function frame(now) {
       l.lens.material.color.setHex(lit ? l.hex : (l.off ?? dimHex(l.hex)));
     }
     for (const k of V.panel.mods ?? []) k.update(outOf(k.id));
+    for (const f of V.panel.fuses ?? []) {
+      const b = !!outOf(f.id).blown;
+      if (f.blown === b) continue;
+      f.blown = b;
+      f.win.material.color.setHex(b ? 0xd8282d : 0x2fae4f);
+      f.win.material.emissive.setHex(b ? 0x7a0d10 : 0x0f5a24);
+    }
     for (const k of V.panel.contactors ?? []) {
       const on = !!outOf(k.id).closed;
       if (k.on === on) continue;

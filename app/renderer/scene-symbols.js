@@ -41,6 +41,7 @@
     "sensor-photoelectric": [100, 100, ["BN", "BU"], ["BK"]],
     "sensor-cylinder": [100, 100, ["BN", "BU"], ["BK"]],
     lamp: [60, 100, ["X1"], ["X2"]],
+    fuse: [60, 100, ["1"], ["2"]],
     buzzer: [60, 100, ["+"], ["-"]],
     relay: [120, 140, ["A1", "11", "21"], ["A2", "12", "14", "22", "24"]],
     "relay-4": [200, 140, ["A1", "11", "21", "31", "41"], ["A2", "12", "14", "22", "24", "32", "34", "42", "44"]],
@@ -490,6 +491,23 @@
           `<g class="act" data-action="target" data-kind="toggle"><rect x="${w - 22}" y="${y + 14}" width="18" height="14" rx="2" fill="${det ? "#c9ced5" : "#3a3f46"}" stroke="#8a9099"/>` +
           `<text class="sym-tag light" x="${w - 13}" y="${y + 24}">${det ? "◼" : "□"}</text></g>` +
           `<text class="sym-tag light" x="${cx - 26}" y="${y + 24}">${p.cylinder ? `${esc(p.cylinder)}${end === "extendido" ? "+" : "−"}` : "?"}</text>`
+        );
+      }
+      case "fuse": {
+        // Portafusible: fusible de vidrio con su filamento; fundido, el
+        // filamento cortado y la ventana roja. Clic en el fusible: reponer.
+        const blown = !!o.blown;
+        return (
+          module(w, h) + terminals(type, lay) +
+          `<g class="act" data-action="reponer" data-kind="momentary">` +
+          `<rect x="${cx - 10}" y="${cy - 22}" width="20" height="44" rx="4" fill="${blown ? "#f3c2c2" : "#e8f1f6"}" stroke="${ink}"/>` +
+          `<rect x="${cx - 10}" y="${cy - 22}" width="20" height="7" fill="#aeb4bc" stroke="${ink}"/>` +
+          `<rect x="${cx - 10}" y="${cy + 15}" width="20" height="7" fill="#aeb4bc" stroke="${ink}"/>` +
+          (blown
+            ? `<path d="M${cx} ${cy - 15} v10 M${cx} ${cy + 5} v10" stroke="${ink}" stroke-width="1.5"/><path d="M${cx - 6} ${cy - 4} l12 8 M${cx + 6} ${cy - 4} l-12 8" stroke="#d8282d" stroke-width="2.2"/>`
+            : `<path d="M${cx} ${cy - 15} v30" stroke="${ink}" stroke-width="1.5"/>`) +
+          `</g>` +
+          `<text class="sym-tag" x="${cx}" y="${h - 30}">${blown ? "FUNDIDO" : esc(o.rating ?? `${p.In} A`)}</text>` + dmg
         );
       }
       case "lamp": {

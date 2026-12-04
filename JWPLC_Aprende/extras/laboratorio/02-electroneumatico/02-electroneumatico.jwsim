@@ -46,6 +46,24 @@
         "y": 0
       },
       {
+        "id": "F1",
+        "type": "jwsim/fuse",
+        "params": {
+          "In": "4"
+        },
+        "x": 440,
+        "y": 400
+      },
+      {
+        "id": "F2",
+        "type": "jwsim/fuse",
+        "params": {
+          "In": "2"
+        },
+        "x": 440,
+        "y": 540
+      },
+      {
         "id": "plc",
         "type": "jwsim/jwplc-basic",
         "x": 680,
@@ -320,6 +338,16 @@
       },
       {
         "from": "PS1.+V1",
+        "to": "F1.1",
+        "color": "rojo"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "F2.1",
+        "color": "rojo"
+      },
+      {
+        "from": "F2.2",
         "to": "plc.24VDC",
         "color": "rojo"
       },
@@ -332,86 +360,6 @@
         "from": "PS1.-V1",
         "to": "plc.M1",
         "color": "azul"
-      },
-      {
-        "from": "Y1.A+2",
-        "to": "PS1.-V1",
-        "color": "azul"
-      },
-      {
-        "from": "Y1.A-2",
-        "to": "PS1.-V1",
-        "color": "azul"
-      },
-      {
-        "from": "PS1.+V1",
-        "to": "A0.13",
-        "color": "rojo"
-      },
-      {
-        "from": "PS1.+V1",
-        "to": "A1.13",
-        "color": "rojo"
-      },
-      {
-        "from": "Y2.A+2",
-        "to": "PS1.-V1",
-        "color": "azul"
-      },
-      {
-        "from": "Y2.A-2",
-        "to": "PS1.-V1",
-        "color": "azul"
-      },
-      {
-        "from": "PS1.+V1",
-        "to": "B0.13",
-        "color": "rojo"
-      },
-      {
-        "from": "PS1.+V1",
-        "to": "B1.13",
-        "color": "rojo"
-      },
-      {
-        "from": "Y3.A+2",
-        "to": "PS1.-V1",
-        "color": "azul"
-      },
-      {
-        "from": "Y3.A-2",
-        "to": "PS1.-V1",
-        "color": "azul"
-      },
-      {
-        "from": "PS1.+V1",
-        "to": "C0.13",
-        "color": "rojo"
-      },
-      {
-        "from": "PS1.+V1",
-        "to": "C1.13",
-        "color": "rojo"
-      },
-      {
-        "from": "Y4.A+2",
-        "to": "PS1.-V1",
-        "color": "azul"
-      },
-      {
-        "from": "Y4.A-2",
-        "to": "PS1.-V1",
-        "color": "azul"
-      },
-      {
-        "from": "PS1.+V1",
-        "to": "D0.13",
-        "color": "rojo"
-      },
-      {
-        "from": "PS1.+V1",
-        "to": "D1.13",
-        "color": "rojo"
       }
     ],
     "plant3d": {

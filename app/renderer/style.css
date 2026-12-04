@@ -8862,3 +8862,38 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
     transform: translateY(8px);
   }
 }
+
+/* Planta 3D: contador de FPS, chico y tenue (no tapa ni recibe clics). */
+.view3d-fps {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 5;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.22);
+  color: rgba(255, 255, 255, 0.8);
+  font: 10px/1.4 ui-monospace, Consolas, monospace;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Planta 3D: aviso de falla (cortocircuito, fusible fundido). */
+.view3d-fault {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  max-width: min(720px, 80%);
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: rgba(180, 24, 28, 0.94);
+  color: #fff;
+  font: 600 13px/1.35 system-ui, sans-serif;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+.view3d-fault[hidden] {
+  display: none;
+}

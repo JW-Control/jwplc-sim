@@ -21,7 +21,7 @@ import { vfdEl } from "./vfd-el.mjs";
 import { potentiometer, signalSource } from "./analog.mjs";
 import { bin, conveyor, door, feeder, tank } from "./plant.mjs";
 import { conveyorPhysics } from "./conveyor-physics.mjs";
-import { breaker, earthBar, feedthrough, motorProtector, rcd, ssr, stackLight, timerRelay } from "./panel.mjs";
+import { breaker, earthBar, fuse, feedthrough, motorProtector, rcd, ssr, stackLight, timerRelay } from "./panel.mjs";
 import { energyMeter, remoteIo, tempController } from "./fieldbus.mjs";
 import { usbPc, usbRs485 } from "./comms.mjs";
 import { pcModbusTcp, remoteIoTcp } from "./network.mjs";
@@ -82,6 +82,7 @@ export const builtinDevices = [
   motor2v,
   overloadRelay,
   breaker,
+  fuse,
   rcd,
   earthBar,
   feedthrough,

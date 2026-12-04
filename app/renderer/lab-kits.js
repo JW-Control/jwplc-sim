@@ -115,9 +115,8 @@
   // (lógica cableada, sin PLC) y la botonera. El PLC no es del banco: es un
   // módulo aparte que se apoya en la mesa (PLC_MODULES) y se elige con
   // plant3d.lab.plc; sin módulo, el banco se usa con los relés.
-  // De fábrica: el retorno de cada bobina a 0 V y el común de cada final de
-  // carrera a +24 V (en el banco real, «alimentación electroválvulas» y
-  // «alimentación límite de carrera»).
+  // Sin cables de fábrica en bobinas y finales: cada uno saca su + y su − a
+  // bornes y el alumno los cablea (pedido del jefe, 2026-12-04).
   const CYL = ["A", "B", "C", "D"];
   const VALVE = (i) => `Y${i + 1}`;
   const SW = (i, k) => `${CYL[i]}${k}`; // A0, A1…
@@ -137,6 +136,7 @@
   // Barras de +24 V y 0 V: 12 bornes cada una, bajo los relés.
   const BUS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
   const BUS_X = 0.84;
+  const BUS_DX = 0.07; // paso entre bornes de la barra (hasta antes de los bornes del piloto)
   // Relés de 4 contactos conmutados: por contacto, NO y NC arriba y su común
   // abajo (paso 0,09 m); la bobina (A1-A2) a la derecha.
   const CONTACTS = [1, 2, 3, 4];
@@ -155,6 +155,9 @@
       { id: "L1", type: "jwsim/power-230vac" },
       { id: "Q1", type: "jwsim/breaker", params: { poles: "2P", In: "6", curve: "C" } },
       { id: "PS1", type: "jwsim/power-24vdc", params: { model: "MDR-60" } },
+      // Fusibles de protección: F1 la barra de +24 V del banco, F2 el módulo PLC.
+      { id: "F1", type: "jwsim/fuse", params: { In: "4" } },
+      { id: "F2", type: "jwsim/fuse", params: { In: "2" } },
       { id: "CP1", type: "jwsim/compressor", params: { consumers: "Y1, Y2, Y3, Y4" } },
       { id: "FR1", type: "jwsim/service-unit", params: { source: "CP1", setpoint: 6 } },
       ...CYL.map((c, i) => ({ id: VALVE(i), type: "jwsim/solenoid-valve-2", params: { strokeMs: 800, returnMs: 600, air: "FR1" } })),
@@ -171,13 +174,26 @@
       { from: "L1.N", to: "Q1.3", color: "celeste" },
       { from: "Q1.2", to: "PS1.L", color: "marrón" },
       { from: "Q1.4", to: "PS1.N", color: "celeste" },
-      ...CYL.flatMap((_, i) => [
-        { from: `${VALVE(i)}.A+2`, to: "PS1.-V1", color: "azul" },
-        { from: `${VALVE(i)}.A-2`, to: "PS1.-V1", color: "azul" },
-        { from: "PS1.+V1", to: `${SW(i, 0)}.13`, color: "rojo" },
-        { from: "PS1.+V1", to: `${SW(i, 1)}.13`, color: "rojo" },
-      ]),
+      { from: "PS1.+V1", to: "F1.1", color: "rojo" },
+      { from: "PS1.+V1", to: "F2.1", color: "rojo" },
     ],
+    // Proyectos guardados antes de los fusibles (sin F1): los cables de la
+    // barra +24 V pasan a F1.2 y el módulo PLC a F2.2 (scene.js, load).
+    fuseMigration: { marker: "F1", ends: { "PS1.+V1": "F1.2" }, drop: [{ from: "PS1.+V1", to: "plc.24VDC" }] },
+    // Fusibles en el tablero (3D): arriba a la izquierda, sobre la canaleta.
+    fuses: [
+      { id: "F1", x: 0.16, y: 0.6, label: "F1", sub: "24 VDC banco" },
+      { id: "F2", x: 0.3, y: 0.6, label: "F2", sub: "Módulo PLC" },
+    ],
+    // Cables de fábrica que tuvo el banco hasta el 2026-12-04 (− de cada bobina
+    // a 0 V y + de cada final a +24 V): ahora los cablea el alumno. Al abrir un
+    // proyecto guardado antes se quitan (scene.js, load).
+    retiredWiring: CYL.flatMap((_, i) => [
+      { from: `${VALVE(i)}.A+2`, to: "PS1.-V1", color: "azul" },
+      { from: `${VALVE(i)}.A-2`, to: "PS1.-V1", color: "azul" },
+      { from: "PS1.+V1", to: `${SW(i, 0)}.13`, color: "rojo" },
+      { from: "PS1.+V1", to: `${SW(i, 1)}.13`, color: "rojo" },
+    ]),
     board: { w: 2.0, h: 1.28, color: 0xc9ced4, rail: ["L1", "Q1", "PS1", ...RELAYS], railY: 0.26 },
     // Cilindros con sus válvulas y finales de carrera, montados en el tablero.
     pneu: {
@@ -201,7 +217,8 @@
       SB2: [1.895, 0.575, 0.06],
       SB3: [1.895, 0.45, 0.06],
       SB1: [1.895, 0.325, 0.06],
-      H1: [1.915, 0.17],
+      // Piloto más grande (×1,5), bajo la botonera.
+      H1: [1.895, 0.165, 0, 1.5],
     },
     // Símbolos pintados en el tablero (relés: palanca de cada contacto conmutado y bobina).
     decals: RELAYS.flatMap((id, i) => {
@@ -238,23 +255,29 @@
       }),
     ),
     jacks: [
-      // Bajo cada cilindro, dos filas iguales cableadas en paralelo por dentro:
-      // A+ y A- (bobinas), a0 y a1 (finales de carrera).
+      // Bajo cada cilindro, dos filas: arriba el + (rojo) y abajo el − (negro)
+      // de cada elemento: A+ y A- (bobinas: 1 y 2), a0 y a1 (finales: 13 y 14).
+      // La corriente va de la fila de arriba a la de abajo. Nada viene cableado:
+      // el alumno lleva cada − de bobina a 0 V y cada + de final a +24 V.
       ...CYL.map((c, i) => ({
         title: "",
-        items: [1, 2].flatMap((idx) =>
-          [
-            { end: `${VALVE(i)}.A+1`, label: `${c}+ (bobina ${VALVE(i)})`, short: `${c}+`, color: "verde" },
-            { end: `${VALVE(i)}.A-1`, label: `${c}- (bobina ${VALVE(i)})`, short: `${c}-`, color: "verde" },
-            { end: `${SW(i, 0)}.14`, label: `${c.toLowerCase()}0 (final ${SW(i, 0)}, adentro)`, short: `${c.toLowerCase()}0`, color: "negro" },
-            { end: `${SW(i, 1)}.14`, label: `${c.toLowerCase()}1 (final ${SW(i, 1)}, afuera)`, short: `${c.toLowerCase()}1`, color: "negro" },
-          ].map((it, k) => ({ ...it, ...(idx === 1 ? { dev: `Cilindro ${c}` } : { idx }), x: +(cylX(i) - 0.06 + k * 0.04).toFixed(4), y: idx === 1 ? 0.87 : 0.82 })),
-        ),
+        items: [
+          [`${VALVE(i)}.A+1`, `${VALVE(i)}.A+2`, `${c}+`, `bobina ${VALVE(i)} ${c}+`],
+          [`${VALVE(i)}.A-1`, `${VALVE(i)}.A-2`, `${c}-`, `bobina ${VALVE(i)} ${c}-`],
+          [`${SW(i, 0)}.13`, `${SW(i, 0)}.14`, `${c.toLowerCase()}0`, `final ${SW(i, 0)}, adentro`],
+          [`${SW(i, 1)}.13`, `${SW(i, 1)}.14`, `${c.toLowerCase()}1`, `final ${SW(i, 1)}, afuera`],
+        ].flatMap(([pos, neg, short, what], k) => {
+          const x = +(cylX(i) - 0.06 + k * 0.04).toFixed(4);
+          return [
+            { end: pos, label: `${short} + (${what}, ${pos.split(".")[1]})`, short, color: "rojo", dev: `Cilindro ${c}`, x, y: 0.87 },
+            { end: neg, label: `${short} − (${what}, ${neg.split(".")[1]})`, short, color: "negro", x, y: 0.82 },
+          ];
+        }),
       })),
       // Barras de 24 VDC: una fila de +24 V y otra de 0 V, bornes unidos por
       // dentro (la misma salida de la fuente), para repartir sin apilar todo en uno.
-      { title: "+24 VDC", items: BUS.map((k) => ({ end: "PS1.+V1", label: "+24 V", short: "+24", color: "rojo", ...(k > 1 ? { idx: k } : {}), x: +(BUS_X + (k - 1) * 0.046).toFixed(4), y: 0.15 })) },
-      { title: "", items: BUS.map((k) => ({ end: "PS1.-V1", label: "0 V", short: "0V", color: "azul", ...(k > 1 ? { idx: k } : {}), x: +(BUS_X + (k - 1) * 0.046).toFixed(4), y: 0.06, up: true })) },
+      { title: "+24 VDC", items: BUS.map((k) => ({ end: "F1.2", label: "+24 V (tras F1)", short: "+24", color: "rojo", ...(k > 1 ? { idx: k } : {}), x: +(BUS_X + (k - 1) * BUS_DX).toFixed(4), y: 0.15 })) },
+      { title: "", items: BUS.map((k) => ({ end: "PS1.-V1", label: "0 V", short: "0V", color: "azul", ...(k > 1 ? { idx: k } : {}), x: +(BUS_X + (k - 1) * BUS_DX).toFixed(4), y: 0.06, up: true })) },
       // Relés en matriz 2×2 (K1 K2 / K3 K4): arriba NO NC NO NC (azules), abajo
       // el común de cada contacto conmutado (rojos) y a la derecha la bobina.
       ...RELAYS.map((id, i) => {
@@ -279,7 +302,7 @@
         title: "",
         items: BUTTONS.flatMap(([id, a, b, y, col, no, legend]) => pair(id, a, b, "negro", col).map((it, k) => ({ ...it, dev: `${id} · ${legend}`, label: `${it.label} (${no ? "NA" : "NC"})`, x: +(BTN_X + k * BTN_DX).toFixed(4), y }))),
       },
-      { title: "", items: pair("H1", "X1", "X2", "rojo", "negro").map((it, k) => ({ ...it, x: +(1.79 + k * 0.04).toFixed(4), y: 0.17 })) },
+      { title: "", items: pair("H1", "X1", "X2", "rojo", "negro").map((it, k) => ({ ...it, dev: "H1 · piloto", x: +(BTN_X + k * BTN_DX).toFixed(4), y: 0.165 })) },
     ],
   };
 
@@ -300,7 +323,7 @@
       short: "JWPLC Basic",
       devices: [{ id: "plc", type: "jwsim/jwplc-basic" }],
       wiring: [
-        { from: "PS1.+V1", to: "plc.24VDC", color: "rojo" },
+        { from: "F2.2", to: "plc.24VDC", color: "rojo" },
         { from: "PS1.-V1", to: "plc.M0", color: "azul" },
         { from: "PS1.-V1", to: "plc.M1", color: "azul" },
       ],

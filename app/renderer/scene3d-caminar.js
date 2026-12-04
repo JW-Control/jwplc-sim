@@ -68,7 +68,7 @@ export function setupCaminar({ V, host, canvas }) {
       <span>W A S D o flechas: caminar · Mayús: correr</span>
       <span>Rueda: alejar cámara / volver a 1.ª persona</span>
       <span>Doble Espacio: flotar y volar (Espacio sube, C/Ctrl baja)</span>
-      <span>Clic: accionar lo que está en la mira</span>
+      <span>Clic: accionar lo que está en la mira o cablear (borne → borne)</span>
       <span>Esc: soltar el mouse · Esc otra vez: salir</span>
       <span class="vw-where" id="vw-where"></span>
       <button type="button" id="vw-exit">Salir</button>
@@ -361,7 +361,8 @@ export function setupCaminar({ V, host, canvas }) {
     (e) => {
       if (!st.active || typing(e)) return;
       if (e.key === "Escape") {
-        if (!locked()) stop();
+        // Con un cable banana en curso, Esc lo suelta (scene3d.js) y no sale de Caminar.
+        if (!locked() && !V.lab?.from && !V.lab?.cord) stop();
         return;
       }
       const k = e.code;
@@ -562,7 +563,7 @@ export function setupCaminar({ V, host, canvas }) {
     state: () => ({ active: st.active, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch, dist: st.dist, fly: st.fly, vy: st.vy }),
     /** Para pruebas: coloca al caminante (coordenadas del edificio) y su vista. */
     put(x, z, yaw = st.yaw, pitch = st.pitch, y = null) {
-      const model = building();
+      const model = activeTarget();
       if (!model) return null;
       if (!st.active) start();
       Object.assign(st, { x, z, yaw, pitch, fly: false, vy: 0, dist: 0 });
@@ -571,9 +572,30 @@ export function setupCaminar({ V, host, canvas }) {
       return st.y;
     },
     aimed: () => aimed()?.id ?? null,
+    /** Para pruebas: se para a `dist` m delante de un borne banana y lo mira (la mira en el borne). */
+    __mirarBorne(key, dist = 0.7) {
+      const model = activeTarget();
+      const j = V.panel?.labJacks?.find((q) => q.key === key);
+      if (!model || !j) return false;
+      if (!st.active) start();
+      const g = model.group;
+      g.updateMatrixWorld(true);
+      const w = j.mesh.getWorldPosition(new THREE.Vector3());
+      const n = new THREE.Vector3(0, 0, 1).transformDirection(j.mesh.parent.matrixWorld);
+      const p = g.worldToLocal(w.clone());
+      const back = g.worldToLocal(w.clone().addScaledVector(n, dist));
+      Object.assign(st, { x: back.x, z: back.z, fly: true, vy: 0, dist: 0 });
+      st.y = Math.max(0, back.y - EYE + 0.15);
+      const d = p.sub(new THREE.Vector3(st.x, st.y + EYE, st.z));
+      st.yaw = Math.atan2(-d.x, -d.z);
+      st.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+      place(model);
+      V.camera.updateMatrixWorld(true);
+      return true;
+    },
     /** Para pruebas: un paso de `dt` segundos con esas teclas apretadas. */
     __paso(dt, keys) {
-      const model = building();
+      const model = activeTarget();
       if (model && st.active) {
         step(model, dt, new Set(keys));
         place(model);
