@@ -29,3 +29,32 @@ test("objetos globales con sus métodos públicos, sin lo que maneja el runtime"
   }
   assert.ok(!cat.globals.some((x) => /LogicRuntime/.test(x.name)), "JWPLC_LogicRuntime está fuera de alcance");
 });
+
+test("documentación /// de los headers: líneas unidas, sin ///< y sin cortar en ';' o '('", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const t = mkdtempSync(join(tmpdir(), "jwcat-"));
+  mkdirSync(join(t, "cores", "jwcontrol"), { recursive: true });
+  mkdirSync(join(t, "libraries", "Demo", "src"), { recursive: true });
+  mkdirSync(join(t, "variants", "jwplcbasic"), { recursive: true });
+  writeFileSync(join(t, "variants", "jwplcbasic", "pins_is.h"), "static const uint16_t Q0_0 = 0x2208; ///< Salida 0.\n");
+  writeFileSync(join(t, "libraries", "Demo", "src", "Demo.h"), [
+    "class DemoClass {",
+    "public:",
+    "    // Comentario viejo del autor.",
+    "",
+    "    /// Pide leer (FC01); no espera.",
+    "    /// Termina con done().",
+    "    bool requestRead(uint16_t start, uint16_t qty);",
+    "    uint8_t level() const; ///< Nivel actual.",
+    "    /// Reinicia.",
+    "    void reset();",
+    "};",
+    "extern DemoClass JWPLC_Demo;",
+  ].join("\n"));
+  const c = buildApiCatalog(t);
+  const m = Object.fromEntries(c.globals.find((x) => x.name === "JWPLC_Demo").members.map((x) => [x.name, x.doc]));
+  assert.equal(m.requestRead, "Pide leer (FC01); no espera. Termina con done().");
+  assert.ok(!(m.level || "").includes("Nivel"), "el ///< no pasa a otra declaración");
+  assert.equal(m.reset, "Reinicia.");
+});
