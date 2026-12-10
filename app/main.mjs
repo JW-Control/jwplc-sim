@@ -1193,6 +1193,11 @@ ipcMain.handle("sketch:build", async (_e, dir) => {
   // Modo desarrollador: placa que no es del Sim (JWSIM_PLACAS_EXTERNAS).
   const ext = externalBoardFor(dir);
   if (ext) forward("build:log", `[build] placa externa (modo desarrollador): ${ext.nombre}`);
+  // Su dibujo para Escena y 3D (si trae uno): las vistas lo recargan al cambiar.
+  if ((ext?.dibujo ?? null) !== (dibujoExterno ?? null)) {
+    dibujoExterno = ext?.dibujo ?? null;
+    forward("scene:boardChanged");
+  }
   const r = await buildInWorker(dir, outDir, ext ? { options: ext.options } : {});
   const ms = Date.now() - t0;
   if (r.ok && ms > AV_SLOW_MS && !readPref("antivirusAviso")) setTimeout(() => offerAvExclusion(true), 1500);
@@ -1666,7 +1671,14 @@ ipcMain.handle("scene:symbols", () => {
   return out;
 });
 
-ipcMain.handle("scene:boardSvg", () => readFileSync(join(import.meta.dirname, "renderer", "assets", "jwplc-basic.svg"), "utf8"));
+// Dibujo de la placa. uso "escena" (Escena y 3D): con una placa externa que
+// trae su propio dibujo (modo desarrollador, placa.json "dibujo"), ese; si no
+// (y siempre en la pestaña Placa), el JWPLC Basic.
+let dibujoExterno = null;
+ipcMain.handle("scene:boardSvg", (_e, uso) => {
+  if (uso === "escena" && dibujoExterno && existsSync(dibujoExterno)) return readFileSync(dibujoExterno, "utf8");
+  return readFileSync(join(import.meta.dirname, "renderer", "assets", "jwplc-basic.svg"), "utf8");
+});
 
 // Análisis de la escena sin simular (al editar): estado en t = 0, avisos del
 // cableado y fallas inmediatas (p. ej. un cortocircuito directo).

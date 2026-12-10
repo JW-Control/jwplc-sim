@@ -307,7 +307,9 @@
   // ------------------------------------------------------------ placa
   async function loadBoard() {
     if (S.boardSvg) return;
-    let text = await api.sceneBoardSvg();
+    // Escena: el JWPLC Basic o el dibujo propio de una placa externa
+    // (modo desarrollador, app/lib/placas-externas.mjs).
+    let text = await api.sceneBoardSvg("escena");
     // Ids propios dentro del documento (la app ya usa #tft para el canvas).
     text = text.replace(/<\?xml[^>]*>/, "").replace(/<!--[\s\S]*?-->/g, "");
     text = text.replace(/\bid="([^"]+)"/g, 'id="plcsvg-$1"').replace(/href="#/g, 'href="#plcsvg-').replace(/url\(#/g, "url(#plcsvg-");
@@ -315,6 +317,8 @@
     const svg = doc.documentElement;
     const [vx, vy, vw, vh] = svg.getAttribute("viewBox").split(/\s+/).map(Number);
     const k = GRID / (Number(svg.getAttribute("data-grid")) || 64);
+    S.boardNombre = svg.getAttribute("data-nombre") || "JWPLC Basic";
+    S.boardExterno = svg.hasAttribute("data-nombre");
     S.board = { w: vw * k, h: vh * k, k };
     // Tornillos (clic para cablear) y entrada del cable: el borde de la
     // bornera hacia afuera de la placa (data-entrada: el borde de arriba de
@@ -348,13 +352,16 @@
     svg.removeAttribute("role");
     // Pantalla: un canvas que copia el de la app en cada cuadro.
     const tft = svg.querySelector("#plcsvg-tft");
+    // data-recorte="x y w h": la parte del canvas de 320×170 que se ve.
+    const rc = (tft?.getAttribute("data-recorte") ?? "").split(/[\s,]+/).map(Number);
+    S.tftRecorte = rc.length === 4 && rc.every(Number.isFinite) ? rc : [0, 0, 320, 170];
     if (tft) {
       const fo = doc.createElementNS(NS, "foreignObject");
       for (const k of ["x", "y", "width", "height"]) fo.setAttribute(k, tft.getAttribute(k));
       const c = doc.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
       c.setAttribute("id", "scene-tft");
-      c.setAttribute("width", "320");
-      c.setAttribute("height", "170");
+      c.setAttribute("width", String(S.tftRecorte[2]));
+      c.setAttribute("height", String(S.tftRecorte[3]));
       c.setAttribute("style", "width:100%;height:100%;display:block");
       fo.appendChild(c);
       tft.after(fo);
@@ -366,7 +373,8 @@
     const dst = $("scene-tft");
     const src = $("tft");
     if (dst && src && S.view === "scene") {
-      dst.getContext("2d").drawImage(src, 0, 0);
+      const [x, y, w, h] = S.tftRecorte ?? [0, 0, 320, 170];
+      dst.getContext("2d").drawImage(src, x, y, w, h, 0, 0, w, h);
       // La escena se acerca y aleja con la rueda: la nitidez sigue al zoom.
       window.JwsimTft?.fitRendering(dst);
     }
@@ -1360,7 +1368,8 @@
       if (!g.querySelector("svg")) {
         g.textContent = "";
         g.appendChild(document.importNode(S.boardSvg, true));
-        g.insertAdjacentHTML("beforeend", `<g class="board-leds"></g><text class="dev-id" x="${sym.w / 2}" y="${sym.h + 16}">${esc(dev.id)} · JWPLC Basic</text>`);
+        g.insertAdjacentHTML("beforeend", `<g class="board-leds"></g><text class="dev-id" x="${sym.w / 2}" y="${sym.h + 16}">${esc(dev.id)} · ${esc(S.boardNombre ?? "JWPLC Basic")}</text>`);
+        if (S.boardExterno) window.JwsimDibujo?.aplicar(g.querySelector("svg"));
         for (const k of g.querySelectorAll(".tecla")) {
           k.addEventListener("pointerdown", (e) => {
             e.stopPropagation();
@@ -4279,6 +4288,21 @@
     window.JwsimSound?.onChange(paintSound);
     paintSound();
     api.onDisplay(() => requestAnimationFrame(copyTft));
+    // Dibujo propio de una placa externa: su estado (señales y variables) y
+    // el cambio de dibujo al compilar otro sketch.
+    window.addEventListener("jwsim:dibujo", () => {
+      if (S.boardExterno && S.view === "scene") for (const svg of document.querySelectorAll("#scene-board > .dev > svg")) window.JwsimDibujo?.aplicar(svg);
+    });
+    api.onSceneBoardChanged?.(async () => {
+      S.boardSvg = null;
+      S.boardExterno = false;
+      for (const g of document.querySelectorAll("#scene-board > .dev")) g.textContent = "";
+      S.rendered.clear();
+      if (S.view !== "scene") return;
+      await loadBoard();
+      render(true);
+      copyTft();
+    });
     // Mientras no se movió la vista a mano, el esquema sigue encuadrado si
     // cambia el espacio (paneles que se abren o pliegan, ventana).
     new ResizeObserver(() => S.view === "scene" && (!S.fitted || !S.manualView) && fit()).observe($("scene-svg"));

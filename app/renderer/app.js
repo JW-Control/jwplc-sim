@@ -503,7 +503,60 @@ function pressKey(signal, down) {
 }
 
 // Para la Planta 3D: las teclas de la placa dibujada en el tablero.
-window.JwsimBoard = { press: (signal, down) => pressKey(signal, !!down) };
+window.JwsimBoard = { press: (signal, down) => pressKey(signal, !!down), level: (signal) => !!state.levels.get(signal) };
+
+// Dibujo propio de una placa externa (modo desarrollador, ver
+// app/lib/placas-externas.mjs): las vistas Escena y 3D le aplican el estado
+// con JwsimDibujo.aplicar(svg) y lo repintan con el evento "jwsim:dibujo".
+// Las variables llegan del firmware simulado en líneas «@escena k=v …» por
+// cualquier UART; esas líneas no van al monitor serie.
+const dibujo = { vars: new Map(), uart: new Map(), pend: false };
+function dibujoCambio() {
+  if (dibujo.pend) return;
+  dibujo.pend = true;
+  requestAnimationFrame(() => {
+    dibujo.pend = false;
+    window.dispatchEvent(new Event("jwsim:dibujo"));
+  });
+}
+/** Separa las líneas «@escena …» de un texto de UART; devuelve el resto. */
+function dibujoSerie(port, text) {
+  const prev = dibujo.uart.get(port) ?? "";
+  if (!text || (!prev && !text.includes("@escena"))) return text;
+  const lines = (prev + text).split("\n");
+  const tail = lines.pop();
+  let rest = "";
+  for (const ln of lines) {
+    if (!ln.startsWith("@escena")) {
+      rest += `${ln}\n`;
+      continue;
+    }
+    for (const kv of ln.slice(7).trim().split(/\s+/)) {
+      const i = kv.indexOf("=");
+      if (i > 0 && /^[a-z][\w-]*$/i.test(kv.slice(0, i))) dibujo.vars.set(kv.slice(0, i), kv.slice(i + 1));
+    }
+    dibujoCambio();
+  }
+  // Una línea «@escena» a medias espera al resto; lo demás sale ya.
+  const held = tail.startsWith("@escena") || (tail.length > 0 && "@escena".startsWith(tail));
+  dibujo.uart.set(port, held ? tail : "");
+  return held ? rest : rest + tail;
+}
+window.JwsimDibujo = {
+  aplicar(svg) {
+    if (!svg) return;
+    for (const el of svg.querySelectorAll("[data-senal]")) {
+      const on = state.levels.get(el.dataset.senal) ? "1" : "0";
+      if (el.getAttribute("data-on") !== on) el.setAttribute("data-on", on);
+    }
+    for (const [k, v] of dibujo.vars) svg.style.setProperty(`--${k}`, v);
+    for (const el of svg.querySelectorAll("[data-texto]")) {
+      const v = dibujo.vars.get(el.dataset.texto);
+      if (v !== undefined && el.textContent !== v) el.textContent = v;
+    }
+  },
+  vars: () => Object.fromEntries(dibujo.vars),
+};
 
 function wireKeypad() {
   for (const k of document.querySelectorAll("#keypad .key")) {
@@ -1599,6 +1652,9 @@ function paintBuzSound() {
 function onMessage(m) {
   switch (m.type) {
     case "hello":
+      dibujo.vars.clear();
+      dibujo.uart.clear();
+      dibujoCambio();
       if (state.plcOff) {
         state.plcOff = false;
         consoleWrite(`[jwsim] vuelven los 24 VDC: arranque en frío del JWPLC en ${fmtTime(m.t_ns)}\n`, "sys");
@@ -1622,6 +1678,7 @@ function onMessage(m) {
         updateWatchSignal(name);
       }
       if (m.changes.length) paintPlcDiagram(m.changes.map(([n]) => n));
+      if (m.changes.length) dibujoCambio();
       $("clock").textContent = fmtTime(m.t_ns);
       break;
     case "status":
@@ -1635,7 +1692,11 @@ function onMessage(m) {
       break;
     case "serial":
       // La consola es UART0; el resto (RS-485 en UART2) se ve en Tráfico.
-      if (!m.port) serialWrite(m.text, m.lines);
+      // Las líneas «@escena …» son para el dibujo de una placa externa.
+      {
+        const text = dibujoSerie(m.port ?? 0, m.text);
+        if (!m.port && text) serialWrite(text, m.lines);
+      }
       break;
     case "restart":
       if (m.cold) {

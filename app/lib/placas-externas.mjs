@@ -9,7 +9,24 @@
 //
 // placa.json (rutas relativas a su carpeta):
 //   { "id", "nombre", "packageBoard": "esp32", "simBoardDir": "placa",
-//     "sketch": "../../MiSketch", "libraries": [...], "defines": [...] }
+//     "sketch": "../../MiSketch", "libraries": [...], "defines": [...],
+//     "dibujo": "escena/maquina.svg" }
+//
+// "dibujo" (opcional): SVG propio de la placa para las vistas Escena y 3D
+// (por ejemplo, la máquina con la placa en su frente). Vive en la carpeta de
+// la placa, fuera de este repositorio. La pestaña Placa sigue con el JWPLC
+// Basic. Lo que la app lee del dibujo:
+//   <svg viewBox data-grid data-nombre>  data-nombre: rótulo en la Escena
+//   data-maquina="ancho alto fondo"       en 3D va de pie en el piso como un
+//                                         equipo (medidas en m), no en el riel
+//   #tft [data-recorte="x y w h"]         pantalla en vivo (recorte opcional
+//                                         del canvas de 320×170 de la app)
+//   .tecla[data-btn=BTN_…] > rect         teclas (clic = tecla de la placa)
+//   [data-senal=Q0_0|I0_1|…]              recibe data-on="1"/"0" con la señal
+//   [data-texto=nombre]                   recibe el valor de esa variable
+// Variables: el firmware simulado (la placa) escribe por cualquier UART
+// líneas «@escena nombre=valor …»; cada una queda como propiedad CSS
+// --nombre en el <svg> (para transform/opacity con calc()) y en data-texto.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -31,6 +48,7 @@ export function externalBoards(env = process.env) {
           libraries: (cfg.libraries ?? []).map((d) => resolve(dir, d)),
           defines: cfg.defines ?? [],
         },
+        dibujo: typeof cfg.dibujo === "string" && cfg.dibujo ? resolve(dir, cfg.dibujo) : null,
       });
     } catch {
       // placa.json inválido: se ignora (el modo desarrollador no debe romper la app)
