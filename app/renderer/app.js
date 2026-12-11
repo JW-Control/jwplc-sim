@@ -388,16 +388,23 @@ function buildBoard() {
   placeBoard().catch((e) => consoleWrite(`[placa] ${e.message}\n`, "sys"));
 }
 
+// Lo que se acomoda según el dibujo actual (fit lo lee; placeBoard lo cambia
+// al pasar del JWPLC Basic a la tarjeta de una placa externa y viceversa).
+const plcView = { vw: 1, vh: 1, ready: false };
 async function placeBoard() {
-  const text = (await api.sceneBoardSvg()).replace(/<\?xml[^>]*>/, "").replace(/<!--[\s\S]*?-->/g, "");
+  // Pestaña Placa: el JWPLC Basic o, en modo desarrollador, la tarjeta propia
+  // de una placa externa (placa.json "tarjeta", app/lib/placas-externas.mjs).
+  const text = (await api.sceneBoardSvg("placa")).replace(/<\?xml[^>]*>/, "").replace(/<!--[\s\S]*?-->/g, "");
   // Ids propios (la app ya usa #tft y #btn-* en la barra).
   const art = $("plc-art");
-  art.innerHTML = text.replace(/\bid="([^"]+)"/g, 'id="plcart-$1"').replace(/href="#/g, 'href="#plcart-');
+  art.innerHTML = text.replace(/\bid="([^"]+)"/g, 'id="plcart-$1"').replace(/href="#/g, 'href="#plcart-').replace(/url\(#/g, "url(#plcart-");
   const svg = art.querySelector("svg");
+  const externa = svg.hasAttribute("data-nombre");
+  $("plc").classList.toggle("externa", externa);
   // Solo el frente (pantalla, botonera y LEDs de entrada): el recuadro del
   // panel frontal del dibujo, sin las borneras. Las salidas, cuyos LEDs están
   // en la bornera inferior, van en la tira de abajo (#outputs).
-  const front = svg.querySelector('rect[rx="26"]');
+  const front = externa ? null : svg.querySelector('rect[rx="26"]');
   const full = svg.getAttribute("viewBox").split(/\s+/).map(Number);
   // Sin los bordes: arriba asoman las borneras (terminan 1 px dentro del
   // frente) y abajo el cuerpo inferior, que empieza antes del borde.
@@ -412,41 +419,66 @@ async function placeBoard() {
   svg.setAttribute("viewBox", `${vx} ${vy} ${vw} ${vh}`);
   svg.removeAttribute("width");
   svg.removeAttribute("height");
+  Object.assign(plcView, { vw, vh });
   // El mayor tamaño que entra en el panel sin deformar el dibujo.
-  // El alto libre es el del panel menos la fila de LEDs y la tira de
-  // salidas, que van pegadas arriba y abajo del frente; el conjunto queda
-  // centrado (ver .plc). La tira escala con el frente (--plc-w): los 8
+  // El alto libre es el del panel menos la fila de LEDs y las tiras de
+  // entradas y salidas, que van pegadas arriba y abajo del frente; el conjunto
+  // queda centrado (ver .plc). La tira escala con el frente (--plc-w): los 8
   // relés siempre en una fila.
   const fit = () => {
     const plc = $("plc");
     const cs = getComputedStyle(plc);
     const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
     const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-    const leds = plc.querySelector(".plc-leds");
-    const strip = plc.querySelector(".out-strip");
-    const used = (leds?.offsetHeight ?? 0) + (strip?.offsetHeight ?? 0) + 8;
+    const used = [...plc.querySelectorAll(".plc-leds, .out-strip")].reduce((a, el) => a + el.offsetHeight, 0) + 8;
     const availH = plc.clientHeight - padY - used;
-    const w = Math.min(plc.clientWidth - padX, (availH * vw) / vh, 900);
+    const w = Math.min(plc.clientWidth - padX, (availH * plcView.vw) / plcView.vh, 900);
     if (w > 0) {
-      Object.assign($("plc-stage").style, { width: `${w}px`, height: `${(w * vh) / vw}px` });
+      Object.assign($("plc-stage").style, { width: `${w}px`, height: `${(w * plcView.vh) / plcView.vw}px` });
       plc.style.setProperty("--plc-w", `${w}px`);
       plc.style.setProperty("--plc-k", String(Math.round((w / 600) * 1000) / 1000));
     }
   };
-  new ResizeObserver(fit).observe($("plc"));
-  fit();
-  // Nitidez de la pantalla según el tamaño con que quedó (ver fitTftRendering).
-  new ResizeObserver(() => fitTftRendering($("tft"))).observe($("tft"));
-  matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener?.("change", () => fitTftRendering($("tft")));
+  if (!plcView.ready) {
+    plcView.ready = true;
+    new ResizeObserver(fit).observe($("plc"));
+    // Nitidez de la pantalla según el tamaño con que quedó (ver fitTftRendering).
+    new ResizeObserver(() => fitTftRendering($("tft"))).observe($("tft"));
+    matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener?.("change", () => fitTftRendering($("tft")));
+  }
   const num = (el, k) => Number(el.getAttribute(k));
   const place = (el, x, y, w, h) =>
     Object.assign(el.style, { left: `${((x - vx) / vw) * 100}%`, top: `${((y - vy) / vh) * 100}%`, width: `${(w / vw) * 100}%`, height: `${(h / vh) * 100}%` });
   const tft = svg.querySelector("#plcart-tft");
-  place($("tft"), num(tft, "x"), num(tft, "y"), num(tft, "width"), num(tft, "height"));
+  // data-recorte="x y w h": solo esa parte del canvas de 320×170 cae en el
+  // recuadro (el canvas se agranda y se recorta con clip-path).
+  const rc = (tft.getAttribute("data-recorte") ?? "").split(/[\s,]+/).map(Number);
+  const [rx, ry, rw, rh] = rc.length === 4 && rc.every(Number.isFinite) ? rc : [0, 0, 320, 170];
+  const [tx, ty, tw, th] = ["x", "y", "width", "height"].map((k) => num(tft, k));
+  const sx = tw / rw, sy = th / rh;
+  place($("tft"), tx - rx * sx, ty - ry * sy, 320 * sx, 170 * sy);
+  $("tft").style.clipPath = rw === 320 && rh === 170 ? "" : `inset(${(ry / 170) * 100}% ${((320 - rx - rw) / 320) * 100}% ${((170 - ry - rh) / 170) * 100}% ${(rx / 320) * 100}%)`;
   for (const key of document.querySelectorAll("#keypad .key")) {
     const r = svg.querySelector(`.tecla[data-btn="${key.dataset.btn}"] rect`);
+    key.hidden = !r;
     if (r) place(key, num(r, "x"), num(r, "y"), num(r, "width"), num(r, "height"));
   }
+  // Entradas: sobre la bornera del dibujo o, si el dibujo no la tiene, en su tira.
+  const inputs = $("inputs");
+  $("in-strip").hidden = !externa;
+  if (externa) {
+    $("in-strip").appendChild(inputs);
+    for (const b of inputs.querySelectorAll(".io")) {
+      b.removeAttribute("style");
+      b.querySelector(".led").removeAttribute("style");
+      if (!b.querySelector(".io-label")) b.insertAdjacentHTML("beforeend", `<span class="io-label">${b.dataset.signal.replace("_", ".")}</span>`);
+    }
+    fit();
+    return;
+  }
+  if (inputs.parentElement !== $("plc-stage")) $("plc-stage").appendChild(inputs);
+  for (const l of inputs.querySelectorAll(".io-label")) l.remove();
+  fit();
   const screw = (sig) => svg.querySelector(`.borne[data-senal="${sig}"]`);
   const led = (sig) => svg.querySelector(`.led-ancla[data-senal="${sig}"]`);
   const pitch = Number(svg.getAttribute("data-grid")) || 57;
@@ -468,6 +500,11 @@ async function placeBoard() {
     }
   }
 }
+// Otra placa externa (o ninguna) al compilar: la pestaña Placa cambia de dibujo.
+api.onSceneBoardChanged?.((info) => {
+  BUZZER_PIN = Number.isInteger(info?.buzzer) ? info.buzzer : 26;
+  placeBoard().catch((e) => consoleWrite(`[placa] ${e.message}\n`, "sys"));
+});
 
 // ------------------------------------------------------------- pantalla y botonera
 let tftCtx = null;
@@ -503,7 +540,60 @@ function pressKey(signal, down) {
 }
 
 // Para la Planta 3D: las teclas de la placa dibujada en el tablero.
-window.JwsimBoard = { press: (signal, down) => pressKey(signal, !!down) };
+window.JwsimBoard = { press: (signal, down) => pressKey(signal, !!down), level: (signal) => !!state.levels.get(signal) };
+
+// Dibujo propio de una placa externa (modo desarrollador, ver
+// app/lib/placas-externas.mjs): las vistas Escena y 3D le aplican el estado
+// con JwsimDibujo.aplicar(svg) y lo repintan con el evento "jwsim:dibujo".
+// Las variables llegan del firmware simulado en líneas «@escena k=v …» por
+// cualquier UART; esas líneas no van al monitor serie.
+const dibujo = { vars: new Map(), uart: new Map(), pend: false };
+function dibujoCambio() {
+  if (dibujo.pend) return;
+  dibujo.pend = true;
+  requestAnimationFrame(() => {
+    dibujo.pend = false;
+    window.dispatchEvent(new Event("jwsim:dibujo"));
+  });
+}
+/** Separa las líneas «@escena …» de un texto de UART; devuelve el resto. */
+function dibujoSerie(port, text) {
+  const prev = dibujo.uart.get(port) ?? "";
+  if (!text || (!prev && !text.includes("@escena"))) return text;
+  const lines = (prev + text).split("\n");
+  const tail = lines.pop();
+  let rest = "";
+  for (const ln of lines) {
+    if (!ln.startsWith("@escena")) {
+      rest += `${ln}\n`;
+      continue;
+    }
+    for (const kv of ln.slice(7).trim().split(/\s+/)) {
+      const i = kv.indexOf("=");
+      if (i > 0 && /^[a-z][\w-]*$/i.test(kv.slice(0, i))) dibujo.vars.set(kv.slice(0, i), kv.slice(i + 1));
+    }
+    dibujoCambio();
+  }
+  // Una línea «@escena» a medias espera al resto; lo demás sale ya.
+  const held = tail.startsWith("@escena") || (tail.length > 0 && "@escena".startsWith(tail));
+  dibujo.uart.set(port, held ? tail : "");
+  return held ? rest : rest + tail;
+}
+window.JwsimDibujo = {
+  aplicar(svg) {
+    if (!svg) return;
+    for (const el of svg.querySelectorAll("[data-senal]")) {
+      const on = state.levels.get(el.dataset.senal) ? "1" : "0";
+      if (el.getAttribute("data-on") !== on) el.setAttribute("data-on", on);
+    }
+    for (const [k, v] of dibujo.vars) svg.style.setProperty(`--${k}`, v);
+    for (const el of svg.querySelectorAll("[data-texto]")) {
+      const v = dibujo.vars.get(el.dataset.texto);
+      if (v !== undefined && el.textContent !== v) el.textContent = v;
+    }
+  },
+  vars: () => Object.fromEntries(dibujo.vars),
+};
 
 function wireKeypad() {
   for (const k of document.querySelectorAll("#keypad .key")) {
@@ -1579,7 +1669,9 @@ function onReplayEnd(m) {
 
 // Buzzer de la placa (GPIO26, LEDC): sonido con los instantes del runner y
 // LED «BUZ» con el último estado de cada tanda.
-const BUZZER_PIN = 26;
+// GPIO del buzzer: 26 en el JWPLC Basic; una placa externa puede traer otro
+// (placa.json "buzzer", llega con scene:boardChanged).
+let BUZZER_PIN = 26;
 function onPwm(items) {
   const bz = items.filter((i) => i[1] === BUZZER_PIN);
   if (!bz.length) return;
@@ -1599,6 +1691,9 @@ function paintBuzSound() {
 function onMessage(m) {
   switch (m.type) {
     case "hello":
+      dibujo.vars.clear();
+      dibujo.uart.clear();
+      dibujoCambio();
       if (state.plcOff) {
         state.plcOff = false;
         consoleWrite(`[jwsim] vuelven los 24 VDC: arranque en frío del JWPLC en ${fmtTime(m.t_ns)}\n`, "sys");
@@ -1622,6 +1717,7 @@ function onMessage(m) {
         updateWatchSignal(name);
       }
       if (m.changes.length) paintPlcDiagram(m.changes.map(([n]) => n));
+      if (m.changes.length) dibujoCambio();
       $("clock").textContent = fmtTime(m.t_ns);
       break;
     case "status":
@@ -1635,7 +1731,11 @@ function onMessage(m) {
       break;
     case "serial":
       // La consola es UART0; el resto (RS-485 en UART2) se ve en Tráfico.
-      if (!m.port) serialWrite(m.text, m.lines);
+      // Las líneas «@escena …» son para el dibujo de una placa externa.
+      {
+        const text = dibujoSerie(m.port ?? 0, m.text);
+        if (!m.port && text) serialWrite(text, m.lines);
+      }
       break;
     case "restart":
       if (m.cold) {
@@ -3686,10 +3786,17 @@ function wireUi() {
   $("btn-stop").addEventListener("click", stopSim);
   $("sel-speed").addEventListener("change", (e) => setSpeed(Number(e.target.value)));
   $("buz-sound").addEventListener("click", () => {
+    if (!window.JwsimSound) return;
     window.JwsimSound.enabled = !window.JwsimSound.enabled;
+    paintBuzSound();
   });
-  window.JwsimSound?.onChange(paintBuzSound);
-  paintBuzSound();
+  // sound.js carga después de app.js: el botón se engancha cuando ya existe.
+  const hookBuzSound = () => {
+    window.JwsimSound?.onChange(paintBuzSound);
+    paintBuzSound();
+  };
+  if (window.JwsimSound || document.readyState !== "loading") hookBuzSound();
+  else window.addEventListener("DOMContentLoaded", hookBuzSound, { once: true });
   for (const b of document.querySelectorAll(".mode .seg[data-mode]")) b.addEventListener("click", () => setInputMode(b.dataset.mode));
   api.onFileChanged(onExternalChange);
   api.onProjectChanged?.(onExternalProjectChange);

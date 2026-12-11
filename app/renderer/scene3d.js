@@ -2538,15 +2538,17 @@ function rebuild(spec) {
     // Laboratorio virtual: el módulo prearmado se arma como banco sobre la mesa.
     const kit = window.JwsimLab?.kitOf?.(spec) ?? null;
     const bench = kit ? true : spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
-    const panel = buildPanel(spec, { bench, kit });
-    panel.bench = bench;
+    // Placa externa con máquina propia: la máquina, de pie en el piso, en vez del tablero.
+    const maq = BOARD.ready && BOARD.maquina && !kit ? maquinaExterna(spec.devices.find((d) => d.type === "jwsim/jwplc-basic")?.id ?? "plc") : null;
+    const panel = maq ?? buildPanel(spec, { bench, kit });
+    panel.bench = maq ? false : bench;
     panel.group.position.set(panel.W / 2, 0, 0);
     // Sin x/z (sólo se armó la placa o la puerta) el tablero queda en su sitio automático.
     const pp = spec.plant3d?.panel;
     if (pp && Number.isFinite(pp.x) && Number.isFinite(pp.z)) placeAt(panel.group, pp);
     align(panel.group, spec.plant3d?.panel);
     armTag(panel.group, "panel", "panel");
-    const tag = label(kit ? `Laboratorio · ${kit.name}${kit.plcModules ? ` · ${kit.module ? kit.module.short : "sin PLC"}` : ""}` : bench ? "Banco de trabajo" : "Tablero");
+    const tag = label(maq ? BOARD.svg.getAttribute("data-nombre") || "Máquina" : kit ? `Laboratorio · ${kit.name}${kit.plcModules ? ` · ${kit.module ? kit.module.short : "sin PLC"}` : ""}` : bench ? "Banco de trabajo" : "Tablero");
     tag.position.set(0, panel.bottom + panel.H + 0.2, 0);
     panel.group.add(tag);
     V.root.add(panel.group);
@@ -4229,16 +4231,22 @@ function dinRelay() {
 // (assets/jwplc-basic.svg) pintado como textura; encima van el cuerpo
 // escalonado, las borneras enchufables en relieve, la TFT en vivo (copia del
 // canvas de la app) y los LED de E/S.
-const BOARD = { ready: false, loading: false };
+let BOARD = { ready: false, loading: false };
 function loadBoard() {
   if (BOARD.ready || BOARD.loading || !window.jwsim?.sceneBoardSvg) return;
   BOARD.loading = true;
+  const mine = BOARD;
   window.jwsim
-    .sceneBoardSvg()
+    // Escena y 3D: el JWPLC Basic o el dibujo propio de una placa externa
+    // (modo desarrollador, app/lib/placas-externas.mjs).
+    .sceneBoardSvg("escena")
     .then((text) => {
+      if (mine !== BOARD) return;
       const doc = new DOMParser().parseFromString(text, "image/svg+xml");
       const svg = doc.documentElement;
       const [vx, vy, vw, vh] = svg.getAttribute("viewBox").split(/\s+/).map(Number);
+      // Máquina con la placa en su frente: va de pie en el piso (maquinaExterna).
+      if (svg.hasAttribute("data-maquina")) return loadMaquina(svg, vw, vh);
       const bornes = [...svg.querySelectorAll(".borne")].map((b) => {
         const u = b.querySelector("use");
         const sig = b.dataset.senal;
@@ -4274,6 +4282,130 @@ function loadBoard() {
       img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
     })
     .catch(() => (BOARD.loading = false));
+}
+/**
+ * Dibujo propio de una placa externa con data-maquina="ancho alto fondo" (m):
+ * el frente se pinta del SVG y se vuelve a pintar cuando cambian sus señales
+ * o variables (JwsimDibujo, app.js).
+ */
+function loadMaquina(svg, vw, vh) {
+  const [w, h, d] = (svg.getAttribute("data-maquina") ?? "").split(/[\s,]+/).map(Number);
+  const t = svg.querySelector("#tft");
+  const rc = (t?.getAttribute("data-recorte") ?? "").split(/[\s,]+/).map(Number);
+  const [vx, vy] = svg.getAttribute("viewBox").split(/\s+/).map(Number);
+  const keys = [...svg.querySelectorAll(".tecla")].map((k) => {
+    const r = k.querySelector("rect");
+    return { sig: k.dataset.btn, x: Number(r.getAttribute("x")) - vx, y: Number(r.getAttribute("y")) - vy, w: Number(r.getAttribute("width")), h: Number(r.getAttribute("height")) };
+  });
+  // Resolución de la textura: suficiente para leer los rótulos sin cargar la
+  // GPU (se vuelve a pintar varias veces por segundo).
+  const k = Math.min(1.25, 900 / vw);
+  const c = document.createElement("canvas");
+  c.width = Math.round(vw * k);
+  c.height = Math.round(vh * k);
+  Object.assign(BOARD, {
+    maquina: { w: w > 0 ? w : 0.6, h: h > 0 ? h : 0.85, d: d > 0 ? d : 0.6 },
+    svg, vw, vh, keys, canvas: c,
+    tft: t ? { x: Number(t.getAttribute("x")) - vx, y: Number(t.getAttribute("y")) - vy, w: Number(t.getAttribute("width")), h: Number(t.getAttribute("height")) } : null,
+    recorte: rc.length === 4 && rc.every(Number.isFinite) ? rc : [0, 0, 320, 170],
+    tex: null, pintando: false, otra: false,
+  });
+  pintarMaquina(() => {
+    BOARD.ready = true;
+    if (V.visible) {
+      V.sig = null;
+      window.Jwsim3D.show(true);
+    }
+  });
+}
+function pintarMaquina(done) {
+  const B = BOARD;
+  if (!B.maquina) return;
+  if (B.pintando) {
+    B.otra = true;
+    return;
+  }
+  B.pintando = true;
+  window.JwsimDibujo?.aplicar(B.svg);
+  const img = new Image();
+  const fin = () => {
+    B.pintando = false;
+    if (B !== BOARD) return;
+    done?.();
+    if (B.otra) {
+      B.otra = false;
+      setTimeout(() => pintarMaquina(), 60);
+    }
+  };
+  img.onload = () => {
+    const ctx = B.canvas.getContext("2d");
+    ctx.clearRect(0, 0, B.canvas.width, B.canvas.height);
+    ctx.drawImage(img, 0, 0, B.canvas.width, B.canvas.height);
+    if (B.tex) B.tex.needsUpdate = true;
+    fin();
+  };
+  img.onerror = fin;
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(B.svg))}`;
+}
+// A lo más 4 veces por segundo: pintar el SVG en la textura cuesta (decodificar
+// la imagen y subirla a la GPU) y las variables llegan cada 100 ms.
+let pintarTimer = null;
+window.addEventListener("jwsim:dibujo", () => {
+  if (!BOARD.ready || !BOARD.maquina || !V.visible || pintarTimer) return;
+  pintarTimer = setTimeout(() => {
+    pintarTimer = null;
+    pintarMaquina();
+  }, 250);
+});
+window.jwsim?.onSceneBoardChanged?.(() => {
+  BOARD = { ready: false, loading: false };
+  loadBoard();
+  if (V.visible) {
+    V.sig = null;
+    window.Jwsim3D.show(true);
+  }
+});
+/** La máquina de una placa externa: cuerpo, frente pintado, pantalla en vivo y teclas. */
+function maquinaExterna(id) {
+  const B = BOARD;
+  const M = B.maquina;
+  const g = new THREE.Group();
+  const S = M.w / B.vw;
+  const H = B.vh * S;
+  const body = box(M.w * 0.995, H * 0.995, M.d, mat(0xe6e9ed, { roughness: 0.45, metalness: 0.25 }));
+  body.position.set(0, H / 2, 0);
+  g.add(body);
+  B.tex = new THREE.CanvasTexture(B.canvas);
+  B.tex.colorSpace = THREE.SRGBColorSpace;
+  B.tex.anisotropy = 4;
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(M.w, H), new THREE.MeshStandardMaterial({ map: B.tex, transparent: true, alphaTest: 0.05, roughness: 0.5 }));
+  front.position.set(0, H / 2, M.d / 2 + 0.001);
+  g.add(front);
+  const X = (px) => (px - B.vw / 2) * S;
+  const Y = (py) => H - py * S;
+  const zF = M.d / 2 + 0.002;
+  const appTft = document.getElementById("tft");
+  let tex = null;
+  if (B.tft && appTft) {
+    tex = new THREE.CanvasTexture(appTft);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const [rx, ry, rw, rh] = B.recorte;
+    tex.repeat.set(rw / 320, rh / 170);
+    tex.offset.set(rx / 320, 1 - (ry + rh) / 170);
+    const t = B.tft;
+    const tp = new THREE.Mesh(new THREE.PlaneGeometry(t.w * S, t.h * S), new THREE.MeshBasicMaterial({ map: tex }));
+    tp.position.set(X(t.x + t.w / 2), Y(t.y + t.h / 2), zF);
+    g.add(tp);
+  }
+  const keyM = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const hits = B.keys.map((k) => {
+    const m = box(k.w * S, k.h * S, 0.004, keyM);
+    m.position.set(X(k.x + k.w / 2), Y(k.y + k.h / 2), zF + 0.002);
+    g.add(m);
+    return { mesh: m, id: k.sig, key: k.sig };
+  });
+  const mods = [{ id, live: [], update: () => tex && window.JwsimScene?.running?.() && (tex.needsUpdate = true) }];
+  return { group: g, W: M.w, D: M.d, H, legH: 0, bottom: 0, bench: false, maquina: true, vfds: [], plcs: [], contactors: [], mods, lamps: [], fuses: [], hits, controls: [], diagTerms: [], folio: [], labJacks: [], cords: [] };
 }
 /** Recorte [y1, y2] (px del dibujo) de la textura del frente, en un plano. */
 function boardSlice(S, y1, y2, z) {
