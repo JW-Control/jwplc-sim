@@ -4297,7 +4297,9 @@ function loadMaquina(svg, vw, vh) {
     const r = k.querySelector("rect");
     return { sig: k.dataset.btn, x: Number(r.getAttribute("x")) - vx, y: Number(r.getAttribute("y")) - vy, w: Number(r.getAttribute("width")), h: Number(r.getAttribute("height")) };
   });
-  const k = Math.min(2, 1400 / vw);
+  // Resolución de la textura: suficiente para leer los rótulos sin cargar la
+  // GPU (se vuelve a pintar varias veces por segundo).
+  const k = Math.min(1.25, 900 / vw);
   const c = document.createElement("canvas");
   c.width = Math.round(vw * k);
   c.height = Math.round(vh * k);
@@ -4345,8 +4347,15 @@ function pintarMaquina(done) {
   img.onerror = fin;
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(B.svg))}`;
 }
+// A lo más 4 veces por segundo: pintar el SVG en la textura cuesta (decodificar
+// la imagen y subirla a la GPU) y las variables llegan cada 100 ms.
+let pintarTimer = null;
 window.addEventListener("jwsim:dibujo", () => {
-  if (BOARD.ready && BOARD.maquina && V.visible) pintarMaquina();
+  if (!BOARD.ready || !BOARD.maquina || !V.visible || pintarTimer) return;
+  pintarTimer = setTimeout(() => {
+    pintarTimer = null;
+    pintarMaquina();
+  }, 250);
 });
 window.jwsim?.onSceneBoardChanged?.(() => {
   BOARD = { ready: false, loading: false };
