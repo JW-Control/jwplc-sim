@@ -3786,10 +3786,17 @@ function wireUi() {
   $("btn-stop").addEventListener("click", stopSim);
   $("sel-speed").addEventListener("change", (e) => setSpeed(Number(e.target.value)));
   $("buz-sound").addEventListener("click", () => {
+    if (!window.JwsimSound) return;
     window.JwsimSound.enabled = !window.JwsimSound.enabled;
+    paintBuzSound();
   });
-  window.JwsimSound?.onChange(paintBuzSound);
-  paintBuzSound();
+  // sound.js carga después de app.js: el botón se engancha cuando ya existe.
+  const hookBuzSound = () => {
+    window.JwsimSound?.onChange(paintBuzSound);
+    paintBuzSound();
+  };
+  if (window.JwsimSound || document.readyState !== "loading") hookBuzSound();
+  else window.addEventListener("DOMContentLoaded", hookBuzSound, { once: true });
   for (const b of document.querySelectorAll(".mode .seg[data-mode]")) b.addEventListener("click", () => setInputMode(b.dataset.mode));
   api.onFileChanged(onExternalChange);
   api.onProjectChanged?.(onExternalProjectChange);
