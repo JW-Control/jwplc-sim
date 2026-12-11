@@ -1194,8 +1194,9 @@ ipcMain.handle("sketch:build", async (_e, dir) => {
   const ext = externalBoardFor(dir);
   if (ext) forward("build:log", `[build] placa externa (modo desarrollador): ${ext.nombre}`);
   // Su dibujo para Escena y 3D (si trae uno): las vistas lo recargan al cambiar.
-  if ((ext?.dibujo ?? null) !== (dibujoExterno ?? null)) {
-    dibujoExterno = ext?.dibujo ?? null;
+  if ((ext?.dibujo ?? null) !== dibujoExterno.escena || (ext?.tarjeta ?? null) !== dibujoExterno.placa) {
+    dibujoExterno.escena = ext?.dibujo ?? null;
+    dibujoExterno.placa = ext?.tarjeta ?? null;
     forward("scene:boardChanged");
   }
   const r = await buildInWorker(dir, outDir, ext ? { options: ext.options } : {});
@@ -1671,12 +1672,13 @@ ipcMain.handle("scene:symbols", () => {
   return out;
 });
 
-// Dibujo de la placa. uso "escena" (Escena y 3D): con una placa externa que
-// trae su propio dibujo (modo desarrollador, placa.json "dibujo"), ese; si no
-// (y siempre en la pestaña Placa), el JWPLC Basic.
-let dibujoExterno = null;
+// Dibujo de la placa. uso "escena" (Escena y 3D) o "placa" (pestaña Placa):
+// con una placa externa que trae su propio dibujo (modo desarrollador,
+// placa.json "dibujo" y "tarjeta"), ese; si no, el JWPLC Basic.
+const dibujoExterno = { escena: null, placa: null };
 ipcMain.handle("scene:boardSvg", (_e, uso) => {
-  if (uso === "escena" && dibujoExterno && existsSync(dibujoExterno)) return readFileSync(dibujoExterno, "utf8");
+  const propio = uso === "escena" || uso === "placa" ? dibujoExterno[uso] : null;
+  if (propio && existsSync(propio)) return readFileSync(propio, "utf8");
   return readFileSync(join(import.meta.dirname, "renderer", "assets", "jwplc-basic.svg"), "utf8");
 });
 

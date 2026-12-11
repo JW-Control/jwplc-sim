@@ -388,16 +388,23 @@ function buildBoard() {
   placeBoard().catch((e) => consoleWrite(`[placa] ${e.message}\n`, "sys"));
 }
 
+// Lo que se acomoda según el dibujo actual (fit lo lee; placeBoard lo cambia
+// al pasar del JWPLC Basic a la tarjeta de una placa externa y viceversa).
+const plcView = { vw: 1, vh: 1, ready: false };
 async function placeBoard() {
-  const text = (await api.sceneBoardSvg()).replace(/<\?xml[^>]*>/, "").replace(/<!--[\s\S]*?-->/g, "");
+  // Pestaña Placa: el JWPLC Basic o, en modo desarrollador, la tarjeta propia
+  // de una placa externa (placa.json "tarjeta", app/lib/placas-externas.mjs).
+  const text = (await api.sceneBoardSvg("placa")).replace(/<\?xml[^>]*>/, "").replace(/<!--[\s\S]*?-->/g, "");
   // Ids propios (la app ya usa #tft y #btn-* en la barra).
   const art = $("plc-art");
-  art.innerHTML = text.replace(/\bid="([^"]+)"/g, 'id="plcart-$1"').replace(/href="#/g, 'href="#plcart-');
+  art.innerHTML = text.replace(/\bid="([^"]+)"/g, 'id="plcart-$1"').replace(/href="#/g, 'href="#plcart-').replace(/url\(#/g, "url(#plcart-");
   const svg = art.querySelector("svg");
+  const externa = svg.hasAttribute("data-nombre");
+  $("plc").classList.toggle("externa", externa);
   // Solo el frente (pantalla, botonera y LEDs de entrada): el recuadro del
   // panel frontal del dibujo, sin las borneras. Las salidas, cuyos LEDs están
   // en la bornera inferior, van en la tira de abajo (#outputs).
-  const front = svg.querySelector('rect[rx="26"]');
+  const front = externa ? null : svg.querySelector('rect[rx="26"]');
   const full = svg.getAttribute("viewBox").split(/\s+/).map(Number);
   // Sin los bordes: arriba asoman las borneras (terminan 1 px dentro del
   // frente) y abajo el cuerpo inferior, que empieza antes del borde.
@@ -412,41 +419,66 @@ async function placeBoard() {
   svg.setAttribute("viewBox", `${vx} ${vy} ${vw} ${vh}`);
   svg.removeAttribute("width");
   svg.removeAttribute("height");
+  Object.assign(plcView, { vw, vh });
   // El mayor tamaño que entra en el panel sin deformar el dibujo.
-  // El alto libre es el del panel menos la fila de LEDs y la tira de
-  // salidas, que van pegadas arriba y abajo del frente; el conjunto queda
-  // centrado (ver .plc). La tira escala con el frente (--plc-w): los 8
+  // El alto libre es el del panel menos la fila de LEDs y las tiras de
+  // entradas y salidas, que van pegadas arriba y abajo del frente; el conjunto
+  // queda centrado (ver .plc). La tira escala con el frente (--plc-w): los 8
   // relés siempre en una fila.
   const fit = () => {
     const plc = $("plc");
     const cs = getComputedStyle(plc);
     const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
     const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-    const leds = plc.querySelector(".plc-leds");
-    const strip = plc.querySelector(".out-strip");
-    const used = (leds?.offsetHeight ?? 0) + (strip?.offsetHeight ?? 0) + 8;
+    const used = [...plc.querySelectorAll(".plc-leds, .out-strip")].reduce((a, el) => a + el.offsetHeight, 0) + 8;
     const availH = plc.clientHeight - padY - used;
-    const w = Math.min(plc.clientWidth - padX, (availH * vw) / vh, 900);
+    const w = Math.min(plc.clientWidth - padX, (availH * plcView.vw) / plcView.vh, 900);
     if (w > 0) {
-      Object.assign($("plc-stage").style, { width: `${w}px`, height: `${(w * vh) / vw}px` });
+      Object.assign($("plc-stage").style, { width: `${w}px`, height: `${(w * plcView.vh) / plcView.vw}px` });
       plc.style.setProperty("--plc-w", `${w}px`);
       plc.style.setProperty("--plc-k", String(Math.round((w / 600) * 1000) / 1000));
     }
   };
-  new ResizeObserver(fit).observe($("plc"));
-  fit();
-  // Nitidez de la pantalla según el tamaño con que quedó (ver fitTftRendering).
-  new ResizeObserver(() => fitTftRendering($("tft"))).observe($("tft"));
-  matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener?.("change", () => fitTftRendering($("tft")));
+  if (!plcView.ready) {
+    plcView.ready = true;
+    new ResizeObserver(fit).observe($("plc"));
+    // Nitidez de la pantalla según el tamaño con que quedó (ver fitTftRendering).
+    new ResizeObserver(() => fitTftRendering($("tft"))).observe($("tft"));
+    matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener?.("change", () => fitTftRendering($("tft")));
+  }
   const num = (el, k) => Number(el.getAttribute(k));
   const place = (el, x, y, w, h) =>
     Object.assign(el.style, { left: `${((x - vx) / vw) * 100}%`, top: `${((y - vy) / vh) * 100}%`, width: `${(w / vw) * 100}%`, height: `${(h / vh) * 100}%` });
   const tft = svg.querySelector("#plcart-tft");
-  place($("tft"), num(tft, "x"), num(tft, "y"), num(tft, "width"), num(tft, "height"));
+  // data-recorte="x y w h": solo esa parte del canvas de 320×170 cae en el
+  // recuadro (el canvas se agranda y se recorta con clip-path).
+  const rc = (tft.getAttribute("data-recorte") ?? "").split(/[\s,]+/).map(Number);
+  const [rx, ry, rw, rh] = rc.length === 4 && rc.every(Number.isFinite) ? rc : [0, 0, 320, 170];
+  const [tx, ty, tw, th] = ["x", "y", "width", "height"].map((k) => num(tft, k));
+  const sx = tw / rw, sy = th / rh;
+  place($("tft"), tx - rx * sx, ty - ry * sy, 320 * sx, 170 * sy);
+  $("tft").style.clipPath = rw === 320 && rh === 170 ? "" : `inset(${(ry / 170) * 100}% ${((320 - rx - rw) / 320) * 100}% ${((170 - ry - rh) / 170) * 100}% ${(rx / 320) * 100}%)`;
   for (const key of document.querySelectorAll("#keypad .key")) {
     const r = svg.querySelector(`.tecla[data-btn="${key.dataset.btn}"] rect`);
+    key.hidden = !r;
     if (r) place(key, num(r, "x"), num(r, "y"), num(r, "width"), num(r, "height"));
   }
+  // Entradas: sobre la bornera del dibujo o, si el dibujo no la tiene, en su tira.
+  const inputs = $("inputs");
+  $("in-strip").hidden = !externa;
+  if (externa) {
+    $("in-strip").appendChild(inputs);
+    for (const b of inputs.querySelectorAll(".io")) {
+      b.removeAttribute("style");
+      b.querySelector(".led").removeAttribute("style");
+      if (!b.querySelector(".io-label")) b.insertAdjacentHTML("beforeend", `<span class="io-label">${b.dataset.signal.replace("_", ".")}</span>`);
+    }
+    fit();
+    return;
+  }
+  if (inputs.parentElement !== $("plc-stage")) $("plc-stage").appendChild(inputs);
+  for (const l of inputs.querySelectorAll(".io-label")) l.remove();
+  fit();
   const screw = (sig) => svg.querySelector(`.borne[data-senal="${sig}"]`);
   const led = (sig) => svg.querySelector(`.led-ancla[data-senal="${sig}"]`);
   const pitch = Number(svg.getAttribute("data-grid")) || 57;
@@ -468,6 +500,8 @@ async function placeBoard() {
     }
   }
 }
+// Otra placa externa (o ninguna) al compilar: la pestaña Placa cambia de dibujo.
+api.onSceneBoardChanged?.(() => placeBoard().catch((e) => consoleWrite(`[placa] ${e.message}\n`, "sys")));
 
 // ------------------------------------------------------------- pantalla y botonera
 let tftCtx = null;

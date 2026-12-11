@@ -10,7 +10,11 @@
 // placa.json (rutas relativas a su carpeta):
 //   { "id", "nombre", "packageBoard": "esp32", "simBoardDir": "placa",
 //     "sketch": "../../MiSketch", "libraries": [...], "defines": [...],
-//     "dibujo": "escena/maquina.svg" }
+//     "dibujo": "escena/maquina.svg", "tarjeta": "escena/tarjeta.svg" }
+//
+// "tarjeta" (opcional): frente de la placa para la pestaña Placa, en vez del
+// JWPLC Basic: un SVG con #tft [data-recorte] y .tecla[data-btn] > rect (las
+// teclas que no estén se ocultan). Las entradas I0 van en una tira aparte.
 //
 // "dibujo" (opcional): SVG propio de la placa para las vistas Escena y 3D
 // (por ejemplo, la máquina con la placa en su frente). Vive en la carpeta de
@@ -49,6 +53,7 @@ export function externalBoards(env = process.env) {
           defines: cfg.defines ?? [],
         },
         dibujo: typeof cfg.dibujo === "string" && cfg.dibujo ? resolve(dir, cfg.dibujo) : null,
+        tarjeta: typeof cfg.tarjeta === "string" && cfg.tarjeta ? resolve(dir, cfg.tarjeta) : null,
       });
     } catch {
       // placa.json inválido: se ignora (el modo desarrollador no debe romper la app)
