@@ -501,7 +501,10 @@ async function placeBoard() {
   }
 }
 // Otra placa externa (o ninguna) al compilar: la pestaña Placa cambia de dibujo.
-api.onSceneBoardChanged?.(() => placeBoard().catch((e) => consoleWrite(`[placa] ${e.message}\n`, "sys")));
+api.onSceneBoardChanged?.((info) => {
+  BUZZER_PIN = Number.isInteger(info?.buzzer) ? info.buzzer : 26;
+  placeBoard().catch((e) => consoleWrite(`[placa] ${e.message}\n`, "sys"));
+});
 
 // ------------------------------------------------------------- pantalla y botonera
 let tftCtx = null;
@@ -1666,7 +1669,9 @@ function onReplayEnd(m) {
 
 // Buzzer de la placa (GPIO26, LEDC): sonido con los instantes del runner y
 // LED «BUZ» con el último estado de cada tanda.
-const BUZZER_PIN = 26;
+// GPIO del buzzer: 26 en el JWPLC Basic; una placa externa puede traer otro
+// (placa.json "buzzer", llega con scene:boardChanged).
+let BUZZER_PIN = 26;
 function onPwm(items) {
   const bz = items.filter((i) => i[1] === BUZZER_PIN);
   if (!bz.length) return;

@@ -16,6 +16,9 @@
 // JWPLC Basic: un SVG con #tft [data-recorte] y .tecla[data-btn] > rect (las
 // teclas que no estén se ocultan). Las entradas I0 van en una tira aparte.
 //
+// "buzzer" (opcional): GPIO del buzzer de la placa (el JWPLC Basic usa el 26);
+// la interfaz hace sonar ese pin y prende el LED BUZ.
+//
 // "dibujo" (opcional): SVG propio de la placa para las vistas Escena y 3D
 // (por ejemplo, la máquina con la placa en su frente). Vive en la carpeta de
 // la placa, fuera de este repositorio. La pestaña Placa sigue con el JWPLC
@@ -54,6 +57,7 @@ export function externalBoards(env = process.env) {
         },
         dibujo: typeof cfg.dibujo === "string" && cfg.dibujo ? resolve(dir, cfg.dibujo) : null,
         tarjeta: typeof cfg.tarjeta === "string" && cfg.tarjeta ? resolve(dir, cfg.tarjeta) : null,
+        buzzer: Number.isInteger(cfg.buzzer) && cfg.buzzer >= 0 && cfg.buzzer < 40 ? cfg.buzzer : null,
       });
     } catch {
       // placa.json inválido: se ignora (el modo desarrollador no debe romper la app)
