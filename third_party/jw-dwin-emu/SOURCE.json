@@ -1,0 +1,21 @@
+{
+  "repo": "JW-Control/JW_DWIN_Editor",
+  "path": "src/emu",
+  "commit": "9376157a9eeec316e9c7eb8084e85de8781f89e9",
+  "dirty": false,
+  "files": {
+    "crc.js": "6d5ddc00820bea34fc5216fc66452080e6a54386f8549c52bb7fe28fda0cce9b",
+    "display.js": "d298b82310555c00958c9a3f2338d8497fc67369eb094d1cd7dcc8872e0c2963",
+    "dwin.js": "8a0b996a330ae85c112e418ea0a475bd3acc9331db585fb9fae955dfd0feb2c1",
+    "envelope.js": "2d2bca5b1e4c57c71779946fbbd0d6f54fe185a06bcc92baf20169acf8ff3103",
+    "events.js": "d819004f49d3a45500378fb93e345c6c8b2be0a5dcd2982f380266022efc988d",
+    "font0.js": "a60ca735241747a88d915c575c49a26e747d9f44b260717acb145a58472d6465",
+    "index.js": "33729d51b5720a7c6c9513d29353e7d26b6aab3dd090fab91a9f827a0a5cc73e",
+    "link.js": "0dcd444236bd76cfa84530792a6c1b5057a51a33a6497343c82f77b1a59a676f",
+    "memory.js": "e6ceb4942f025463192680ab2102a621eb50c859d11e0d7b5def629b2b89eefd",
+    "modbus.js": "ddab9879f8e9a43682f4f49f6a82991365544f762d7e0768ef86f3286076a0f6",
+    "package.js": "e1675ac59118d3103eaaaba2b43b55e07bfc28de5d62c9b9008eeb851eb393b8",
+    "session.js": "2773f079c4def3a1589537034ce233de894372688fa672fc07151d9cff2c03f0",
+    "view.js": "68185604ae461a28aec9e4649709f3c82ee9c0d93fe02bd761a27daee94960f8"
+  }
+}

@@ -558,6 +558,7 @@ Corte de los 24 VDC del PLC en la app (`SceneSession`): si el JWPLC Basic tiene 
 | `temp-controller` | L, N, A, B, R1 R2 R3, 11-14, 21-24 | Controlador 48 × 48 con RS-485 (dir. 4): PT100 cableada (sonda `pt100`, p. ej. la del fermentador) o simulada; ON-OFF con histéresis, calentar o enfriar; alarma por desvío o sonda abierta. Input 0 = PV × 10, 1 = estado; holding 0-3 = SV, histéresis, modo y desvío (06, 16) |
 | `usb-rs485` | A, B, GND | Conversor USB a RS-485 de la PC tipo ZK-U485 (CH340G + MAX485): con A y B cableados a RS485_A/B de la placa, la app abre su COM (`com`, COM20 por defecto: el otro programa abre COM21 del par com0com) y lo une a la UART2 (`app/lib/host-link.mjs`). Fallas: `eco` (la PC recibe lo que transmite), `abInvertidos` (bits invertidos en los dos sentidos; cruzar A y B en la escena hace lo mismo y ambas cosas se anulan) y `sinTerminacion` (`tasaErrores` % de bytes con un bit cambiado, con semilla). Sin cablear no pasa nada salvo el eco. `Scene.hostPorts()` da el enlace y su cableado |
 | `usb-pc` | USB | Cable USB del puerto USB-C de la placa (borne `USB`) a la PC: el Monitor serie (UART0) en el COM del parámetro `com` |
+| `dwin-hmi` | +, −, A, B | Pantalla táctil DWIN T5L (DGUS II) en la puerta del tablero, esclava Modbus RTU en el bus RS-485 (§4.4): páginas de un paquete de pantalla de JW DWIN; toques en el símbolo y en la Planta 3D. Sin alimentación no responde y al volver arranca de nuevo |
 | `potentiometer` | 1 2 3 | Potenciómetro de panel de 22 mm, 5 kΩ lineal: sonda `pot` (3, 2 cursor, 1) con la posición de la perilla (acción `pos`, se arrastra; queda en el parámetro `posicion`). Para la referencia de un variador: 3 a 10V, 2 a AVI y 1 a ACM |
 | `signal-source` | + - | Calibrador de lazo 4-20 mA / 0-10 V (parámetro `modo`), ajustable de 0 a 100 % (acción `valor`): sonda `4-20mA` o `0-10V` en + y -; salida `texto` («12.00 mA») |
 | `motor-1ph` | U1 U2 PE (+ Z1 Z2) | Monofásico WEG 220 V con capacitor de arranque: principal U1-U2 y auxiliar Z1-Z2. Parámetro `bornera`: «2 cables» (auxiliar puenteado de fábrica, adelante) o «4 cables» (Z1 y Z2 al tablero, para invertir el giro). El auxiliar solo actúa bajo el 75 % de la velocidad (interruptor centrífugo): sin él el motor zumba (`bloqueado`); el sentido lo da su polaridad respecto del principal y a velocidad no se invierte. Corriente: principal 6 × In al arrancar o zumbando y auxiliar 2 × In mientras actúa (`In` 5,6 A, `carga`). `jwsim/motor` queda como motor genérico de 230 VAC o 24 VDC (U1-U2) de los ejercicios |
@@ -677,8 +678,32 @@ escena modela también el proceso y la instrumentación:
 Límite: la respuesta de los esclavos no queda en la grabación `.stim`; una
 sesión con transmisores se reproduce con la escena, no sin ella.
 
+- **Pantalla táctil DWIN** (`dwin-hmi`, `scene/devices/dwin.mjs`): emula una
+  DWIN T5L con el DWIN OS de Modbus (dirección = VP; funciones 03, 06 y 16;
+  registros de sistema 0x0014, 0x0084, 0x00B0, 0x0010 y 0x009C) con el núcleo
+  de JW DWIN, copiado como JavaScript en `third_party/jw-dwin-emu/`
+  (`node scripts/sync-jw-dwin-emu.mjs <carpeta de JW_DWIN_Editor>`, que anota
+  el commit en `SOURCE.json`). Solo entra ese núcleo: el lector de proyectos
+  DGUS queda en JW DWIN, que exporta el **paquete de pantalla**
+  (`.jwdwin.json`, formato `jwdwin-screen/1`: páginas y controles ya
+  interpretados, memoria inicial, fuentes 0# e imágenes). La escena guarda solo
+  la ruta del paquete (parámetro `paquete`, absoluta o relativa a la carpeta
+  del proyecto: `DeviceContext.baseDir`); el paquete no se copia al proyecto
+  ni a este repositorio. Id y velocidad salen del paquete salvo que se fijen
+  a mano. Salidas: `encendida`, `pagina`, `toques`, `aviso`, `problema` y
+  `pantalla` (lista con un texto JSON de la vista de la página: así no entra
+  al registro de eventos). Los toques llegan por la acción `toque`
+  (`"<n>:<página>:<índice>[:<valor>]"`). La vista la dibuja
+  `app/renderer/dwin-screen.mjs` (símbolo 2D, ventana de valor de la entrada
+  de dato y pantalla en la puerta de la Planta 3D) con el mismo núcleo. El
+  reloj de la pantalla arranca con la hora de la PC o la del parámetro
+  `reloj` y avanza con el tiempo simulado. Paquete de demostración genérico:
+  `tests/examples/JW_DWIN/pantalla-demo/` (`scripts/dwin-demo-package.mjs`).
+
 Pruebas: `scene/tests/modbus.test.mjs` (tramas, excepciones, cableado,
-fallas, modelo del fermentador) y `tests/plant/` con firmware real
+fallas, modelo del fermentador), `scene/tests/dwin.test.mjs` (pantalla DWIN),
+`tests/examples/JW_DWIN/Basic_RS485_escena.jwtest.json` (el ejemplo de JW_DWIN
+contra la pieza) y `tests/plant/` con firmware real
 (sensores por Modbus y lazo cerrado del fermentador). Proyecto para la app:
 `tests/plant/fermentador.jwsim`.
 

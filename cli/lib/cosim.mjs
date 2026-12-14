@@ -28,7 +28,7 @@ export function watchedSignals(scene) {
  * Corre el ejecutable de un sketch con una escena.
  * @param {{
  *   exe: string, args?: string[], launcher?: string,
- *   scene: import("../../scene/scene.mjs").SceneSpec, registry?: any,
+ *   scene: import("../../scene/scene.mjs").SceneSpec, registry?: any, baseDir?: string,
  *   actions?: { at_ns: bigint, device?: string, action?: string, value?: unknown, inject?: any, clear?: any }[],
  *   untilNs: bigint, speed?: number,
  *   maxStepNs?: bigint, probes?: bigint[],
@@ -41,7 +41,7 @@ export function watchedSignals(scene) {
  * las acciones con device "WEB" son suyas y sus lecturas quedan como «WEB.<id>».
  */
 export async function cosim(o) {
-  const scene = o.scene instanceof Scene ? o.scene : new Scene(o.scene, { registry: o.registry });
+  const scene = o.scene instanceof Scene ? o.scene : new Scene(o.scene, { registry: o.registry, baseDir: o.baseDir });
   const actions = [...(o.actions ?? [])].sort((a, b) => (a.at_ns < b.at_ns ? -1 : a.at_ns > b.at_ns ? 1 : 0));
   const proc = new RunnerProcess();
   const watch = watchedSignals(scene);

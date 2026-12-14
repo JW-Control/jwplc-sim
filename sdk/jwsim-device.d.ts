@@ -233,6 +233,8 @@ export interface DeviceInputs {
   wired: Set<string>;
   /** La fuente propia está disparada (cortocircuito o cruce). */
   tripped: boolean;
+  /** Con `earthInput`: el borne PE del equipo llega a la barra de tierra. */
+  earthed?: boolean;
   /** Lecturas de los sensores de corriente (id del sensor → borne → A). */
   currents?: Record<string, Record<string, number>>;
 }
@@ -273,6 +275,8 @@ export interface DeviceContext {
   id: string;
   /** Parámetros con los valores por defecto aplicados. */
   params: Record<string, any>;
+  /** Carpeta del proyecto (para archivos que un parámetro nombra con ruta relativa), si se conoce. */
+  baseDir?: string;
 }
 
 export interface DeviceInstance {

@@ -24,12 +24,14 @@ import { conveyorPhysics } from "./conveyor-physics.mjs";
 import { breaker, earthBar, fuse, feedthrough, motorProtector, rcd, ssr, stackLight, timerRelay } from "./panel.mjs";
 import { energyMeter, remoteIo, tempController } from "./fieldbus.mjs";
 import { usbPc, usbRs485 } from "./comms.mjs";
+import { dwinHmi } from "./dwin.mjs";
 import { pcModbusTcp, remoteIoTcp } from "./network.mjs";
 import { ammeter, floatSwitch, levelElectrodes, levelRelay, pressureSwitch, thermostat, voltmeter } from "./instruments.mjs";
 
 export const builtinDevices = [
   jwplcBasic,
   remoteIo,
+  dwinHmi,
   remoteIoTcp,
   pcModbusTcp,
   power24,

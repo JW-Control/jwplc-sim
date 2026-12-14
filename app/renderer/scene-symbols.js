@@ -53,6 +53,7 @@
     "motor-2v": [200, 140, ["1U", "1V", "1W", "2U", "2V", "2W", "PE"], []],
     "overload-relay": [160, 160, ["1", "3", "5", "95", "97"], ["2", "4", "6", "96", "98"]],
     "vfd-el": [640, 220, ["R", "S", "PE"], ["RA", "RB", "RC", "+24V", "MI2", "MI1", "MI4", "MI3", "MI6", "MI5", "DCM", "+10V", "AVI", "ACM", "SG+", "SG-", "U", "V", "W"]],
+    "dwin-hmi": [320, 240, ["+", "-", "A", "B"], []],
     "power-24vdc": [100, 120, [], ["+V1", "-V1"]],
     "power-230vac": [80, 120, [], ["L", "N"]],
     // Planta (G8): sin bornes; dibujo de proceso, no de un modelo comercial.
@@ -622,6 +623,38 @@
           `<g class="act" data-action="test" data-kind="momentary"><rect x="104" y="${cy - 18}" width="44" height="16" rx="3" fill="#c94b2c"/><text class="sym-tag light" x="126" y="${cy - 6}">TEST</text></g>` +
           `<g class="act" data-action="reset" data-kind="momentary"><rect x="104" y="${cy + 2}" width="44" height="16" rx="3" fill="#2f62d6"/><text class="sym-tag light" x="126" y="${cy + 14}">RESET</text></g>` +
           (o.faltaFase ? `<text class="sym-bad" x="${cx}" y="${h - 34}">FALTA DE FASE</text>` : "")
+        );
+      }
+      case "dwin-hmi": {
+        // Pantalla táctil DWIN: marco, bornera arriba y la página que dibuja
+        // dwin-screen.mjs con la vista de la escena (salida «pantalla»). La
+        // zona de la pantalla recibe los toques (data-kind="dwin", scene.js).
+        const S = window.JwDwinScreen;
+        const view = Array.isArray(o.pantalla) ? o.pantalla[0] : "";
+        const file = String(p.paquete ?? "");
+        const sz = S?.size(file) ?? { width: 800, height: 480 };
+        // La pantalla ocupa el ancho del marco con la proporción del paquete.
+        const sw = w - 40;
+        const sh = Math.min(h - 70, Math.round((sw * sz.height) / sz.width));
+        const sx = 20;
+        const sy = 36 + Math.round((h - 70 - sh) / 2);
+        const url = o.encendida && view ? S?.image(file, view) : null;
+        const msg = !o.encendida
+          ? (window.JwsimScene?.running?.() ? "SIN ALIMENTACIÓN" : `DWIN ${esc(p.pulgadas ?? "7")} pulg.`)
+          : o.problema ?? S?.status(file) ?? "";
+        const name = file.split(/[\\/]/).pop();
+        return (
+          `<rect class="dev-box" x="2" y="20" width="${w - 4}" height="${h - 22}" rx="10" fill="#22262b" stroke="${ink}" stroke-width="1.6"/>` +
+          `<rect x="8" y="2" width="${w - 16}" height="26" rx="4" fill="${face}" stroke="${ink}" stroke-width="1.2"/>` +
+          terminals(type, lay) +
+          `<g class="act" data-action="toque" data-kind="dwin" data-file="${esc(file)}" data-w="${sz.width}" data-h="${sz.height}">` +
+          `<rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" fill="#06080a" stroke="#0d0f12" stroke-width="2"/>` +
+          (url
+            ? `<image class="dwin-img" href="${url}" x="${sx}" y="${sy}" width="${sw}" height="${sh}" preserveAspectRatio="none"/>`
+            : `<text class="sym-tag light" x="${cx}" y="${sy + sh / 2}">${esc(msg || "DWIN")}</text>` +
+              (name && !o.encendida ? `<text class="sym-tag light" x="${cx}" y="${sy + sh / 2 + 18}">${esc(name)}</text>` : "")) +
+          `</g>` +
+          `<text class="sym-tag light" x="${cx}" y="${h - 10}">DWIN · ${o.encendida && o.pagina >= 0 ? `pág. ${o.pagina}` : "T5L"}${o.aviso ? ` · ${esc(o.aviso)}` : ""}</text>`
         );
       }
       case "vfd-el": {

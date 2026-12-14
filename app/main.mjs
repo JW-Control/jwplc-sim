@@ -35,6 +35,7 @@ import { NetBridge } from "./lib/net-bridge.mjs";
 import { SceneSession, wireSnapshot } from "./lib/scene-session.mjs";
 import { RunnerProcess } from "./lib/sim-port.mjs";
 import { Registry, builtinDevices } from "../scene/devices/index.mjs";
+import { packagePath } from "../scene/devices/dwin.mjs";
 import { Scene } from "../scene/scene.mjs";
 import { iecModel } from "../scene/iec.mjs";
 import { buildComponent, checkComponent, componentTerminals, componentVars, BLOCK_KINDS, IO_KINDS, SIGNALS } from "../scene/component.mjs";
@@ -1327,9 +1328,10 @@ ipcMain.handle("sim:start", async (_e, { exe, stim, projectFile, rtc, scene }) =
   // Escena (G7): se valida antes de lanzar el runner. Al reproducir una
   // grabación no hay escena: las entradas salen del .stim.
   let sceneObj = null;
+  dwinBaseDir = projectFile ? dirname(projectFile) : null;
   if (scene?.devices?.length && !stim) {
     try {
-      sceneObj = new Scene(scene, { registry: await registry() });
+      sceneObj = new Scene(scene, { registry: await registry(), baseDir: projectFile ? dirname(projectFile) : undefined });
     } catch (err) {
       return { error: `escena: ${err.message}` };
     }
@@ -1737,6 +1739,15 @@ ipcMain.handle("iec:pdf", async (_e, { pages, css, name, size: req }) => {
     pw.destroy();
     rmSync(tmp, { force: true });
   }
+});
+
+// Pantalla DWIN (scene/devices/dwin.mjs): la vista lee el mismo paquete de
+// pantalla que la pieza, con la ruta relativa a la carpeta del proyecto.
+let dwinBaseDir = null;
+ipcMain.handle("dwin:package", (_e, file) => {
+  const path = packagePath(file, dwinBaseDir ?? undefined);
+  if (!/\.json$/i.test(path)) throw new Error("El paquete de pantalla es un .jwdwin.json");
+  return readFileSync(path, "utf8");
 });
 
 ipcMain.handle("scene:act", (_e, { device, action, value }) => {

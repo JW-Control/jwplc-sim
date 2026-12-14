@@ -88,6 +88,7 @@ export const PREFIX_BY_TYPE = {
   "energy-meter": "PM",
   "temp-controller": "TC",
   "usb-rs485": "TF",
+  "dwin-hmi": "HMI",
   "usb-pc": "XD",
   "pt100-rs485": "BT",
   "ph-rs485": "BPH",

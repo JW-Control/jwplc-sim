@@ -2162,6 +2162,21 @@ function setupPicking(canvas) {
       }
       if (!Sc?.running?.()) return;
       if (!h) return;
+      if (h.dwin) {
+        // Pantalla DWIN: el punto tocado en píxeles de la pantalla (uv del plano).
+        e.stopImmediatePropagation();
+        const uv = ray.intersectObject(h.mesh, false)[0]?.uv;
+        if (!uv) return;
+        V.controls.enabled = false;
+        const up = () => {
+          V.controls.enabled = true;
+          window.removeEventListener("pointerup", up);
+        };
+        window.addEventListener("pointerup", up);
+        const view = outOf(h.id).pantalla?.[0];
+        window.JwDwinScreen?.touch(h.dwin.file, view, uv.x * h.dwin.w, (1 - uv.y) * h.dwin.h, (v) => Sc.act(h.id, "toque", v));
+        return;
+      }
       if (h.key) {
         // Tecla del JWPLC Basic: apretada mientras se mantiene el clic.
         e.stopImmediatePropagation();
@@ -5533,10 +5548,74 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     plateM.position.set(W / 2, top - ph / 2, 0.005);
     hinge.add(plateM);
   }
+  // Pantallas táctiles DWIN: arriba, centradas en la puerta (o en el banco);
+  // los mandos bajan una fila. La página la dibuja dwin-screen.mjs.
+  const dwins = [];
+  const dwinDevs = of("dwin-hmi");
+  const DWIN_W = { "4.3": 0.095, 5: 0.108, 7: 0.154, 10.1: 0.222 };
+  dwinDevs.forEach((d, i) => {
+    const file = String(d.params?.paquete ?? "");
+    const px = window.JwDwinScreen?.size(file) ?? { width: 800, height: 480 };
+    const sw = DWIN_W[String(d.params?.pulgadas ?? "7")] ?? 0.154;
+    const sh = (sw * px.height) / px.width;
+    const dxy = DOOR?.[d.id];
+    let cx = ((i + 0.5) * W) / dwinDevs.length;
+    let cy = bench ? yLow - y0 - 0.14 + sh / 2 + 0.03 : Math.min(H - 0.15 - sh / 2, H * 0.72);
+    if (Array.isArray(dxy)) [cx, cy] = [Number(dxy[0]), Number(dxy[1])];
+    doorAt.set(d.id, { cx, cy, cz: 0 });
+    const dg = new THREE.Group();
+    dg.position.set(cx, cy, 0);
+    if (!bench) {
+      dg.userData.doorDev = d.id;
+      dg.userData.panelSize = [sw + 0.03, sh + 0.04];
+    } else dg.userData.focusId = d.id;
+    hinge.add(dg);
+    doorGroups.push(dg);
+    // Marco negro con el logo abajo, la pantalla al ras y el cuerpo por dentro.
+    const bezel = box(sw + 0.024, sh + 0.034, 0.012, PM.black);
+    bezel.position.set(0, -0.004, 0.017);
+    const c = document.createElement("canvas");
+    c.width = px.width;
+    c.height = px.height;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    screen.position.set(0, 0, 0.0235);
+    const logo = plate(0.04, 0.008, "DWIN", { bg: "#111317", fg: "#9aa1aa", font: "bold 60px sans-serif" });
+    logo.position.set(0, -sh / 2 - 0.011, 0.0232);
+    const back = box(sw + 0.01, sh + 0.01, 0.03, mat(0x2a2e34));
+    back.position.set(0, 0, -0.03);
+    dg.add(bezel, screen, logo, back);
+    const tag = plate(0.1, 0.024, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
+    tag.position.set(0, -sh / 2 - 0.045, 0.012);
+    dg.add(tag);
+    hits.push({ mesh: screen, id: d.id, dwin: { file, w: px.width, h: px.height } });
+    let last = null;
+    dwins.push({
+      id: d.id,
+      screen,
+      update(o) {
+        const view = o.encendida && Array.isArray(o.pantalla) ? o.pantalla[0] : "";
+        const key = `${view}|${window.JwDwinScreen ? 1 : 0}`;
+        if (key === last) return;
+        const painted = view ? window.JwDwinScreen?.paintInto(c, file, view) : false;
+        if (!painted) {
+          const x = c.getContext("2d");
+          x.setTransform(1, 0, 0, 1, 0, 0);
+          x.fillStyle = "#06080a";
+          x.fillRect(0, 0, c.width, c.height);
+        }
+        // Mientras carga el paquete se reintenta en el siguiente cuadro.
+        last = painted || !view ? key : null;
+        tex.needsUpdate = true;
+      },
+    });
+  });
+  const dwinDrop = dwinDevs.length && !bench ? 0.2 : 0;
   door.forEach((d, i) => {
     const cols = bench ? benchCols : Math.max(1, Math.min(4, door.length));
     let cx = bench ? ((i % cols) + 0.5) * (W / cols) : Math.max(0.075, Math.min(W - 0.075, q25(((i % cols) + 0.5) * (W / cols))));
-    let cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : q25(H * 0.72 - Math.floor(i / cols) * 0.225);
+    let cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : q25(H * 0.72 - dwinDrop - Math.floor(i / cols) * 0.225);
     // Puerta armada a mano: centro de cada mando, en metros desde la esquina inferior izquierda de la puerta.
     const dxy = DOOR?.[d.id];
     if (Array.isArray(dxy)) [cx, cy] = [Number(dxy[0]), Number(dxy[1])];
@@ -6184,7 +6263,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     g.add(tw);
   });
   const glandX = (k, n) => -W / 2 + 0.12 + (k * (W - 0.24)) / Math.max(1, n - 1);
-  const live = [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live)];
+  const live = [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live), ...dwins.map((s) => s.screen)];
   // La puerta se hornea aparte (gira entera al abrir y cerrar).
   if (!bench) bakeStatic(hinge, live);
   bakeStatic(g, [hinge, loom, ...live]);
@@ -6308,7 +6387,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     hinge.add(cg);
     return { group: cg, meshes: [tube], plugs, from: w.from, to: w.to, mat: m };
   }
-  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, fuses, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
+  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, fuses, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge, dwins };
 }
 
 // Electrobomba y válvulas de la sala de bombas. Eje de la bomba a lo largo de z
@@ -7717,6 +7796,7 @@ function frame(now) {
       l.lens.material.color.setHex(lit ? l.hex : (l.off ?? dimHex(l.hex)));
     }
     for (const k of V.panel.mods ?? []) k.update(outOf(k.id));
+    for (const s of V.panel.dwins ?? []) s.update(outOf(s.id));
     for (const f of V.panel.fuses ?? []) {
       const b = !!outOf(f.id).blown;
       if (f.blown === b) continue;

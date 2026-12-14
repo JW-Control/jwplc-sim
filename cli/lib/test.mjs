@@ -71,7 +71,7 @@ export function loadTest(file) {
   // Estado no volátil compartido entre corridas (FRAM, NVS, SD, RTC) si hay
   // varias o se pide; si no, cada corrida arranca con la placa de fábrica.
   const shared = t.state === "shared" || runs.length > 1;
-  return { file, name, sketch: t.sketch, runs, shared, scene: t.scene === undefined ? undefined : loadScene(t.scene, file) };
+  return { file, name, sketch: t.sketch, runs, shared, scene: t.scene === undefined ? undefined : loadScene(t.scene, file), sceneDir: typeof t.scene === "string" ? dirname(resolve(dirname(file), t.scene)) : dirname(file) };
 }
 
 // Fallas inyectadas (gate JWSIM_G9_FAULT_INJECTION). Las de la placa se
@@ -141,6 +141,7 @@ async function runWithScene(exe, args, test, r) {
     args,
     launcher: exe.endsWith(".exe") && process.platform !== "win32" ? "wine" : undefined,
     scene: test.scene,
+    baseDir: test.sceneDir,
     untilNs: BigInt(Math.round(r.until_ms * 1e6)),
     actions: [...(r.actions ?? []), ...expandFaults(r.faults, true).actions].map((a) => ({ ...a, at_ns: BigInt(Math.round(a.at_ms * 1e6)) })),
     // Consola fechada con precisión de 5 ms (la escena despierta al runner al menos así).

@@ -1907,7 +1907,7 @@
   }
 
   function nextId(type) {
-    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "pushbutton-latch": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", fuse: "F", buzzer: "HA", relay: "K", "relay-4": "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", ssr: "K", breaker: "Q", rcd: "Q", "earth-bar": "XE", transformer: "TR", igniter: "EI", "kuka-kr60": "R", feedthrough: "X", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD" }[type.split("/")[1]] ?? "D";
+    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "pushbutton-latch": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", fuse: "F", buzzer: "HA", relay: "K", "relay-4": "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", ssr: "K", breaker: "Q", rcd: "Q", "earth-bar": "XE", transformer: "TR", igniter: "EI", "kuka-kr60": "R", feedthrough: "X", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD", "dwin-hmi": "HMI" }[type.split("/")[1]] ?? "D";
     for (let n = 1; ; n++) if (!devById(`${prefix}${n}`)) return `${prefix}${n}`;
   }
 
@@ -2458,6 +2458,8 @@
 
   function wirePointer() {
     const svg = $("scene-svg");
+    // Pantalla DWIN: el paquete terminó de cargar; se redibuja su símbolo.
+    window.addEventListener("jwdwin-ready", () => S.running && render(true));
     // Rueda presionada (o clic derecho): sin desplazamiento automático ni menú.
     svg.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
     svg.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -2556,6 +2558,17 @@
         const local = (q) => (spec.startsWith("y") ? q.y - (dev.y ?? 0) - o0.y : q.x - (dev.x ?? 0) - o0.x);
         S.drag = { kind: "act", dev, action, spec, local, off: local(w) - window.JwsimSymbols.dragPos(spec, cur), last: cur, moved: false };
         svg.setPointerCapture(e.pointerId);
+        return;
+      }
+      // Pantalla DWIN: el punto tocado, en píxeles de la pantalla del paquete.
+      if (actEl?.dataset.kind === "dwin" && devEl && S.running) {
+        e.preventDefault();
+        const id = devEl.dataset.id;
+        const r = actEl.getBoundingClientRect();
+        const x = ((e.clientX - r.left) / r.width) * Number(actEl.dataset.w);
+        const y = ((e.clientY - r.top) / r.height) * Number(actEl.dataset.h);
+        const view = out(id).outputs?.pantalla?.[0];
+        window.JwDwinScreen?.touch(actEl.dataset.file, view, x, y, (v) => act(id, "toque", v));
         return;
       }
       if (actEl && devEl && S.running) {
@@ -4135,6 +4148,8 @@
       const run = kind === "running" || kind === "paused" || kind === "break";
       if (run === S.running) return;
       S.running = run;
+      // Pantalla DWIN: al arrancar se vuelve a leer el paquete (pudo exportarse de nuevo).
+      if (run) for (const d of S.spec?.devices ?? []) if (baseType(d.type) === "dwin-hmi") window.JwDwinScreen?.reload(String(d.params?.paquete ?? ""));
       if (!run) window.JwsimDiag?.onStop?.();
       updateUndoRedoButtons();
       window.Jwsim3D?.onRun?.();

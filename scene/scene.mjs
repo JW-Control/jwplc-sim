@@ -167,7 +167,7 @@ export class Scene {
 
   /**
    * @param {SceneSpec} spec
-   * @param {{ registry?: Registry }} [opts]
+   * @param {{ registry?: Registry, baseDir?: string }} [opts] baseDir: carpeta del proyecto (archivos que nombran los parámetros)
    */
   constructor(spec, opts = {}) {
     const registry = opts.registry ?? new Registry();
@@ -179,7 +179,7 @@ export class Scene {
       const def = registry.get(d.type, d.version);
       const params = resolveParams(def, d.params);
       const el = def.electrical?.(params) ?? {};
-      const inst = def.create({ id: d.id, params });
+      const inst = def.create({ id: d.id, params, ...(opts.baseDir ? { baseDir: opts.baseDir } : {}) });
       this.devices.set(d.id, {
         id: d.id,
         def,

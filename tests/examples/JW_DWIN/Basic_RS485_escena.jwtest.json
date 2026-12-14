@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/jwsim-test-1.json",
+  "$comment": "Basic_RS485 con la pieza «Pantalla DWIN» en la escena (paquete de demostración pantalla-demo, scripts/dwin-demo-package.mjs) en vez de tramas a mano: la pantalla pasa a la página 0x10, el enlace queda en línea sin errores, un toque en la tecla suma 1 al contador y, al quitarle la alimentación, el enlace cae.",
+  "sketch": "package:libraries/JW_DWIN/examples/Basic_RS485",
+  "scene": {
+    "devices": [
+      { "id": "plc", "type": "jwsim/jwplc-basic", "x": 200, "y": 220 },
+      { "id": "PS1", "type": "jwsim/power-24vdc", "x": 0, "y": 220 },
+      { "id": "HMI1", "type": "jwsim/dwin-hmi", "params": { "paquete": "pantalla-demo/demo.jwdwin.json" }, "x": 720, "y": 220 }
+    ],
+    "wiring": [
+      { "from": "PS1.+V1", "to": "plc.24VDC" },
+      { "from": "PS1.-V1", "to": "plc.M0" },
+      { "from": "PS1.+V1", "to": "HMI1.+" },
+      { "from": "HMI1.-", "to": "PS1.-V1" },
+      { "from": "plc.RS485_A", "to": "HMI1.A" },
+      { "from": "plc.RS485_B", "to": "HMI1.B" }
+    ]
+  },
+  "until_ms": 3500,
+  "actions": [
+    { "at_ms": 1500, "device": "HMI1", "action": "toque", "value": "1:16:0" },
+    { "at_ms": 2500, "inject": { "kind": "open", "wire": "PS1.+V1 HMI1.+" } }
+  ],
+  "expect": {
+    "console": [
+      { "match": "Timeout", "port": 0, "count": 0, "before_ms": 2500 },
+      { "match": "^\\[\\d+\\] link \\| offline: Timeout$", "port": 0, "count": 1, "after_ms": 2500 }
+    ],
+    "scene": {
+      "state": [
+        { "at_ms": 1400, "HMI1.encendida": true, "HMI1.pagina": 16, "HMI1.toques": 0 },
+        { "at_ms": 2400, "HMI1.toques": 1 },
+        { "at_ms": 3000, "HMI1.encendida": false }
+      ]
+    }
+  }
+}

@@ -14,6 +14,14 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 JW Control"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
+# Núcleo del emulador de pantallas DWIN, generado desde JW DWIN
+# (scripts/sync-jw-dwin-emu.mjs): MIT, como JW DWIN.
+[[annotations]]
+path = ["third_party/jw-dwin-emu/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 JW Control"
+SPDX-License-Identifier = "MIT"
+
 [[annotations]]
 path = ["schema/**"]
 precedence = "aggregate"

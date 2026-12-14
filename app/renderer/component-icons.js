@@ -69,6 +69,7 @@
     stairs: '<path d="M4 19h4v-4h4v-4h4V7h4"/>',
     fence: '<path d="M4 5v14M12 5v14M20 5v14M4 9h16M4 15h16"/>',
     meter: '<rect x="5" y="4" width="14" height="16" rx="1.5"/><circle cx="12" cy="11" r="3.5"/><path d="M12 11l2-1.8M8 17h8"/>',
+    hmi: '<rect x="3" y="5" width="18" height="13" rx="1.5"/><rect x="5.5" y="7.5" width="13" height="8" rx="0.5"/><path d="M10 21h4M12 18v3"/>',
   };
 
   function keyFor(typeOrKind) {
@@ -92,6 +93,7 @@
     if (t.includes("selector")) return "selector";
     if (t.includes("pilot-lamp")) return "lamp";
     if (t.includes("vfd")) return "vfd";
+    if (t.includes("dwin")) return "hmi";
     if (t.includes("motor")) return "motor";
     if (t.includes("buzzer")) return "buzzer";
     if (t.includes("conveyor")) return "conveyor";
