@@ -1,0 +1,336 @@
+{
+  "format": "jwcomp/1",
+  "type": "jwcontrol/invernadero-ventilado",
+  "version": "0.2.0",
+  "name": "Invernadero con 5 extractores",
+  "category": "Planta",
+  "author": "jwcontrol",
+  "license": "MIT",
+  "description": "Invernadero con malla antiáfida y Raschel (de unos 8,8 × 10 × 3,2 m). Emula la hora del día: el sol sigue una curva de seno entre la salida y la puesta, y la temperatura exterior oscila entre la mínima (≈ 3 a. m.) y la máxima (≈ 3 p. m.). El deslizador «Cielo despejado» baja el sol en días nublados. Cada extractor que gira enfría el aire: lee M1…M5 de la escena (salida running). Entrega dos PT100 de 3 hilos: B1 (centro, a 1,5 m en sombra) y B2 (cerca de los extractores, un poco más caliente). Modelo de 1.er orden: T objetivo = T exterior + ganancia solar × sol / (1 + k × extractores); la temperatura la sigue con τ.",
+  "stepMs": 1000,
+  "parameters": [
+    {
+      "id": "horaInicio",
+      "label": "Hora al iniciar la simulación",
+      "type": "number",
+      "default": 8,
+      "unit": "h",
+      "hint": "0 a 24 (8 = 8:00 a. m.)",
+      "group": "Día"
+    },
+    {
+      "id": "tExtMin",
+      "label": "Temperatura exterior mínima (≈ 3 a. m.)",
+      "type": "number",
+      "default": 19,
+      "unit": "°C",
+      "group": "Día"
+    },
+    {
+      "id": "tExtMax",
+      "label": "Temperatura exterior máxima (≈ 3 p. m.)",
+      "type": "number",
+      "default": 26,
+      "unit": "°C",
+      "group": "Día"
+    },
+    {
+      "id": "salida",
+      "label": "Salida del sol",
+      "type": "number",
+      "default": 5.5,
+      "unit": "h",
+      "group": "Día"
+    },
+    {
+      "id": "puesta",
+      "label": "Puesta del sol",
+      "type": "number",
+      "default": 18.5,
+      "unit": "h",
+      "group": "Día"
+    },
+    {
+      "id": "gananciaSol",
+      "label": "Subida por el sol sin ventilar",
+      "type": "number",
+      "default": 16,
+      "unit": "°C",
+      "group": "Modelo"
+    },
+    {
+      "id": "kVent",
+      "label": "Efecto de cada extractor",
+      "type": "number",
+      "default": 0.35,
+      "unit": "1/extractor",
+      "group": "Modelo"
+    },
+    {
+      "id": "tau",
+      "label": "τ del aire",
+      "type": "number",
+      "default": 240,
+      "unit": "s",
+      "group": "Modelo"
+    },
+    {
+      "id": "offsetB2",
+      "label": "B2 sobre B1",
+      "type": "number",
+      "default": 1,
+      "unit": "°C",
+      "group": "Modelo"
+    },
+    {
+      "id": "src_f1",
+      "label": "Extractor 1 (equipo.salida)",
+      "type": "string",
+      "default": "",
+      "hint": "ej. M1.running",
+      "group": "Enlaces"
+    },
+    {
+      "id": "src_f2",
+      "label": "Extractor 2 (equipo.salida)",
+      "type": "string",
+      "default": "",
+      "hint": "ej. M2.running",
+      "group": "Enlaces"
+    },
+    {
+      "id": "src_f3",
+      "label": "Extractor 3 (equipo.salida)",
+      "type": "string",
+      "default": "",
+      "hint": "ej. M3.running",
+      "group": "Enlaces"
+    },
+    {
+      "id": "src_f4",
+      "label": "Extractor 4 (equipo.salida)",
+      "type": "string",
+      "default": "",
+      "hint": "ej. M4.running",
+      "group": "Enlaces"
+    },
+    {
+      "id": "src_f5",
+      "label": "Extractor 5 (equipo.salida)",
+      "type": "string",
+      "default": "",
+      "hint": "ej. M5.running",
+      "group": "Enlaces"
+    }
+  ],
+  "io": [
+    {
+      "kind": "read",
+      "var": "f1",
+      "label": "Extractor 1",
+      "sourceParam": "src_f1"
+    },
+    {
+      "kind": "read",
+      "var": "f2",
+      "label": "Extractor 2",
+      "sourceParam": "src_f2"
+    },
+    {
+      "kind": "read",
+      "var": "f3",
+      "label": "Extractor 3",
+      "sourceParam": "src_f3"
+    },
+    {
+      "kind": "read",
+      "var": "f4",
+      "label": "Extractor 4",
+      "sourceParam": "src_f4"
+    },
+    {
+      "kind": "read",
+      "var": "f5",
+      "label": "Extractor 5",
+      "sourceParam": "src_f5"
+    },
+    {
+      "kind": "control",
+      "var": "cielo",
+      "control": "slider",
+      "min": 0,
+      "max": 100,
+      "default": 100,
+      "label": "Cielo despejado (100 = sin nubes)"
+    },
+    {
+      "kind": "analog-out",
+      "var": "t1",
+      "signal": "pt100",
+      "terminals": [
+        "B1.1",
+        "B1.2",
+        "B1.3"
+      ],
+      "label": "PT100 B1 (centro)"
+    },
+    {
+      "kind": "analog-out",
+      "var": "t2",
+      "signal": "pt100",
+      "terminals": [
+        "B2.1",
+        "B2.2",
+        "B2.3"
+      ],
+      "label": "PT100 B2 (extractores)"
+    }
+  ],
+  "blocks": [
+    {
+      "block": "expr",
+      "out": "uno",
+      "expr": "1"
+    },
+    {
+      "block": "integrator",
+      "in": "uno",
+      "out": "reloj",
+      "gain": 1,
+      "min": 0,
+      "max": 1000000000,
+      "y0": 0
+    },
+    {
+      "block": "expr",
+      "out": "hora",
+      "expr": "(horaInicio + reloj / 3600) % 24"
+    },
+    {
+      "block": "expr",
+      "out": "solDia",
+      "expr": "hora > salida && hora < puesta ? sin(pi * (hora - salida) / (puesta - salida)) : 0"
+    },
+    {
+      "block": "expr",
+      "out": "sol",
+      "expr": "100 * solDia * cielo / 100"
+    },
+    {
+      "block": "expr",
+      "out": "tExt",
+      "expr": "(tExtMin + tExtMax) / 2 + (tExtMax - tExtMin) / 2 * cos(2 * pi * (hora - 15) / 24)"
+    },
+    {
+      "block": "expr",
+      "out": "nExt",
+      "expr": "(f1 ? 1 : 0) + (f2 ? 1 : 0) + (f3 ? 1 : 0) + (f4 ? 1 : 0) + (f5 ? 1 : 0)"
+    },
+    {
+      "block": "expr",
+      "out": "tObj",
+      "expr": "tExt + gananciaSol * sol / 100 / (1 + kVent * nExt)"
+    },
+    {
+      "block": "tf",
+      "in": "tObj",
+      "out": "t1",
+      "model": "1.er orden",
+      "K": 1,
+      "tau1": "tau",
+      "y0": 22
+    },
+    {
+      "block": "expr",
+      "out": "t2",
+      "expr": "t1 + offsetB2"
+    }
+  ],
+  "symbol": {
+    "width": 360,
+    "height": 240,
+    "widgets": [
+      {
+        "kind": "value",
+        "var": "t1",
+        "x": 120,
+        "y": 90,
+        "decimals": 1,
+        "unit": "°C",
+        "label": "B1"
+      },
+      {
+        "kind": "value",
+        "var": "t2",
+        "x": 240,
+        "y": 90,
+        "decimals": 1,
+        "unit": "°C",
+        "label": "B2"
+      },
+      {
+        "kind": "value",
+        "var": "nExt",
+        "x": 180,
+        "y": 150,
+        "decimals": 0,
+        "unit": "",
+        "label": "Extractores"
+      },
+      {
+        "kind": "value",
+        "var": "hora",
+        "x": 60,
+        "y": 30,
+        "decimals": 2,
+        "unit": "h",
+        "label": "Hora"
+      },
+      {
+        "kind": "value",
+        "var": "sol",
+        "x": 180,
+        "y": 30,
+        "decimals": 0,
+        "unit": "%",
+        "label": "Sol"
+      },
+      {
+        "kind": "value",
+        "var": "tExt",
+        "x": 300,
+        "y": 30,
+        "decimals": 1,
+        "unit": "°C",
+        "label": "Exterior"
+      }
+    ],
+    "art": "art.svg",
+    "pins": {
+      "B1.1": {
+        "side": "b",
+        "x": 20
+      },
+      "B1.2": {
+        "side": "b",
+        "x": 40
+      },
+      "B1.3": {
+        "side": "b",
+        "x": 60
+      },
+      "B2.1": {
+        "side": "b",
+        "x": 80
+      },
+      "B2.2": {
+        "side": "b",
+        "x": 100
+      },
+      "B2.3": {
+        "side": "b",
+        "x": 120
+      }
+    }
+  }
+}

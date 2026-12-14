@@ -1,0 +1,310 @@
+{
+ "name": "Invernadero_Ventilado",
+ "scene": {
+  "devices": [
+   {
+    "type": "jwsim/power-230vac",
+    "id": "L1"
+   },
+   {
+    "type": "jwsim/breaker",
+    "id": "Q0",
+    "params": {
+     "poles": "2P",
+     "In": "16",
+     "curve": "C"
+    }
+   },
+   {
+    "type": "jwsim/rcd",
+    "id": "Q1"
+   },
+   {
+    "type": "jwsim/breaker",
+    "id": "Q4",
+    "params": {
+     "poles": "1P",
+     "In": "2",
+     "curve": "C"
+    }
+   },
+   {
+    "type": "jwsim/power-24vdc",
+    "id": "PS1"
+   },
+   {
+    "type": "jwsim/earth-bar",
+    "id": "XE1"
+   },
+   {
+    "type": "jwcontrol/jwplc-laundry-ventilacion",
+    "id": "LAU1",
+    "params": {
+     "src_sa1": "SA1.position",
+     "src_sa2": "SA2.position",
+     "stepMs": 1000
+    }
+   },
+   {
+    "type": "jwsim/timer-relay",
+    "id": "KT1",
+    "params": {
+     "coil": "230VAC",
+     "mode": "intermitente",
+     "time": 300
+    }
+   },
+   {
+    "type": "jwsim/motor-protector",
+    "id": "QM1",
+    "params": {
+     "range": "1-1.6 A",
+     "ajuste": 1.3,
+     "start": "cerrado (I)"
+    }
+   },
+   {
+    "type": "jwsim/motor-protector",
+    "id": "QM2",
+    "params": {
+     "range": "1-1.6 A",
+     "ajuste": 1.3,
+     "start": "cerrado (I)"
+    }
+   },
+   {
+    "type": "jwsim/motor-protector",
+    "id": "QM3",
+    "params": {
+     "range": "1-1.6 A",
+     "ajuste": 1.3,
+     "start": "cerrado (I)"
+    }
+   },
+   {
+    "type": "jwsim/motor-protector",
+    "id": "QM4",
+    "params": {
+     "range": "1-1.6 A",
+     "ajuste": 1.3,
+     "start": "cerrado (I)"
+    }
+   },
+   {
+    "type": "jwsim/motor-protector",
+    "id": "QM5",
+    "params": {
+     "range": "1-1.6 A",
+     "ajuste": 1.3,
+     "start": "cerrado (I)"
+    }
+   },
+   {
+    "type": "jwsim/contactor",
+    "id": "KM1",
+    "params": {
+     "coil": "230VAC",
+     "aux": "10"
+    }
+   },
+   {
+    "type": "jwsim/contactor",
+    "id": "KM2",
+    "params": {
+     "coil": "230VAC",
+     "aux": "10"
+    }
+   },
+   {
+    "type": "jwsim/selector-3",
+    "id": "SA1",
+    "params": {
+     "label": "G1 Auto/0/Man"
+    }
+   },
+   {
+    "type": "jwsim/selector-3",
+    "id": "SA2",
+    "params": {
+     "label": "G2 Auto/0/Man"
+    }
+   },
+   {
+    "type": "jwsim/lamp",
+    "id": "H1",
+    "params": {
+     "rating": "230VAC",
+     "color": "verde"
+    }
+   },
+   {
+    "type": "jwsim/lamp",
+    "id": "H2",
+    "params": {
+     "rating": "230VAC",
+     "color": "verde"
+    }
+   },
+   {
+    "type": "jwsim/lamp",
+    "id": "H3",
+    "params": {
+     "rating": "230VAC",
+     "color": "rojo"
+    }
+   },
+   {
+    "type": "jwsim/buzzer",
+    "id": "HA1"
+   },
+   {
+    "type": "jwsim/motor-1ph",
+    "id": "M1",
+    "params": {
+     "In": 1.3,
+     "carga": 75
+    }
+   },
+   {
+    "type": "jwsim/motor-1ph",
+    "id": "M2",
+    "params": {
+     "In": 1.3,
+     "carga": 75
+    }
+   },
+   {
+    "type": "jwsim/motor-1ph",
+    "id": "M3",
+    "params": {
+     "In": 1.3,
+     "carga": 75
+    }
+   },
+   {
+    "type": "jwsim/motor-1ph",
+    "id": "M4",
+    "params": {
+     "In": 1.3,
+     "carga": 75
+    }
+   },
+   {
+    "type": "jwsim/motor-1ph",
+    "id": "M5",
+    "params": {
+     "In": 1.3,
+     "carga": 75
+    }
+   },
+   {
+    "type": "jwcontrol/invernadero-ventilado",
+    "id": "INV1",
+    "params": {
+     "src_f1": "M1.running",
+     "src_f2": "M2.running",
+     "src_f3": "M3.running",
+     "src_f4": "M4.running",
+     "src_f5": "M5.running",
+     "stepMs": 1000
+    }
+   }
+  ],
+  "wiring": [
+   "L1.L -> Q0.1 [marrón]",
+   "L1.N -> Q0.3 [celeste]",
+   "Q0.2 -> Q1.1 [marrón]",
+   "Q0.4 -> Q1.3 [celeste]",
+   "Q1.2 -> QM1.1 [marrón]",
+   "QM1.2 -> QM1.3 [gris]",
+   "QM1.4 -> QM1.5 [gris]",
+   "QM1.6 -> KM2.1 [marrón]",
+   "KM2.2 -> M1.U1 [marrón]",
+   "M1.U2 -> Q1.4 [celeste]",
+   "M1.PE -> XE1.PE1 [verde-amarillo]",
+   "Q1.2 -> QM2.1 [marrón]",
+   "QM2.2 -> QM2.3 [gris]",
+   "QM2.4 -> QM2.5 [gris]",
+   "QM2.6 -> KM1.1 [marrón]",
+   "KM1.2 -> M2.U1 [marrón]",
+   "M2.U2 -> Q1.4 [celeste]",
+   "M2.PE -> XE1.PE2 [verde-amarillo]",
+   "Q1.2 -> QM3.1 [marrón]",
+   "QM3.2 -> QM3.3 [gris]",
+   "QM3.4 -> QM3.5 [gris]",
+   "QM3.6 -> KM2.3 [marrón]",
+   "KM2.4 -> M3.U1 [marrón]",
+   "M3.U2 -> Q1.4 [celeste]",
+   "M3.PE -> XE1.PE3 [verde-amarillo]",
+   "Q1.2 -> QM4.1 [marrón]",
+   "QM4.2 -> QM4.3 [gris]",
+   "QM4.4 -> QM4.5 [gris]",
+   "QM4.6 -> KM1.3 [marrón]",
+   "KM1.4 -> M4.U1 [marrón]",
+   "M4.U2 -> Q1.4 [celeste]",
+   "M4.PE -> XE1.PE4 [verde-amarillo]",
+   "Q1.2 -> QM5.1 [marrón]",
+   "QM5.2 -> QM5.3 [gris]",
+   "QM5.4 -> QM5.5 [gris]",
+   "QM5.6 -> KM2.5 [marrón]",
+   "KM2.6 -> M5.U1 [marrón]",
+   "M5.U2 -> Q1.4 [celeste]",
+   "M5.PE -> XE1.PE5 [verde-amarillo]",
+   "Q1.2 -> Q4.1 [marrón]",
+   "Q4.2 -> LAU1.L [marrón]",
+   "Q1.4 -> LAU1.N [celeste]",
+   "Q4.2 -> PS1.L [marrón]",
+   "Q1.4 -> PS1.N [celeste]",
+   "PS1.PE -> XE1.PE6 [verde-amarillo]",
+   "Q4.2 -> KT1.A1 [marrón]",
+   "KT1.A2 -> Q1.4 [celeste]",
+   "Q4.2 -> LAU1.Q1.1 [marrón]",
+   "LAU1.Q1.2 -> SA1.13 [negro]",
+   "SA1.14 -> KM1.A1 [negro]",
+   "Q4.2 -> KT1.15 [marrón]",
+   "KT1.18 -> SA1.23 [negro]",
+   "SA1.24 -> KM1.A1 [negro]",
+   "KM1.A2 -> Q1.4 [celeste]",
+   "Q4.2 -> KM1.13 [marrón]",
+   "KM1.14 -> H1.X1 [violeta]",
+   "H1.X2 -> Q1.4 [celeste]",
+   "Q4.2 -> LAU1.Q2.1 [marrón]",
+   "LAU1.Q2.2 -> SA2.13 [negro]",
+   "SA2.14 -> KM2.A1 [negro]",
+   "Q4.2 -> KT1.25 [marrón]",
+   "KT1.28 -> SA2.23 [negro]",
+   "SA2.24 -> KM2.A1 [negro]",
+   "KM2.A2 -> Q1.4 [celeste]",
+   "Q4.2 -> KM2.13 [marrón]",
+   "KM2.14 -> H2.X1 [violeta]",
+   "H2.X2 -> Q1.4 [celeste]",
+   "Q4.2 -> LAU1.Q3.1 [marrón]",
+   "LAU1.Q3.2 -> H3.X1 [violeta]",
+   "H3.X2 -> Q1.4 [celeste]",
+   "PS1.+V1 -> QM1.13 [rojo]",
+   "QM1.14 -> LAU1.I1 [naranja]",
+   "LAU1.I1- -> PS1.-V1 [azul]",
+   "PS1.+V1 -> QM2.13 [rojo]",
+   "QM2.14 -> LAU1.I2 [naranja]",
+   "LAU1.I2- -> PS1.-V1 [azul]",
+   "PS1.+V1 -> QM3.13 [rojo]",
+   "QM3.14 -> LAU1.I3 [naranja]",
+   "LAU1.I3- -> PS1.-V1 [azul]",
+   "PS1.+V1 -> QM4.13 [rojo]",
+   "QM4.14 -> LAU1.I4 [naranja]",
+   "LAU1.I4- -> PS1.-V1 [azul]",
+   "PS1.+V1 -> QM5.13 [rojo]",
+   "QM5.14 -> LAU1.I5 [naranja]",
+   "LAU1.I5- -> PS1.-V1 [azul]",
+   "PS1.+V2 -> LAU1.Q4.1 [rojo]",
+   "LAU1.Q4.2 -> HA1.+ [violeta]",
+   "HA1.- -> PS1.-V2 [azul]",
+   "INV1.B1.1 -> LAU1.P1.1 [gris]",
+   "INV1.B1.2 -> LAU1.P1.2 [gris]",
+   "INV1.B1.3 -> LAU1.P1.3 [gris]",
+   "INV1.B2.1 -> LAU1.P2.1 [gris]",
+   "INV1.B2.2 -> LAU1.P2.2 [gris]",
+   "INV1.B2.3 -> LAU1.P2.3 [gris]"
+  ]
+ }
+}

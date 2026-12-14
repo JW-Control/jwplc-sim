@@ -10,7 +10,9 @@ propio (`scene/expr.mjs`, sin `eval`).
 En la app: **Herramientas → Editor de componentes…** (o el botón en
 *Dispositivos propios*). Ejemplo completo: `sdk/examples/hidroponia-nft`
 (módulo hidropónico NFT con reservorio, bombas, flotador, 4-20 mA y sensor
-pH/CE/temperatura por Modbus).
+pH/CE/temperatura por Modbus). Escena completa con componentes propios:
+`sdk/examples/invernadero-ventilado` (invernadero con hora del día, 2 PT100
+y un JWPLC Laundry que maneja 5 extractores en 2 grupos).
 
 ## El editor
 

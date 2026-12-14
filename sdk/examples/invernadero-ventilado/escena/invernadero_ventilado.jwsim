@@ -1,0 +1,750 @@
+{
+  "$schema": "https://jw-control.github.io/jwplc-sim/schema/jwsim-1.json",
+  "format": "jwsim",
+  "version": 1,
+  "name": "Invernadero_Ventilado",
+  "board": {
+    "id": "jwplcbasic"
+  },
+  "program": {
+    "kind": "arduino",
+    "sketch": "./invernadero_ventilado/invernadero_ventilado.ino"
+  },
+  "scene": {
+    "devices": [
+      {
+        "id": "L1",
+        "type": "jwsim/power-230vac",
+        "x": 0,
+        "y": 0
+      },
+      {
+        "id": "Q0",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "2P",
+          "In": "16",
+          "curve": "C"
+        },
+        "x": 760,
+        "y": 0
+      },
+      {
+        "id": "Q1",
+        "type": "jwsim/rcd",
+        "x": 980,
+        "y": 0
+      },
+      {
+        "id": "Q4",
+        "type": "jwsim/breaker",
+        "params": {
+          "poles": "1P",
+          "In": "2",
+          "curve": "C"
+        },
+        "x": 1200,
+        "y": 0
+      },
+      {
+        "id": "PS1",
+        "type": "jwsim/power-24vdc",
+        "x": 220,
+        "y": 0
+      },
+      {
+        "id": "XE1",
+        "type": "jwsim/earth-bar",
+        "x": 1340,
+        "y": 0
+      },
+      {
+        "id": "LAU1",
+        "type": "jwcontrol/jwplc-laundry-ventilacion",
+        "params": {
+          "src_sa1": "SA1.position",
+          "src_sa2": "SA2.position",
+          "stepMs": 1000
+        },
+        "x": 1600,
+        "y": 0
+      },
+      {
+        "id": "KT1",
+        "type": "jwsim/timer-relay",
+        "params": {
+          "coil": "230VAC",
+          "mode": "intermitente",
+          "time": 300
+        },
+        "x": 2180,
+        "y": 0
+      },
+      {
+        "id": "QM1",
+        "type": "jwsim/motor-protector",
+        "params": {
+          "range": "1-1.6 A",
+          "ajuste": 1.3,
+          "start": "cerrado (I)"
+        },
+        "x": 2360,
+        "y": 0
+      },
+      {
+        "id": "QM2",
+        "type": "jwsim/motor-protector",
+        "params": {
+          "range": "1-1.6 A",
+          "ajuste": 1.3,
+          "start": "cerrado (I)"
+        },
+        "x": 2740,
+        "y": 0
+      },
+      {
+        "id": "QM3",
+        "type": "jwsim/motor-protector",
+        "params": {
+          "range": "1-1.6 A",
+          "ajuste": 1.3,
+          "start": "cerrado (I)"
+        },
+        "x": 3120,
+        "y": 0
+      },
+      {
+        "id": "QM4",
+        "type": "jwsim/motor-protector",
+        "params": {
+          "range": "1-1.6 A",
+          "ajuste": 1.3,
+          "start": "cerrado (I)"
+        },
+        "x": 3500,
+        "y": 0
+      },
+      {
+        "id": "QM5",
+        "type": "jwsim/motor-protector",
+        "params": {
+          "range": "1-1.6 A",
+          "ajuste": 1.3,
+          "start": "cerrado (I)"
+        },
+        "x": 3880,
+        "y": 0
+      },
+      {
+        "id": "KM1",
+        "type": "jwsim/contactor",
+        "params": {
+          "coil": "230VAC",
+          "aux": "10"
+        },
+        "x": 4260,
+        "y": 0
+      },
+      {
+        "id": "KM2",
+        "type": "jwsim/contactor",
+        "params": {
+          "coil": "230VAC",
+          "aux": "10"
+        },
+        "x": 4560,
+        "y": 0
+      },
+      {
+        "id": "SA1",
+        "type": "jwsim/selector-3",
+        "params": {
+          "label": "G1 Auto/0/Man"
+        },
+        "x": 0,
+        "y": 600
+      },
+      {
+        "id": "SA2",
+        "type": "jwsim/selector-3",
+        "params": {
+          "label": "G2 Auto/0/Man"
+        },
+        "x": 220,
+        "y": 600
+      },
+      {
+        "id": "H1",
+        "type": "jwsim/lamp",
+        "params": {
+          "rating": "230VAC",
+          "color": "verde"
+        },
+        "x": 440,
+        "y": 600
+      },
+      {
+        "id": "H2",
+        "type": "jwsim/lamp",
+        "params": {
+          "rating": "230VAC",
+          "color": "verde"
+        },
+        "x": 0,
+        "y": 900
+      },
+      {
+        "id": "H3",
+        "type": "jwsim/lamp",
+        "params": {
+          "rating": "230VAC",
+          "color": "rojo"
+        },
+        "x": 220,
+        "y": 900
+      },
+      {
+        "id": "HA1",
+        "type": "jwsim/buzzer",
+        "x": 440,
+        "y": 900
+      },
+      {
+        "id": "M1",
+        "type": "jwsim/motor-1ph",
+        "params": {
+          "In": 1.3,
+          "carga": 75
+        },
+        "x": 760,
+        "y": 980
+      },
+      {
+        "id": "M2",
+        "type": "jwsim/motor-1ph",
+        "params": {
+          "In": 1.3,
+          "carga": 75
+        },
+        "x": 1140,
+        "y": 980
+      },
+      {
+        "id": "M3",
+        "type": "jwsim/motor-1ph",
+        "params": {
+          "In": 1.3,
+          "carga": 75
+        },
+        "x": 1520,
+        "y": 980
+      },
+      {
+        "id": "M4",
+        "type": "jwsim/motor-1ph",
+        "params": {
+          "In": 1.3,
+          "carga": 75
+        },
+        "x": 1900,
+        "y": 980
+      },
+      {
+        "id": "M5",
+        "type": "jwsim/motor-1ph",
+        "params": {
+          "In": 1.3,
+          "carga": 75
+        },
+        "x": 2280,
+        "y": 980
+      },
+      {
+        "id": "INV1",
+        "type": "jwcontrol/invernadero-ventilado",
+        "params": {
+          "src_f1": "M1.running",
+          "src_f2": "M2.running",
+          "src_f3": "M3.running",
+          "src_f4": "M4.running",
+          "src_f5": "M5.running",
+          "stepMs": 1000
+        },
+        "x": 760,
+        "y": 1480
+      }
+    ],
+    "wiring": [
+      {
+        "from": "L1.L",
+        "to": "Q0.1",
+        "color": "marrón"
+      },
+      {
+        "from": "L1.N",
+        "to": "Q0.3",
+        "color": "celeste"
+      },
+      {
+        "from": "Q0.2",
+        "to": "Q1.1",
+        "color": "marrón"
+      },
+      {
+        "from": "Q0.4",
+        "to": "Q1.3",
+        "color": "celeste"
+      },
+      {
+        "from": "Q1.2",
+        "to": "QM1.1",
+        "color": "marrón"
+      },
+      {
+        "from": "QM1.2",
+        "to": "QM1.3",
+        "color": "gris"
+      },
+      {
+        "from": "QM1.4",
+        "to": "QM1.5",
+        "color": "gris"
+      },
+      {
+        "from": "QM1.6",
+        "to": "KM2.1",
+        "color": "marrón"
+      },
+      {
+        "from": "KM2.2",
+        "to": "M1.U1",
+        "color": "marrón"
+      },
+      {
+        "from": "M1.U2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "M1.PE",
+        "to": "XE1.PE1",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "Q1.2",
+        "to": "QM2.1",
+        "color": "marrón"
+      },
+      {
+        "from": "QM2.2",
+        "to": "QM2.3",
+        "color": "gris"
+      },
+      {
+        "from": "QM2.4",
+        "to": "QM2.5",
+        "color": "gris"
+      },
+      {
+        "from": "QM2.6",
+        "to": "KM1.1",
+        "color": "marrón"
+      },
+      {
+        "from": "KM1.2",
+        "to": "M2.U1",
+        "color": "marrón"
+      },
+      {
+        "from": "M2.U2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "M2.PE",
+        "to": "XE1.PE2",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "Q1.2",
+        "to": "QM3.1",
+        "color": "marrón"
+      },
+      {
+        "from": "QM3.2",
+        "to": "QM3.3",
+        "color": "gris"
+      },
+      {
+        "from": "QM3.4",
+        "to": "QM3.5",
+        "color": "gris"
+      },
+      {
+        "from": "QM3.6",
+        "to": "KM2.3",
+        "color": "marrón"
+      },
+      {
+        "from": "KM2.4",
+        "to": "M3.U1",
+        "color": "marrón"
+      },
+      {
+        "from": "M3.U2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "M3.PE",
+        "to": "XE1.PE3",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "Q1.2",
+        "to": "QM4.1",
+        "color": "marrón"
+      },
+      {
+        "from": "QM4.2",
+        "to": "QM4.3",
+        "color": "gris"
+      },
+      {
+        "from": "QM4.4",
+        "to": "QM4.5",
+        "color": "gris"
+      },
+      {
+        "from": "QM4.6",
+        "to": "KM1.3",
+        "color": "marrón"
+      },
+      {
+        "from": "KM1.4",
+        "to": "M4.U1",
+        "color": "marrón"
+      },
+      {
+        "from": "M4.U2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "M4.PE",
+        "to": "XE1.PE4",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "Q1.2",
+        "to": "QM5.1",
+        "color": "marrón"
+      },
+      {
+        "from": "QM5.2",
+        "to": "QM5.3",
+        "color": "gris"
+      },
+      {
+        "from": "QM5.4",
+        "to": "QM5.5",
+        "color": "gris"
+      },
+      {
+        "from": "QM5.6",
+        "to": "KM2.5",
+        "color": "marrón"
+      },
+      {
+        "from": "KM2.6",
+        "to": "M5.U1",
+        "color": "marrón"
+      },
+      {
+        "from": "M5.U2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "M5.PE",
+        "to": "XE1.PE5",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "Q1.2",
+        "to": "Q4.1",
+        "color": "marrón"
+      },
+      {
+        "from": "Q4.2",
+        "to": "LAU1.L",
+        "color": "marrón"
+      },
+      {
+        "from": "Q1.4",
+        "to": "LAU1.N",
+        "color": "celeste"
+      },
+      {
+        "from": "Q4.2",
+        "to": "PS1.L",
+        "color": "marrón"
+      },
+      {
+        "from": "Q1.4",
+        "to": "PS1.N",
+        "color": "celeste"
+      },
+      {
+        "from": "PS1.PE",
+        "to": "XE1.PE6",
+        "color": "verde-amarillo"
+      },
+      {
+        "from": "Q4.2",
+        "to": "KT1.A1",
+        "color": "marrón"
+      },
+      {
+        "from": "KT1.A2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "Q4.2",
+        "to": "LAU1.Q1.1",
+        "color": "marrón"
+      },
+      {
+        "from": "LAU1.Q1.2",
+        "to": "SA1.13",
+        "color": "negro"
+      },
+      {
+        "from": "SA1.14",
+        "to": "KM1.A1",
+        "color": "negro"
+      },
+      {
+        "from": "Q4.2",
+        "to": "KT1.15",
+        "color": "marrón"
+      },
+      {
+        "from": "KT1.18",
+        "to": "SA1.23",
+        "color": "negro"
+      },
+      {
+        "from": "SA1.24",
+        "to": "KM1.A1",
+        "color": "negro"
+      },
+      {
+        "from": "KM1.A2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "Q4.2",
+        "to": "KM1.13",
+        "color": "marrón"
+      },
+      {
+        "from": "KM1.14",
+        "to": "H1.X1",
+        "color": "violeta"
+      },
+      {
+        "from": "H1.X2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "Q4.2",
+        "to": "LAU1.Q2.1",
+        "color": "marrón"
+      },
+      {
+        "from": "LAU1.Q2.2",
+        "to": "SA2.13",
+        "color": "negro"
+      },
+      {
+        "from": "SA2.14",
+        "to": "KM2.A1",
+        "color": "negro"
+      },
+      {
+        "from": "Q4.2",
+        "to": "KT1.25",
+        "color": "marrón"
+      },
+      {
+        "from": "KT1.28",
+        "to": "SA2.23",
+        "color": "negro"
+      },
+      {
+        "from": "SA2.24",
+        "to": "KM2.A1",
+        "color": "negro"
+      },
+      {
+        "from": "KM2.A2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "Q4.2",
+        "to": "KM2.13",
+        "color": "marrón"
+      },
+      {
+        "from": "KM2.14",
+        "to": "H2.X1",
+        "color": "violeta"
+      },
+      {
+        "from": "H2.X2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "Q4.2",
+        "to": "LAU1.Q3.1",
+        "color": "marrón"
+      },
+      {
+        "from": "LAU1.Q3.2",
+        "to": "H3.X1",
+        "color": "violeta"
+      },
+      {
+        "from": "H3.X2",
+        "to": "Q1.4",
+        "color": "celeste"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "QM1.13",
+        "color": "rojo"
+      },
+      {
+        "from": "QM1.14",
+        "to": "LAU1.I1",
+        "color": "naranja"
+      },
+      {
+        "from": "LAU1.I1-",
+        "to": "PS1.-V1",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "QM2.13",
+        "color": "rojo"
+      },
+      {
+        "from": "QM2.14",
+        "to": "LAU1.I2",
+        "color": "naranja"
+      },
+      {
+        "from": "LAU1.I2-",
+        "to": "PS1.-V1",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "QM3.13",
+        "color": "rojo"
+      },
+      {
+        "from": "QM3.14",
+        "to": "LAU1.I3",
+        "color": "naranja"
+      },
+      {
+        "from": "LAU1.I3-",
+        "to": "PS1.-V1",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "QM4.13",
+        "color": "rojo"
+      },
+      {
+        "from": "QM4.14",
+        "to": "LAU1.I4",
+        "color": "naranja"
+      },
+      {
+        "from": "LAU1.I4-",
+        "to": "PS1.-V1",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.+V1",
+        "to": "QM5.13",
+        "color": "rojo"
+      },
+      {
+        "from": "QM5.14",
+        "to": "LAU1.I5",
+        "color": "naranja"
+      },
+      {
+        "from": "LAU1.I5-",
+        "to": "PS1.-V1",
+        "color": "azul"
+      },
+      {
+        "from": "PS1.+V2",
+        "to": "LAU1.Q4.1",
+        "color": "rojo"
+      },
+      {
+        "from": "LAU1.Q4.2",
+        "to": "HA1.+",
+        "color": "violeta"
+      },
+      {
+        "from": "HA1.-",
+        "to": "PS1.-V2",
+        "color": "azul"
+      },
+      {
+        "from": "INV1.B1.1",
+        "to": "LAU1.P1.1",
+        "color": "gris"
+      },
+      {
+        "from": "INV1.B1.2",
+        "to": "LAU1.P1.2",
+        "color": "gris"
+      },
+      {
+        "from": "INV1.B1.3",
+        "to": "LAU1.P1.3",
+        "color": "gris"
+      },
+      {
+        "from": "INV1.B2.1",
+        "to": "LAU1.P2.1",
+        "color": "gris"
+      },
+      {
+        "from": "INV1.B2.2",
+        "to": "LAU1.P2.2",
+        "color": "gris"
+      },
+      {
+        "from": "INV1.B2.3",
+        "to": "LAU1.P2.3",
+        "color": "gris"
+      }
+    ]
+  }
+}
