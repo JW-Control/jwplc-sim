@@ -144,7 +144,8 @@ contextBridge.exposeInMainWorld("jwsim", {
   onMenu: on("menu"),
   // Escena (G7)
   sceneDevices: () => ipcRenderer.invoke("scene:devices"),
-  sceneBoardSvg: () => ipcRenderer.invoke("scene:boardSvg"),
+  sceneBoardSvg: (uso) => ipcRenderer.invoke("scene:boardSvg", uso),
+  onSceneBoardChanged: on("scene:boardChanged"),
   sceneSymbols: () => ipcRenderer.invoke("scene:symbols"),
   sceneAnalyze: (spec) => ipcRenderer.invoke("scene:analyze", spec),
   sceneIec: (spec, title) => ipcRenderer.invoke("scene:iec", { spec, title }),

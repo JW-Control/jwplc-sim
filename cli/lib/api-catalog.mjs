@@ -35,12 +35,19 @@ function headersOf(dir, out = []) {
 
 // Quita los comentarios, pero deja el último comentario antes de cada
 // declaración como documentación (@@doc …@@).
+// Los headers del package documentan con /// (lo que muestra clangd en Arduino IDE):
+// las líneas /// seguidas se unen en una sola y los ///< (van detrás de lo que
+// describen) se quitan para que no pasen a la declaración siguiente.
 function stripComments(src) {
   return src
     .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/\/\/\/<[^\n]*/g, "")
+    .replace(/(?:^[ \t]*\/\/\/[^\n]*\n)+/gm, (b) =>
+      `// ${b.split("\n").map((l) => l.replace(/^[ \t]*\/\/\/\s?/, "").trim()).filter(Boolean).join(" ")}\n`)
     .replace(/\/\/([^\n]*)/g, (_m, c) => {
       const t = c.trim().replace(/^[-=\s]+$/, "");
-      return t ? `@@doc ${t.replace(/@@/g, "")}@@` : "";
+      // Codificado: un ";", "{" o "(" del texto no debe cortar la declaración.
+      return t ? `@@doc ${encodeURIComponent(t).replace(/[()!'*]/g, (x) => "%" + x.charCodeAt(0).toString(16))}@@` : "";
     });
 }
 
@@ -76,7 +83,7 @@ function publicMethods(body, className) {
   let doc = "";
   let lastDoc = "";
   const flush = (end) => {
-    const s = stmt.replace(/@@doc ([^@]*)@@/g, (_m, d) => ((lastDoc = d.trim()), " ")).replace(/\s+/g, " ").trim();
+    const s = stmt.replace(/@@doc ([^@]*)@@/g, (_m, d) => ((lastDoc = decodeURIComponent(d.trim())), " ")).replace(/\s+/g, " ").trim();
     stmt = "";
     const acc = s.match(/^(public|private|protected)\s*:\s*(.*)$/);
     let rest = s;
