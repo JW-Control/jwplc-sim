@@ -5231,6 +5231,57 @@ const JACK_HALO = {
   from: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.95 }),
   link: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.2 }),
 };
+/**
+ * Frente del JWPLC Laundry montado en la tapa: máscara negra con GLCD 128×64
+ * y 7 teclas. Medidas aproximadas (mm) hasta tener el plano de la máscara.
+ * Las salidas Q1…Q4 del componente encienden los LED de la fila superior.
+ */
+const LAUNDRY = { w: 0.2, h: 0.15 };
+function laundryFront(d) {
+  const g = new THREE.Group();
+  const { w, h } = LAUNDRY;
+  const mask = box(w, h, 0.012, mat(0x16181b, { roughness: 0.55 }));
+  mask.position.z = 0.012;
+  g.add(mask);
+  const bezel = box(0.096, 0.056, 0.004, mat(0x2a2e33, { roughness: 0.4 }));
+  bezel.position.set(0, 0.022, 0.02);
+  const glcd = plate(0.086, 0.046, "JWPLC Laundry", { bg: "#9fd3e8", fg: "#10334a", font: "bold 46px monospace", px: 256 });
+  glcd.position.set(0, 0.022, 0.0225);
+  g.add(bezel, glcd);
+  const logo = plate(0.06, 0.012, "JW CONTROL", { bg: "rgba(0,0,0,0)", fg: "#e8ebee", font: "bold 64px sans-serif", px: 256 });
+  logo.position.set(-w / 2 + 0.04, h / 2 - 0.012, 0.019);
+  g.add(logo);
+  // 7 teclas: ◄ ▲ ▼ ► en cruz, OK al centro, ESC y MENÚ a los lados.
+  const keyM = mat(0x3b4047, { roughness: 0.5 });
+  const keys = [[-0.07, -0.042], [-0.052, -0.042], [0, -0.03], [0, -0.054], [-0.024, -0.042], [0.024, -0.042], [0, -0.042]];
+  keys.forEach(([x, y], k) => {
+    const kb = cyl(0.0075, 0.006, k === 6 ? mat(0x2fae4f, { roughness: 0.45 }) : keyM, 20);
+    kb.rotation.x = Math.PI / 2;
+    kb.position.set(x + (k < 2 ? 0 : 0.035), y, 0.021);
+    g.add(kb);
+  });
+  // LED de las salidas Q1…Q4 sobre la pantalla.
+  const leds = [0, 1, 2, 3].map((k) => {
+    const l = cyl(0.0025, 0.003, mat(0x3a3a3a, { emissive: 0x000000 }), 12);
+    l.rotation.x = Math.PI / 2;
+    l.position.set(0.02 + k * 0.012, h / 2 - 0.012, 0.02);
+    l.userData.hex = 0x3ad15a;
+    g.add(l);
+    return l;
+  });
+  // Cuerpo detrás de la tapa (la tarjeta), por donde llegan los cables.
+  const body = box(w - 0.02, h - 0.02, 0.05, mat(0x22262b));
+  body.position.z = -0.025;
+  g.add(body);
+  return {
+    group: g,
+    update(o) {
+      leds.forEach((l, k) => setLed(l, !!o?.[`q${k + 1}`]));
+    },
+    live: true,
+  };
+}
+
 function buildPanel(spec, { bench = false, kit = null } = {}) {
   const g = new THREE.Group();
   const base = (t) => t.split("/").pop();
@@ -5239,7 +5290,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const devOfType = (id) => devs.find((d) => d.id === id)?.type ?? "";
   const mounted = new Set(devs.filter((d) => d.mount).map((d) => d.mount));
   const lift = devs.some((d) => d.type === "jwsim/lift");
-  const door = of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "pushbutton-latch", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null));
+  // Controlador de frente (JWPLC Laundry y componentes «jwplc-laundry…»): va en la tapa.
+  const frontCtl = devs.filter((d) => /^jwplc-laundry/.test(base(d.type)));
+  const door = [...frontCtl, ...of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "pushbutton-latch", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null))];
   // Banco: los mandos van en filas de hasta 8 al frente del tablero didáctico.
   const benchCols = Math.max(1, Math.min(8, door.length));
   const benchRows = Math.max(1, Math.ceil(door.length / benchCols));
@@ -5314,7 +5367,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     return dinRelay();
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
-  const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc", "transformer"), ...of("energy-meter", "ammeter", "voltmeter"), ...of("jwplc-basic")].map(withId);
+  // Con un JWPLC Laundry en la tapa, el JWPLC Basic de la escena (sin cables)
+  // solo hospeda la simulación: no se dibuja en la placa.
+  const wired = (id) => (spec.wiring ?? []).some((w) => String(w.from).split(".")[0] === id || String(w.to).split(".")[0] === id);
+  const basics = of("jwplc-basic").filter((d) => !(frontCtl.length && !bench && !kit && !wired(d.id)));
+  const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc", "transformer"), ...of("energy-meter", "ammeter", "voltmeter"), ...basics].map(withId);
   const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "relay-4", "timer-relay", "ssr", "level-relay"), ...of("feedthrough"), ...of("igniter")].map(withId);
   // Laboratorio con módulo PLC de mesa (lab-kits.js, PLC_MODULES): el PLC no
   // va en el riel del banco sino en su maletín sobre la mesa; sin módulo (el
@@ -5627,16 +5684,25 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     plateM.position.set(W / 2, top - ph / 2, 0.005);
     hinge.add(plateM);
   }
-  door.forEach((d, i) => {
-    const cols = bench ? benchCols : Math.max(1, Math.min(4, door.length));
+  const nFront = bench ? 0 : frontCtl.length;
+  door.forEach((d, i0) => {
+    const front = i0 < nFront;
+    // Con el controlador arriba, los mandos van en filas debajo de él.
+    const i = i0 - nFront;
+    const nCtl = door.length - nFront;
+    const cols = bench ? benchCols : Math.max(1, Math.min(4, nCtl));
     let cx = bench ? ((i % cols) + 0.5) * (W / cols) : Math.max(0.075, Math.min(W - 0.075, q25(((i % cols) + 0.5) * (W / cols))));
-    let cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : q25(H * 0.72 - Math.floor(i / cols) * 0.225);
+    let cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : q25((nFront ? H * 0.72 - LAUNDRY.h / 2 - 0.1 : H * 0.72) - Math.floor(i / cols) * 0.225);
+    if (front) {
+      cx = W / 2;
+      cy = Math.min(H - LAUNDRY.h / 2 - 0.05, q25(H * 0.72));
+    }
     // Puerta armada a mano: centro de cada mando, en metros desde la esquina inferior izquierda de la puerta.
     const dxy = DOOR?.[d.id];
     if (Array.isArray(dxy)) [cx, cy] = [Number(dxy[0]), Number(dxy[1])];
     // Laboratorio: un tercer valor saca el mando hacia adelante (va en una botonera).
     const cz = Array.isArray(dxy) ? Number(dxy[2]) || 0 : 0;
-    doorAt.set(d.id, { cx, cy, cz });
+    doorAt.set(d.id, front ? { cx, cy, cz, w: LAUNDRY.w, h: LAUNDRY.h } : { cx, cy, cz });
     // Cada mando es un grupo (se arrastra entero en «Armar el tablero»).
     const dg = new THREE.Group();
     dg.position.set(cx, cy, cz);
@@ -5645,11 +5711,17 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if (cs !== 1) dg.scale.setScalar(cs);
     if (!bench) {
       dg.userData.doorDev = d.id;
-      dg.userData.panelSize = [0.075, 0.075];
+      dg.userData.panelSize = front ? [LAUNDRY.w, LAUNDRY.h] : [0.075, 0.075];
     } else dg.userData.focusId = d.id;
     hinge.add(dg);
     doorGroups.push(dg);
     const t = base(d.type);
+    if (front) {
+      const m = laundryFront(d);
+      dg.add(m.group);
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      return;
+    }
     const isPush = t.startsWith("pushbutton");
     if (isPush || t.startsWith("selector")) {
       // Mando de 22 mm: marco cuadrado oscuro y aro claro (así no se confunde con un piloto).
@@ -6112,8 +6184,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const t = API?.terminalOf?.(end);
       const fx = t ? t.fx : 0.5;
       const up = t ? t.side === "t" : true;
-      const x = p.cx - 0.022 + fx * 0.044;
-      const y = p.cy + (up ? 0.026 : -0.026);
+      const hw = (p.w ?? 0.044) * (p.w ? 0.8 : 1);
+      const x = p.cx - hw / 2 + fx * hw;
+      const y = p.cy + (up ? 1 : -1) * (p.h ? p.h / 2 - 0.01 : 0.026);
       const k = doorWires++;
       const y2 = y + (up ? 1 : -1) * (k % 4) * 0.004;
       const xe = 0.03 + (k % 6) * 0.004;
@@ -6308,7 +6381,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const hy = (py) => py - y0;
       for (const a of at.values()) obstacles.push({ x1: hx(a.cx - a.m.w / 2), x2: hx(a.cx + a.m.w / 2), y1: hy(a.y - a.m.h / 2), y2: hy(a.y + a.m.h / 2), z: 0.085 });
       for (const r of ductRects) obstacles.push({ x1: hx(r.x1), x2: hx(r.x2), y1: hy(r.y1), y2: hy(r.y2), z: 0.068 });
-      for (const [, c] of doorAt) obstacles.push({ x1: c.cx - 0.05, x2: c.cx + 0.05, y1: c.cy - 0.05, y2: c.cy + 0.05, z: 0.075 + (c.cz ?? 0) });
+      for (const [, c] of doorAt) obstacles.push({ x1: c.cx - (c.w ? c.w / 2 : 0.05), x2: c.cx + (c.w ? c.w / 2 : 0.05), y1: c.cy - (c.h ? c.h / 2 : 0.05), y2: c.cy + (c.h ? c.h / 2 : 0.05), z: 0.075 + (c.cz ?? 0) });
       for (const b of kit?.boxes ?? []) obstacles.push({ x1: b.x - b.w / 2, x2: b.x + b.w / 2, y1: b.y - b.h / 2, y2: b.y + b.h / 2, z: b.d + 0.01 });
       if (kit?.pneu) {
         const P = kit.pneu;
