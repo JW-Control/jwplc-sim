@@ -5291,14 +5291,25 @@ function laundryFront(d) {
   const frame = box(win.w, win.h, 0.001, mat(0x111316, { roughness: 0.4 }));
   frame.position.set(0, win.y, 0.0178);
   g.add(frame);
+  // GLCD 128×64 (ST7920): un texel por píxel, sin suavizado, con los colores
+  // del modelo del Sim (sim/models/st7920: encendido 0x10A2 sobre 0x8E62).
+  const ON = [16, 20, 16];
+  const OFF = [140, 206, 16];
+  const glass = box(0.072, 0.04, 0.0004, new THREE.MeshBasicMaterial({ color: new THREE.Color(`rgb(${OFF})`) }));
+  glass.position.set(0, win.y, 0.0184);
+  g.add(glass);
   const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 142;
-  const g2 = c.getContext("2d");
+  c.width = 128;
+  c.height = 64;
+  const g2 = c.getContext("2d", { willReadFrequently: true });
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const lcd = new THREE.Mesh(new THREE.PlaneGeometry(0.072, 0.04), new THREE.MeshBasicMaterial({ map: tex }));
-  lcd.position.set(0, win.y, 0.0186);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  // Área de puntos: 128 × 64 px a 0,52 mm.
+  const lcd = new THREE.Mesh(new THREE.PlaneGeometry(0.0666, 0.0333), new THREE.MeshBasicMaterial({ map: tex }));
+  lcd.position.set(0, win.y, 0.0187);
   g.add(lcd);
   let last = null;
   const paint = (o) => {
@@ -5306,23 +5317,33 @@ function laundryFront(d) {
     const key = q.join();
     if (key === last) return;
     last = key;
-    g2.fillStyle = "#9fd3e8";
-    g2.fillRect(0, 0, c.width, c.height);
-    g2.fillStyle = "#10334a";
-    g2.font = "bold 30px monospace";
+    g2.clearRect(0, 0, 128, 64);
+    g2.fillStyle = "#000";
+    g2.font = "bold 11px monospace";
     g2.textAlign = "center";
-    g2.textBaseline = "middle";
-    g2.fillText("JWPLC Laundry", c.width / 2, 34);
-    g2.fillRect(14, 58, c.width - 28, 3);
-    g2.font = "bold 24px monospace";
+    g2.textBaseline = "top";
+    g2.fillText("JWPLC Laundry", 64, 3);
+    g2.fillRect(4, 17, 120, 1);
+    g2.font = "10px monospace";
     q.forEach((on, k) => {
-      const x = 32 + k * 64;
-      g2.fillText(`Q${k + 1}`, x, 88);
-      g2.lineWidth = 3;
-      g2.strokeStyle = "#10334a";
-      g2.strokeRect(x - 12, 106, 24, 22);
-      if (on) g2.fillRect(x - 12, 106, 24, 22);
+      const x = 16 + k * 32;
+      g2.fillText(`Q${k + 1}`, x, 24);
+      g2.strokeStyle = "#000";
+      g2.lineWidth = 1;
+      g2.strokeRect(x - 5.5, 40.5, 11, 11);
+      if (on) g2.fillRect(x - 4, 42, 8, 8);
     });
+    // 1 bit por píxel, como la GDRAM: umbral y colores del panel.
+    const im = g2.getImageData(0, 0, 128, 64);
+    const px = im.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const [r, gg, bb] = px[i + 3] > 110 ? ON : OFF;
+      px[i] = r;
+      px[i + 1] = gg;
+      px[i + 2] = bb;
+      px[i + 3] = 255;
+    }
+    g2.putImageData(im, 0, 0);
     tex.needsUpdate = true;
   };
   paint(null);
