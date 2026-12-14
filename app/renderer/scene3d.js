@@ -2935,9 +2935,10 @@ function rebuild(spec) {
       if (fd?.p3) placeAt(m.group, fd.p3);
       const sh = align(m.group, fd?.p3);
       if (!it.host && !fd?.p3) fx += sh.dx;
-      if (fd) armTag(m.group, "dev", fd.id);
+      // Equipo que ya se ve dentro de un modelo importado (extractor M1…): sin
+      // su modelo genérico; se lista y se enfoca dentro del modelo.
+      if (fd && !inModel.has(it.id)) armTag(m.group, "dev", fd.id);
       V.root.add(m.group);
-      // Equipo que ya se ve dentro de un modelo importado (extractor M1…): sin su modelo genérico.
       if (inModel.has(it.id)) {
         m.group.visible = false;
         V.field.push({ id: it.id, m });
@@ -2976,6 +2977,7 @@ function rebuild(spec) {
   const pieces = spec.plant3d?.pieces ?? [];
   V.modelRotors = [];
   V.modelParts = new Map();
+  V.modelFocus = new Map();
   for (const pc of pieces) {
     const g = pc.kind === "modelo" ? buildImported(pc, spec) : buildPiece(pc.kind, pc.params, { mat, box, cyl, meshPanel });
     placeAt(g, pc);
@@ -3078,6 +3080,7 @@ function buildImported(pc, spec) {
     const device = linkable ? (pc.enlaces?.[n.name] ?? j.motor ?? "") : "";
     parts.push({ name: n.name, rol: j.rol, linkable, device });
     if (linkable && device && ids.has(device)) {
+      V.modelFocus.set(device, n);
       n.traverse((k) => {
         if (k !== n && k.userData?.jwsim?.rol === "rotor") V.modelRotors.push({ node: k, id: device, axis: k.userData.jwsim.eje || "z" });
       });
@@ -8070,7 +8073,7 @@ window.Jwsim3D = {
   focusComponent(kind, id, { edit = false } = {}) {
     if (!V.ready || !V.controls || !V.camera) return false;
     V.afterDoor = null;
-    let obj = (!edit && kind === "dev" ? V.objects?.get(id)?.model?.focusObj : null) ?? V.armIndex?.get(`${kind}:${id}`) ?? (kind === "dev" ? V.objects?.get(id)?.model?.group : null);
+    let obj = (kind === "dev" ? V.modelFocus?.get(id) : null) ?? (!edit && kind === "dev" ? V.objects?.get(id)?.model?.focusObj : null) ?? V.armIndex?.get(`${kind}:${id}`) ?? (kind === "dev" ? V.objects?.get(id)?.model?.group : null);
     let inBoard = false;
     let inDoor = false;
     // Equipos que dibuja otra planta y no tienen grupo propio: los sensores

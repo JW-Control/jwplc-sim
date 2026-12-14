@@ -399,7 +399,14 @@ export function setupArmar(ctx) {
         push("Tablero", { kind, id, type: "panel", label: "Tablero eléctrico", coords, locked: false });
       } else if (kind === "piece") {
         const pc = (spec.plant3d?.pieces ?? []).find((x) => x.id === id);
-        push("Piezas 3D", { kind, id, type: pc?.kind ?? "piece", label: PIECES[pc?.kind]?.name ?? id, coords, locked: !!pc?.locked });
+        if (pc?.kind === "modelo") {
+          // Sus extractores son los motores de la escena: van debajo del modelo, no sueltos.
+          const kids = (V.modelParts?.get(id) ?? []).filter((pt) => pt.linkable && pt.device).map((pt) => {
+            const d = spec.devices.find((x) => x.id === pt.device);
+            return d ? { id: d.id, type: d.type, label: pt.name.replace(/_/g, " ") } : null;
+          }).filter(Boolean);
+          push("Modelo 3D importado", { kind, id, type: "modelo", label: pc.params?.nombre ?? "Modelo 3D", coords, locked: !!pc.locked, kids });
+        } else push("Piezas 3D", { kind, id, type: pc?.kind ?? "piece", label: PIECES[pc?.kind]?.name ?? id, coords, locked: !!pc?.locked });
       } else if (ids?.length > 1) {
         const d0 = spec.devices.find((x) => x.id === id);
         const info = Sc()?.deviceInfo?.(d0?.type) ?? { category: "Actuadores" };
@@ -555,15 +562,18 @@ export function setupArmar(ctx) {
     if (!parts) return `<div class="vb-hint">Cargando el modelo…</div>`;
     if (!parts.length) return `<div class="vb-hint">El modelo no trae partes marcadas (extras.jwsim.rol). Se muestra tal cual.</div>`;
     const devs = spec.devices.filter((d) => /^jwsim\/(motor|motor-1ph|motor-3ph|motor-2v)$/.test(d.type)).map((d) => d.id);
-    let h = `<div class="vb-hint"><b>${esc(pc.params?.nombre ?? "Modelo")}</b> · ${parts.filter((x) => x.rol !== "rotor").length} partes reconocidas</div><div class="vb-parts">`;
-    for (const pt of parts) {
-      if (pt.rol === "rotor") continue;
+    const fixed = parts.filter((x) => x.rol !== "rotor" && !x.linkable);
+    const live = parts.filter((x) => x.linkable);
+    let h = `<div class="vb-hint"><b>Motores del modelo</b><br><small>Cada extractor gira con el motor que elija.</small></div><div class="vb-parts">`;
+    for (const pt of live) {
       const link = pt.linkable
         ? `<select data-link-part="${esc(pt.name)}" ${isLocked ? "disabled" : ""}><option value="">(sin enlazar)</option>${devs.map((id) => `<option value="${esc(id)}"${pt.device === id ? " selected" : ""}>${esc(id)}</option>`).join("")}</select>`
         : "";
-      h += `<label class="vb-dim" title="${esc(pt.name)}">${esc(pt.name.replace(/_/g, " "))} <small>${esc(ROLES[pt.rol] ?? pt.rol)}</small>${link}</label>`;
+      h += `<label class="vb-dim" title="${esc(pt.name)}">${esc(pt.name.replace(/_/g, " "))}${link}</label>`;
     }
-    return h + `</div>`;
+    h += `</div>`;
+    if (fixed.length) h += `<div class="vb-hint"><small>Además trae ${fixed.length} partes fijas (sin E/S): ${esc(fixed.map((x) => x.name.replace(/_/g, " ").toLowerCase()).join(", "))}.</small></div>`;
+    return h;
   }
 
   // ---- tablero armado a mano
