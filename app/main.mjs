@@ -211,6 +211,9 @@ function readSketch(dir) {
     .sort((a, b) => (a === `${name}.ino` ? -1 : b === `${name}.ino` ? 1 : a.localeCompare(b)))
     .map((f) => ({ name: f, path: join(dir, f), content: readFileSync(join(dir, f), "utf8") }));
   if (!files.some((f) => f.name === `${name}.ino`)) throw new Error(`la carpeta ${dir} no contiene ${name}.ino`);
+  // Modo desarrollador: si el sketch es de una placa externa, su tarjeta y su
+  // dibujo se ven desde que se abre, no recién al compilar.
+  applyExternalBoard(externalBoardFor(dir));
   return { dir, name, files };
 }
 
@@ -1193,14 +1196,7 @@ ipcMain.handle("sketch:build", async (_e, dir) => {
   // Modo desarrollador: placa que no es del Sim (JWSIM_PLACAS_EXTERNAS).
   const ext = externalBoardFor(dir);
   if (ext) forward("build:log", `[build] placa externa (modo desarrollador): ${ext.nombre}`);
-  // Su dibujo para Escena y 3D (si trae uno): las vistas lo recargan al cambiar.
-  if ((ext?.dibujo ?? null) !== dibujoExterno.escena || (ext?.tarjeta ?? null) !== dibujoExterno.placa || (ext?.buzzer ?? null) !== dibujoExterno.buzzer) {
-    dibujoExterno.escena = ext?.dibujo ?? null;
-    dibujoExterno.placa = ext?.tarjeta ?? null;
-    dibujoExterno.buzzer = ext?.buzzer ?? null;
-    // buzzer: GPIO que suena en la interfaz (null = el del JWPLC Basic).
-    forward("scene:boardChanged", { buzzer: dibujoExterno.buzzer });
-  }
+  applyExternalBoard(ext);
   const r = await buildInWorker(dir, outDir, ext ? { options: ext.options } : {});
   const ms = Date.now() - t0;
   if (r.ok && ms > AV_SLOW_MS && !readPref("antivirusAviso")) setTimeout(() => offerAvExclusion(true), 1500);
@@ -1677,7 +1673,16 @@ ipcMain.handle("scene:symbols", () => {
 // Dibujo de la placa. uso "escena" (Escena y 3D) o "placa" (pestaña Placa):
 // con una placa externa que trae su propio dibujo (modo desarrollador,
 // placa.json "dibujo" y "tarjeta"), ese; si no, el JWPLC Basic.
-const dibujoExterno = { escena: null, placa: null, buzzer: null };
+let dibujoExterno = { escena: null, placa: null, buzzer: null };
+// Pone el dibujo de una placa externa (o el del JWPLC Basic con null); las
+// vistas lo recargan al cambiar. Se llama al abrir el sketch y al compilar.
+function applyExternalBoard(ext) {
+  const next = { escena: ext?.dibujo ?? null, placa: ext?.tarjeta ?? null, buzzer: ext?.buzzer ?? null };
+  if (next.escena === dibujoExterno.escena && next.placa === dibujoExterno.placa && next.buzzer === dibujoExterno.buzzer) return;
+  dibujoExterno = next;
+  // buzzer: GPIO que suena en la interfaz (null = el del JWPLC Basic).
+  forward("scene:boardChanged", { buzzer: dibujoExterno.buzzer });
+}
 ipcMain.handle("scene:boardSvg", (_e, uso) => {
   const propio = uso === "escena" || uso === "placa" ? dibujoExterno[uso] : null;
   if (propio && existsSync(propio)) return readFileSync(propio, "utf8");
