@@ -81,9 +81,10 @@ export const jwplcBasic = {
  * app/lib/placas-externas.mjs): mismas E/S I0_x / Q0_x y además
  *   comunes  [[0,1,2,3], …]  relés que comparten el común: el contacto de
  *            Q0_k va de Q0_<primero>.1 (COMn) a Q0_k.2
- *   pt100    n entradas PT100 de 3 hilos (bornes PTi_1, PTi_2, PTi_3): la
- *            temperatura de la sonda cableada (°C; NaN abierta) sale como el
- *            valor PTi hacia la placa simulada (runner: "value PTi=…")
+ *   pt100    n entradas PT100 con bornera de 4 polos (PTi_1 … PTi_4): una
+ *            sonda de 3 hilos va en 1, 2 y 3; una de 4 hilos, en los cuatro.
+ *            La temperatura de la sonda cableada (°C; NaN abierta) sale como
+ *            el valor PTi hacia la placa simulada (runner: "value PTi=…")
  * Devuelve la definición con el parámetro «frente» ampliado; sin variantes,
  * la misma.
  * @param {import("../../sdk/jwsim-device.js").DeviceDefinition} def
@@ -98,7 +99,7 @@ export function conVariantes(def, variantes) {
   return {
     ...def,
     parameters: def.parameters.map((p) => (p.id === "frente" ? { ...p, options: [...p.options, ...nombres] } : p)),
-    terminals: [...def.terminals, ...pts.flatMap((i) => [1, 2, 3].map((h) => ({ id: `PT${i}_${h}`, label: `PT100 ${i}, hilo ${h}`, variante: true })))],
+    terminals: [...def.terminals, ...pts.flatMap((i) => [1, 2, 3, 4].map((h) => ({ id: `PT${i}_${h}`, label: `PT100 ${i}, hilo ${h}`, variante: true })))],
     values: { out: pts.map((i) => `PT${i}`) },
     electrical(p) {
       const el = def.electrical(p);
@@ -106,7 +107,13 @@ export function conVariantes(def, variantes) {
       if (com) for (const g of com) for (const k of g) el.contacts[`Q0_${k}`] = [`Q0_${g[0]}.1`, `Q0_${k}.2`];
       return el;
     },
-    probeInputs: (p) => pts.filter((i) => i <= (Number(v(p)?.pt100) || 0)).map((i) => ({ id: `PT${i}`, kind: "pt100", terminals: [1, 2, 3].map((h) => `PT${i}_${h}`) })),
+    probeInputs: (p) =>
+      pts
+        .filter((i) => i <= (Number(v(p)?.pt100) || 0))
+        .flatMap((i) => [
+          { id: `PT${i}`, kind: "pt100", terminals: [1, 2, 3].map((h) => `PT${i}_${h}`) },
+          { id: `PT${i}_4h`, kind: "pt100", terminals: [1, 2, 3, 4].map((h) => `PT${i}_${h}`) },
+        ]),
     create(ctx) {
       const inst = def.create(ctx);
       const n = Number(v(ctx.params)?.pt100) || 0;
@@ -115,7 +122,10 @@ export function conVariantes(def, variantes) {
         ...inst,
         update(t, inp) {
           const step = inst.update(t, inp);
-          for (let i = 1; i <= n; i++) step.outputs[`PT${i}`] = Number(inp.values?.[`PT${i}`]);
+          for (let i = 1; i <= n; i++) {
+            const t4 = Number(inp.values?.[`PT${i}_4h`]);
+            step.outputs[`PT${i}`] = Number.isFinite(t4) ? t4 : Number(inp.values?.[`PT${i}`]);
+          }
           return step;
         },
       };

@@ -594,6 +594,20 @@ test("JWPLC Basic con variante de controlador: comunes por bloque y PT100 hacia 
   assert.deepEqual(s7.boardInputs(), { PT1: 23.46, PT2: "nan" }, "PT1 de la sonda; PT2 abierta");
   assert.equal(s7.isBoardValue("PT1"), true);
   assert.equal(s7.isBoardValue("I0_0"), false);
+  // Sonda de 4 hilos en la PT100 2 (los cuatro bornes).
+  reg.add({
+    type: "test/sonda4",
+    version: "1.0.0",
+    name: "Sonda PT100 de 4 hilos",
+    terminals: ["1", "2", "3", "4"].map((id) => ({ id })),
+    probes: () => [{ id: "pt", kind: "pt100", terminals: ["1", "2", "3", "4"], output: "temp" }],
+    create: () => ({ update: () => ({ outputs: { temp: 30 } }) }),
+  });
+  const s4 = new (s.constructor)(
+    { ...s7.spec, devices: [...s7.spec.devices, { id: "B2", type: "test/sonda4" }], wiring: [...s7.spec.wiring, ...[1, 2, 3, 4].map((h) => ({ from: `B2.${h}`, to: `plc.PT2_${h}` }))] },
+    { registry: reg },
+  );
+  assert.deepEqual(s4.boardInputs(), { PT1: 23.46, PT2: 30 });
   // Q0.2 cierra contra COM0 (Q0_0.1): la lámpara prende.
   s7.setSignals({ Q0_2: 1 }, ms(20));
   s7.advanceTo(ms(40));
