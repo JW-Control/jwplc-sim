@@ -386,7 +386,8 @@
                       "paso",
                       "piso",
                       "caja",
-                      "pallet"
+                      "pallet",
+                      "modelo"
                     ]
                   },
                   "x": {
@@ -405,7 +406,14 @@
                   },
                   "params": {
                     "type": "object",
-                    "description": "Medidas de la pieza (ancho, largo, alto en metros)."
+                    "description": "Medidas de la pieza (ancho, largo, alto en metros). En «modelo»: src (archivo .glb como data URL), nombre y escala."
+                  },
+                  "enlaces": {
+                    "type": "object",
+                    "description": "Solo en «modelo»: parte del modelo → equipo de la escena (p. ej. { \"Extractor_1\": \"M1\" }). Sin enlace se usa extras.jwsim.motor del .glb.",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
                   }
                 }
               }

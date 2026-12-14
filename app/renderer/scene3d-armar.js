@@ -72,6 +72,9 @@ export const PIECES = {
   piso: { name: "Piso epóxico", params: { ancho: 2, largo: 2 } },
   caja: { name: "Caja de cartón", params: {} },
   pallet: { name: "Pallet", params: {} },
+  // Modelo 3D importado (.glb): params.src es el archivo en data URL, enlaces
+  // une cada parte con un equipo de la escena (Extractor_1 → M1).
+  modelo: { name: "Modelo 3D importado", params: { escala: 1 } },
 };
 
 /**
@@ -87,7 +90,7 @@ export const CATALOG = [
   { cat: "Instrumentos", items: [{ name: "Presostato", type: "jwsim/pressure-switch" }, { name: "Termostato", type: "jwsim/thermostat" }, { name: "Transmisor de presión RS-485", type: "jwsim/pressure-rs485" }, { name: "Transmisor PT100 RS-485", type: "jwsim/pt100-rs485" }, { name: "Transmisor de pH RS-485", type: "jwsim/ph-rs485" }, { name: "Analizador de cloro RS-485", type: "jwsim/chlorine-rs485" }, { name: "Interruptor de flotador", type: "jwsim/float-switch" }, { name: "Electrodos de nivel", type: "jwsim/level-electrodes" }] },
   { cat: "Red y PC", items: [{ name: "PC con JW Modbus Tool", type: "jwsim/pc-modbus-tcp" }, { name: "PC por USB (monitor serie)", type: "jwsim/usb-pc" }] },
   { cat: "Estructura", items: ["plataforma", "escalera", "baranda", "cerco", "poste"].map((k) => ({ name: PIECES[k].name, piece: k })) },
-  { cat: "Ambiente", items: ["piso", "franja", "paso", "caja", "pallet"].map((k) => ({ name: PIECES[k].name, piece: k })) },
+  { cat: "Ambiente", items: ["piso", "franja", "paso", "caja", "pallet"].map((k) => ({ name: PIECES[k].name, piece: k })).concat([{ name: "Importar modelo 3D (.glb)", piece: "modelo" }]) },
 ];
 
 /** Dónde se ancla cada sensor del catálogo. */
@@ -99,7 +102,10 @@ const SENSOR_HOSTS = {
 };
 
 /** Nombres de las medidas en el panel de propiedades. */
-const DIMS = { ancho: "Ancho (m)", largo: "Largo (m)", alto: "Alto (m)" };
+const DIMS = { ancho: "Ancho (m)", largo: "Largo (m)", alto: "Alto (m)", escala: "Escala" };
+
+/** Roles que el Sim reconoce en las partes de un modelo importado (extras.jwsim.rol). */
+export const ROLES = { extractor: "Extractor / ventilador", rotor: "Rotor (gira con su motor)", sensor: "Sensor", cubierta: "Cubierta / malla", estructura: "Estructura", muro: "Muro", puerta: "Puerta", ventana: "Ventana", piso: "Piso" };
 
 /**
  * Dibuja una pieza de ambiente. Origen: esquina de la pieza sobre el piso
@@ -508,10 +514,56 @@ export function setupArmar(ctx) {
       const pc = (spec.plant3d?.pieces ?? []).find((q) => q.id === s.id);
       const p = { ...(PIECES[pc?.kind]?.params ?? {}), ...(pc?.params ?? {}) };
       for (const k of Object.keys(PIECES[pc?.kind]?.params ?? {}))
-        html += `<label class="vb-dim">${DIMS[k]} <input type="number" step="${grid()}" min="0.1" data-dim="${k}" value="${p[k]}" ${isLocked ? "disabled" : ""}></label>`;
+        html += `<label class="vb-dim">${DIMS[k]} <input type="number" step="${k === "escala" ? 0.01 : grid()}" min="${k === "escala" ? 0.001 : 0.1}" data-dim="${k}" value="${p[k]}" ${isLocked ? "disabled" : ""}></label>`;
+      if (pc?.kind === "modelo") html += modelPartsHtml(pc, spec, isLocked);
     }
     html += `<div class="vb-actions"><button type="button" data-act="rot-ccw" ${isLocked ? "disabled" : ""}>↺ −90°</button><button type="button" data-act="rot" ${isLocked ? "disabled" : ""}>↻ +90° (R)</button>${s.kind === "panel" && !V.panel?.bench ? `<button type="button" data-act="open-board">Editar tablero…</button>` : ""}${pn ? `<button type="button" data-act="open-pneu">Editar banco…</button>` : ""}</div>`;
     box.innerHTML = html;
+  }
+
+  // ---- modelo 3D importado
+  /** Pide un .glb al usuario y lo deja listo para ubicarlo (A.importing). */
+  function pickModel() {
+    return new Promise((resolve) => {
+      const inp = document.createElement("input");
+      inp.type = "file";
+      inp.accept = ".glb,model/gltf-binary";
+      inp.onchange = () => {
+        const f = inp.files?.[0];
+        if (!f) return resolve(false);
+        if (f.size > 25 * 1024 * 1024) {
+          A.msg = "El modelo pesa más de 25 MB: simplifíquelo antes de importarlo.";
+          paintProps();
+          return resolve(false);
+        }
+        const rd = new FileReader();
+        rd.onload = () => {
+          A.importing = { src: String(rd.result).replace(/^data:[^;]*;/, "data:model/gltf-binary;"), name: f.name.replace(/\.glb$/i, "") };
+          A.msg = `${f.name}: haga clic en el piso para ubicarlo.`;
+          paintProps();
+          resolve(true);
+        };
+        rd.onerror = () => resolve(false);
+        rd.readAsDataURL(f);
+      };
+      inp.click();
+    });
+  }
+  /** Lista de partes reconocidas del modelo, con su enlace a un equipo de la escena. */
+  function modelPartsHtml(pc, spec, isLocked) {
+    const parts = V.modelParts?.get(pc.id);
+    if (!parts) return `<div class="vb-hint">Cargando el modelo…</div>`;
+    if (!parts.length) return `<div class="vb-hint">El modelo no trae partes marcadas (extras.jwsim.rol). Se muestra tal cual.</div>`;
+    const devs = spec.devices.filter((d) => /^jwsim\/(motor|motor-1ph|motor-3ph|motor-2v)$/.test(d.type)).map((d) => d.id);
+    let h = `<div class="vb-hint"><b>${esc(pc.params?.nombre ?? "Modelo")}</b> · ${parts.filter((x) => x.rol !== "rotor").length} partes reconocidas</div><div class="vb-parts">`;
+    for (const pt of parts) {
+      if (pt.rol === "rotor") continue;
+      const link = pt.linkable
+        ? `<select data-link-part="${esc(pt.name)}" ${isLocked ? "disabled" : ""}><option value="">(sin enlazar)</option>${devs.map((id) => `<option value="${esc(id)}"${pt.device === id ? " selected" : ""}>${esc(id)}</option>`).join("")}</select>`
+        : "";
+      h += `<label class="vb-dim" title="${esc(pt.name)}">${esc(pt.name.replace(/_/g, " "))} <small>${esc(ROLES[pt.rol] ?? pt.rol)}</small>${link}</label>`;
+    }
+    return h + `</div>`;
   }
 
   // ---- tablero armado a mano
@@ -1274,7 +1326,12 @@ export function setupArmar(ctx) {
       let n = 1;
       while (used.has(`A${n}`)) n++;
       const id = `A${n}`;
-      Sc().editPlant3d((pl) => ({ ...pl, pieces: [...(pl.pieces ?? []), { id, kind: what, ...p }] }));
+      const extra = what === "modelo" && A.importing ? { params: { escala: 1, src: A.importing.src, nombre: A.importing.name } } : {};
+      if (what === "modelo") {
+        if (!A.importing) return;
+        A.importing = null;
+      }
+      Sc().editPlant3d((pl) => ({ ...pl, pieces: [...(pl.pieces ?? []), { id, kind: what, ...p, ...extra }] }));
       A.pending = { kind: "piece", id };
     }
     ctx.refresh();
@@ -1334,6 +1391,16 @@ export function setupArmar(ctx) {
     const add = e.target.closest(".vb-add[data-key]");
     if (add) {
       if (running()) return;
+      // Importar: primero se elige el archivo; luego un clic en el piso lo ubica.
+      if (add.dataset.key === "piece:modelo" && A.armed !== "piece:modelo") {
+        pickModel().then((ok) => {
+          if (!ok) return;
+          A.armed = "piece:modelo";
+          host.classList.add("poniendo");
+          paintList();
+        });
+        return;
+      }
       A.armed = A.armed === add.dataset.key ? null : add.dataset.key;
       host.classList.toggle("poniendo", !!A.armed);
       paintList();
@@ -1395,6 +1462,12 @@ export function setupArmar(ctx) {
     if (a === "rot-ccw") rotate(-1);
   });
   $("vb-props").addEventListener("change", (e) => {
+    const lp = e.target.dataset?.linkPart;
+    if (lp != null && A.sel?.kind === "piece") {
+      const id = A.sel.id;
+      const v = e.target.value;
+      return void Sc().editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).map((q) => (q.id === id ? { ...q, enlaces: { ...(q.enlaces ?? {}), [lp]: v } } : q)) }));
+    }
     const b = e.target.dataset?.board;
     if (b && (A.board || A.sel?.kind === "panel") && V.panel) {
       const v = Number(e.target.value);

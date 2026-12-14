@@ -12,6 +12,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { setupCaminar } from "./scene3d-caminar.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { buildPiece, footprint, gridAlign, setupArmar } from "./scene3d-armar.js";
 
 const COL = {
@@ -2916,6 +2917,7 @@ function rebuild(spec) {
     if (h) hosted.set(h, [...(hosted.get(h) ?? []), it]);
   }
   for (const list of hosted.values()) list.forEach((it, j) => (it.slot = j - (list.length - 1) / 2));
+  const inModel = modelLinked(spec);
   if (items.length) {
     const side = !plant.length && !!V.panel;
     const free = items.filter((it) => !it.host);
@@ -2935,6 +2937,12 @@ function rebuild(spec) {
       if (!it.host && !fd?.p3) fx += sh.dx;
       if (fd) armTag(m.group, "dev", fd.id);
       V.root.add(m.group);
+      // Equipo que ya se ve dentro de un modelo importado (extractor M1…): sin su modelo genérico.
+      if (inModel.has(it.id)) {
+        m.group.visible = false;
+        V.field.push({ id: it.id, m });
+        return;
+      }
       const tag = label(it.label);
       tag.position.set(0, it.id === "semaforo" ? 2.5 : 1.05, 0);
       m.group.add(tag);
@@ -2966,8 +2974,10 @@ function rebuild(spec) {
   paintDiag();
   // Piezas de ambiente de la planta armada a mano (sin E/S).
   const pieces = spec.plant3d?.pieces ?? [];
+  V.modelRotors = [];
+  V.modelParts = new Map();
   for (const pc of pieces) {
-    const g = buildPiece(pc.kind, pc.params, { mat, box, cyl, meshPanel });
+    const g = pc.kind === "modelo" ? buildImported(pc, spec) : buildPiece(pc.kind, pc.params, { mat, box, cyl, meshPanel });
     placeAt(g, pc);
     align(g, pc);
     armTag(g, "piece", pc.id);
@@ -2994,6 +3004,87 @@ function rebuild(spec) {
   V.armarUi?.afterRebuild();
   const empty = document.getElementById("view3d-empty");
   if (empty) empty.hidden = plant.length > 0 || !!V.panel || items.length > 0 || pieces.length > 0;
+}
+
+/**
+ * Modelos 3D importados (.glb). Se cargan una vez por archivo; al terminar se
+ * vuelve a dibujar la planta. Cada nodo con extras.jwsim (GLTFLoader lo deja
+ * en userData) es una parte reconocida: un «extractor» se enlaza a un motor
+ * de la escena (extras.jwsim.motor o el enlace elegido en Armar) y su
+ * «rotor» gira con la velocidad de ese motor.
+ */
+const GLB = new Map();
+function loadGlb(src) {
+  let e = GLB.get(src);
+  if (e) return e;
+  e = { scene: null, error: null };
+  GLB.set(src, e);
+  // Sin fetch: la CSP del renderer no permite connect-src data:.
+  Promise.resolve()
+    .then(() => {
+      const bin = atob(String(src).slice(String(src).indexOf(",") + 1));
+      const buf = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      return new Promise((res, rej) => new GLTFLoader().parse(buf.buffer, "", res, rej));
+    })
+    .then((gl) => {
+      e.scene = gl.scene;
+      V.sig = null;
+      if (V.visible) window.Jwsim3D?.show(true);
+    })
+    .catch((err) => {
+      e.error = String(err?.message ?? err);
+      window.consoleWrite?.(`[jwsim] No se pudo abrir el modelo 3D: ${e.error}\n`, "err");
+    });
+  return e;
+}
+/** Equipos de la escena que se ven dentro de un modelo importado ya cargado. */
+function modelLinked(spec) {
+  const out = new Set();
+  for (const pc of spec.plant3d?.pieces ?? []) {
+    const sc = pc.kind === "modelo" && pc.params?.src ? GLB.get(pc.params.src)?.scene : null;
+    sc?.traverse((n) => {
+      const j = n.userData?.jwsim;
+      if (j?.rol !== "extractor") return;
+      const id = pc.enlaces?.[n.name] ?? j.motor ?? "";
+      if (id) out.add(id);
+    });
+  }
+  return out;
+}
+function buildImported(pc, spec) {
+  const g = new THREE.Group();
+  const src = pc.params?.src;
+  if (!src) return g;
+  const e = loadGlb(src);
+  if (!e.scene) {
+    // Marcador mientras carga (o si el archivo no abre).
+    const m = box(1, 0.05, 1, mat(e.error ? 0xc0392b : 0x9aa1a5));
+    m.position.set(0.5, 0.025, 0.5);
+    g.add(m);
+    return g;
+  }
+  const s = Number(pc.params?.escala) || 1;
+  const model = e.scene.clone(true);
+  model.scale.setScalar(s);
+  g.add(model);
+  const ids = new Set(spec.devices.map((d) => d.id));
+  const parts = [];
+  model.traverse((n) => {
+    const j = n.userData?.jwsim;
+    if (n.isMesh) n.castShadow = n.receiveShadow = !n.material?.transparent;
+    if (!j?.rol) return;
+    const linkable = j.rol === "extractor";
+    const device = linkable ? (pc.enlaces?.[n.name] ?? j.motor ?? "") : "";
+    parts.push({ name: n.name, rol: j.rol, linkable, device });
+    if (linkable && device && ids.has(device)) {
+      n.traverse((k) => {
+        if (k !== n && k.userData?.jwsim?.rol === "rotor") V.modelRotors.push({ node: k, id: device, axis: k.userData.jwsim.eje || "z" });
+      });
+    }
+  });
+  V.modelParts.set(pc.id, parts);
+  return g;
 }
 
 /** Lugar armado a mano { x, z, r } (m y grados, giro en sentido antihorario visto desde arriba). */
@@ -7576,6 +7667,7 @@ function frame(now) {
   // Tiempo simulado desde la última instantánea (extrapolación).
   const dt = running ? Math.min(0.2, ((performance.now() - V.snapWall) / 1000) * V.simRate) : 0;
   for (const pf of V.pipeFlows ?? []) flow(pf.fm, Number(outOf(pf.id).caudalEntrada ?? 0) > 0 ? 0.45 : 0, 1 / 60);
+  for (const r of V.modelRotors ?? []) r.node.rotation[r.axis] -= valOf(outOf(r.id).speed) * 0.35;
   for (const [id, o] of V.objects) {
     const out = outOf(id);
     const m = o.model;
@@ -7796,6 +7888,8 @@ window.Jwsim3D = {
   stats: () => ({ calls: V.renderer?.info.render.calls, tris: V.renderer?.info.render.triangles, meshes: (() => { let n = 0; V.root?.traverse((o) => o.isMesh && n++); return n; })() }),
   /** Para pruebas: equipos de campo dibujados en 3D. */
   fieldIds: () => (V.field ?? []).map((f) => f.id),
+  /** Para pruebas: rotores de modelos importados, con su motor y su giro acumulado. */
+  modelRotors: () => (V.modelRotors ?? []).map((r) => ({ id: r.id, rot: r.node.rotation[r.axis] })),
   /** Para pruebas: posición del acople de cada electrobomba. */
   pumpsAt() {
     const v = new THREE.Vector3();
