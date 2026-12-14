@@ -1095,6 +1095,29 @@ button.io.on {
   padding: calc(3px * var(--k)) 2px;
   border-color: var(--border);
 }
+/* Placa externa con su tarjeta: las entradas van en su propia tira. */
+.in-strip[hidden] {
+  display: none;
+}
+.out-strip .io.input {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(5px * var(--k));
+  padding: calc(3px * var(--k)) 2px;
+  border-color: var(--border);
+  color: inherit;
+  font: inherit;
+}
+.out-strip .io.input .led {
+  position: static;
+  flex: none;
+  width: clamp(7px, calc(11px * var(--k)), 15px) !important;
+  transform: none;
+}
 .out-strip .io.output .lamp {
   position: static;
   flex: none;
