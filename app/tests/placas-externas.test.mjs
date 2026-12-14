@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { externalBoardFor, externalBoards } from "../lib/placas-externas.mjs";
+import { externalBoardFor, externalBoards, externalFront } from "../lib/placas-externas.mjs";
 
 function placa(cfg) {
   const dir = mkdtempSync(join(tmpdir(), "jwsim-placa-"));
@@ -29,4 +29,12 @@ test("dibujo opcional, con ruta relativa a la carpeta de la placa", () => {
   assert.equal(a.dibujo, resolve(con, "escena/maquina.svg"));
   assert.equal(b.dibujo, null);
   assert.equal(externalBoardFor(join(con, "sk"), env)?.nombre, "Con dibujo");
+});
+
+test("frentes privados: solo PNG, de cualquier placa configurada y nada sin la variable", () => {
+  const dir = placa({ frentes: { "jwplc-laundry": "escena/mascara.png", "otro": "x.svg", "Malo/..": "y.png" } });
+  const env = { JWSIM_PLACAS_EXTERNAS: dir };
+  assert.equal(externalFront("jwplc-laundry", env), resolve(dir, "escena/mascara.png"));
+  assert.equal(externalFront("otro", env), null);
+  assert.equal(externalFront("jwplc-laundry", {}), null);
 });

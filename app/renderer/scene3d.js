@@ -5232,54 +5232,105 @@ const JACK_HALO = {
   link: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.2 }),
 };
 /**
- * Frente del JWPLC Laundry montado en la tapa: máscara negra con GLCD 128×64
- * y 7 teclas. Medidas aproximadas (mm) hasta tener el plano de la máscara.
- * Las salidas Q1…Q4 del componente encienden los LED de la fila superior.
+ * Frente del JWPLC Laundry montado en la tapa: lámina de 160 × 130 mm con la
+ * ventana de la GLCD 128×64 (77,8 × 48 mm) y 7 teclas. La imagen real de la
+ * máscara es privada: solo se usa en modo desarrollador, si una placa externa
+ * la trae (placa.json "frentes": { "jwplc-laundry": "….png" }); si no, se
+ * dibuja un frente genérico. La GLCD muestra el estado de las salidas Q1…Q4.
  */
-const LAUNDRY = { w: 0.2, h: 0.15 };
+const LAUNDRY = { w: 0.16, h: 0.13, win: { w: 0.0778, h: 0.048, y: 0.0191 } };
+let laundryMaskTex = null;
+/** Frente genérico (lienzo 1024 × 832, la ventana queda transparente). */
+function laundryGenericMask() {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 832;
+  const g2 = c.getContext("2d");
+  const rr = (x, y, w, h, r) => {
+    g2.beginPath();
+    g2.roundRect(x, y, w, h, r);
+    g2.fill();
+  };
+  g2.fillStyle = "#7a7d80";
+  rr(0, 0, 1024, 832, 40);
+  g2.clearRect(263, 140, 498, 307);
+  g2.fillStyle = "#5c5f63";
+  for (const [x, y] of [[202, 502], [202, 643], [342, 573], [464, 573], [586, 573], [726, 502], [726, 643]]) rr(x, y, 96, 96, 10);
+  return new THREE.CanvasTexture(c);
+}
+function laundryMaskTexture() {
+  if (laundryMaskTex) return laundryMaskTex;
+  laundryMaskTex = laundryGenericMask();
+  laundryMaskTex.colorSpace = THREE.SRGBColorSpace;
+  const local = window.jwsim?.sceneFrenteLocal?.("jwplc-laundry");
+  local?.then?.((url) => {
+    if (!url) return;
+    const img = new Image();
+    img.onload = () => {
+      laundryMaskTex.image = img;
+      laundryMaskTex.needsUpdate = true;
+    };
+    img.src = url;
+  });
+  return laundryMaskTex;
+}
 function laundryFront(d) {
   const g = new THREE.Group();
-  const { w, h } = LAUNDRY;
-  const mask = box(w, h, 0.012, mat(0x16181b, { roughness: 0.55 }));
-  mask.position.z = 0.012;
+  const { w, h, win } = LAUNDRY;
+  // Carcasa detrás de la máscara (gris como la lámina, sin aristas negras).
+  const shell = box(w - 0.003, h - 0.003, 0.012, mat(0x6b6b6b, { roughness: 0.6 }));
+  shell.position.z = 0.012;
+  g.add(shell);
+  const mask = new THREE.Mesh(
+    new THREE.PlaneGeometry(w, h),
+    new THREE.MeshStandardMaterial({ map: laundryMaskTexture(), transparent: true, alphaTest: 0.5, roughness: 0.5, metalness: 0 }),
+  );
+  mask.position.z = 0.0185;
   g.add(mask);
-  const bezel = box(0.096, 0.056, 0.004, mat(0x2a2e33, { roughness: 0.4 }));
-  bezel.position.set(0, 0.022, 0.02);
-  const glcd = plate(0.086, 0.046, "JWPLC Laundry", { bg: "#9fd3e8", fg: "#10334a", font: "bold 46px monospace", px: 256 });
-  glcd.position.set(0, 0.022, 0.0225);
-  g.add(bezel, glcd);
-  const logo = plate(0.06, 0.012, "JW CONTROL", { bg: "rgba(0,0,0,0)", fg: "#e8ebee", font: "bold 64px sans-serif", px: 256 });
-  logo.position.set(-w / 2 + 0.04, h / 2 - 0.012, 0.019);
-  g.add(logo);
-  // 7 teclas: ◄ ▲ ▼ ► en cruz, OK al centro, ESC y MENÚ a los lados.
-  const keyM = mat(0x3b4047, { roughness: 0.5 });
-  const keys = [[-0.07, -0.042], [-0.052, -0.042], [0, -0.03], [0, -0.054], [-0.024, -0.042], [0.024, -0.042], [0, -0.042]];
-  keys.forEach(([x, y], k) => {
-    const kb = cyl(0.0075, 0.006, k === 6 ? mat(0x2fae4f, { roughness: 0.45 }) : keyM, 20);
-    kb.rotation.x = Math.PI / 2;
-    kb.position.set(x + (k < 2 ? 0 : 0.035), y, 0.021);
-    g.add(kb);
-  });
-  // LED de las salidas Q1…Q4 sobre la pantalla.
-  const leds = [0, 1, 2, 3].map((k) => {
-    const l = cyl(0.0025, 0.003, mat(0x3a3a3a, { emissive: 0x000000 }), 12);
-    l.rotation.x = Math.PI / 2;
-    l.position.set(0.02 + k * 0.012, h / 2 - 0.012, 0.02);
-    l.userData.hex = 0x3ad15a;
-    g.add(l);
-    return l;
-  });
+  // Ventana: marco negro del módulo GLCD y su área visible (≈ 72 × 40 mm).
+  const frame = box(win.w, win.h, 0.001, mat(0x111316, { roughness: 0.4 }));
+  frame.position.set(0, win.y, 0.0178);
+  g.add(frame);
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 142;
+  const g2 = c.getContext("2d");
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const lcd = new THREE.Mesh(new THREE.PlaneGeometry(0.072, 0.04), new THREE.MeshBasicMaterial({ map: tex }));
+  lcd.position.set(0, win.y, 0.0186);
+  g.add(lcd);
+  let last = null;
+  const paint = (o) => {
+    const q = [1, 2, 3, 4].map((k) => !!o?.[`q${k}`]);
+    const key = q.join();
+    if (key === last) return;
+    last = key;
+    g2.fillStyle = "#9fd3e8";
+    g2.fillRect(0, 0, c.width, c.height);
+    g2.fillStyle = "#10334a";
+    g2.font = "bold 30px monospace";
+    g2.textAlign = "center";
+    g2.textBaseline = "middle";
+    g2.fillText("JWPLC Laundry", c.width / 2, 34);
+    g2.fillRect(14, 58, c.width - 28, 3);
+    g2.font = "bold 24px monospace";
+    q.forEach((on, k) => {
+      const x = 32 + k * 64;
+      g2.fillText(`Q${k + 1}`, x, 88);
+      g2.lineWidth = 3;
+      g2.strokeStyle = "#10334a";
+      g2.strokeRect(x - 12, 106, 24, 22);
+      if (on) g2.fillRect(x - 12, 106, 24, 22);
+    });
+    tex.needsUpdate = true;
+  };
+  paint(null);
   // Cuerpo detrás de la tapa (la tarjeta), por donde llegan los cables.
   const body = box(w - 0.02, h - 0.02, 0.05, mat(0x22262b));
   body.position.z = -0.025;
   g.add(body);
-  return {
-    group: g,
-    update(o) {
-      leds.forEach((l, k) => setLed(l, !!o?.[`q${k + 1}`]));
-    },
-    live: true,
-  };
+  return { group: g, update: paint, live: true };
 }
 
 function buildPanel(spec, { bench = false, kit = null } = {}) {

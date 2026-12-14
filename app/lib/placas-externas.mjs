@@ -31,6 +31,11 @@
 //   .tecla[data-btn=BTN_…] > rect         teclas (clic = tecla de la placa)
 //   [data-senal=Q0_0|I0_1|…]              recibe data-on="1"/"0" con la señal
 //   [data-texto=nombre]                   recibe el valor de esa variable
+// "frentes" (opcional): imágenes privadas de frentes de equipos para la
+// Planta 3D, { "<tipo>": "ruta.png" } (p. ej. "jwplc-laundry"). Se leen de
+// cualquier placa externa configurada, no solo de la que corre el sketch;
+// sin la variable de entorno, el Sim usa un frente genérico.
+//
 // Variables: el firmware simulado (la placa) escribe por cualquier UART
 // líneas «@escena nombre=valor …»; cada una queda como propiedad CSS
 // --nombre en el <svg> (para transform/opacity con calc()) y en data-texto.
@@ -57,6 +62,11 @@ export function externalBoards(env = process.env) {
         },
         dibujo: typeof cfg.dibujo === "string" && cfg.dibujo ? resolve(dir, cfg.dibujo) : null,
         tarjeta: typeof cfg.tarjeta === "string" && cfg.tarjeta ? resolve(dir, cfg.tarjeta) : null,
+        frentes: Object.fromEntries(
+          Object.entries(cfg.frentes && typeof cfg.frentes === "object" ? cfg.frentes : {})
+            .filter(([k, v]) => /^[a-z0-9-]+$/.test(k) && typeof v === "string" && /\.png$/i.test(v))
+            .map(([k, v]) => [k, resolve(dir, v)]),
+        ),
         buzzer: Number.isInteger(cfg.buzzer) && cfg.buzzer >= 0 && cfg.buzzer < 40 ? cfg.buzzer : null,
       });
     } catch {
@@ -64,6 +74,12 @@ export function externalBoards(env = process.env) {
     }
   }
   return out;
+}
+
+// Frente privado de un equipo (PNG) que traiga alguna placa externa, o null.
+export function externalFront(tipo, env = process.env) {
+  for (const b of externalBoards(env)) if (b.frentes[tipo]) return b.frentes[tipo];
+  return null;
 }
 
 // La placa externa que corresponde a la carpeta del sketch, o null.

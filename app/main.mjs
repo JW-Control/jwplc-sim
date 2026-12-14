@@ -47,7 +47,7 @@ import { createLadderEditor } from "./lib/ladder-edit.mjs";
 import { PlcDebugLink, debugMapFor } from "./lib/plc-debug.mjs";
 import { LiveRunner, LiveSession } from "./lib/plc-live.mjs";
 import { abrirEspejo } from "./lib/kuka-espejo.mjs";
-import { externalBoardFor } from "./lib/placas-externas.mjs";
+import { externalBoardFor, externalFront } from "./lib/placas-externas.mjs";
 
 // Portable (scripts/dist.mjs): la app empaquetada sin el desinstalador al
 // lado guarda sus datos (compilaciones, estado y dispositivos instalados) en
@@ -1682,6 +1682,14 @@ ipcMain.handle("scene:boardSvg", (_e, uso) => {
   const propio = uso === "escena" || uso === "placa" ? dibujoExterno[uso] : null;
   if (propio && existsSync(propio)) return readFileSync(propio, "utf8");
   return readFileSync(join(import.meta.dirname, "renderer", "assets", "jwplc-basic.svg"), "utf8");
+});
+
+// Frente privado de un equipo para la Planta 3D (modo desarrollador: placa.json
+// "frentes" de una placa externa), como data URL; null si no hay.
+ipcMain.handle("scene:frenteLocal", (_e, tipo) => {
+  const f = typeof tipo === "string" ? externalFront(tipo) : null;
+  if (!f || !existsSync(f)) return null;
+  return `data:image/png;base64,${readFileSync(f).toString("base64")}`;
 });
 
 // Análisis de la escena sin simular (al editar): estado en t = 0, avisos del
