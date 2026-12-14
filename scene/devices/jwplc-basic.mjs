@@ -29,6 +29,10 @@ export const jwplcBasic = {
     { id: "requirePower", label: "Relés solo con 24VDC/M0 alimentado", type: "boolean", default: true },
     { id: "relayOnMs", label: "Atraque de los relés", type: "number", default: 10, unit: "ms" },
     { id: "relayOffMs", label: "Caída de los relés", type: "number", default: 5, unit: "ms" },
+    // Solo cambia el dibujo del tablero 3D: con «JWPLC Laundry (tapa)» la placa
+    // va en la puerta con el frente del Laundry y su GLCD (p. ej. al correr el
+    // firmware de una placa externa con las mismas E/S I0_x / Q0_x).
+    { id: "frente", label: "Frente en el tablero", type: "enum", options: ["JWPLC Basic", "JWPLC Laundry (tapa)"], default: "JWPLC Basic" },
   ],
   terminals: [
     { id: "24VDC", label: "+24 VDC" },

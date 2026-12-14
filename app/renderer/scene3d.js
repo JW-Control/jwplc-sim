@@ -5274,7 +5274,7 @@ function laundryMaskTexture() {
   });
   return laundryMaskTex;
 }
-function laundryFront(d) {
+function laundryFront(d, { firmware = false } = {}) {
   const g = new THREE.Group();
   const { w, h, win } = LAUNDRY;
   // Carcasa detrás de la máscara (gris como la lámina, sin aristas negras).
@@ -5311,6 +5311,23 @@ function laundryFront(d) {
   const lcd = new THREE.Mesh(new THREE.PlaneGeometry(0.0666, 0.0333), new THREE.MeshBasicMaterial({ map: tex }));
   lcd.position.set(0, win.y, 0.0187);
   g.add(lcd);
+  // Con firmware (placa externa): la GLCD es la pantalla de la app (lienzo
+  // #tft de 320 × 170, la GLCD al doble y centrada: recorte 32 21 256 128).
+  const appTft = firmware ? document.getElementById("tft") : null;
+  if (appTft) {
+    const t = new THREE.CanvasTexture(appTft);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.magFilter = THREE.NearestFilter;
+    t.minFilter = THREE.NearestFilter;
+    t.generateMipmaps = false;
+    t.repeat.set(256 / 320, 128 / 170);
+    t.offset.set(32 / 320, 1 - (21 + 128) / 170);
+    lcd.material.map = t;
+    const body = box(w - 0.02, h - 0.02, 0.05, mat(0x22262b));
+    body.position.z = -0.025;
+    g.add(body);
+    return { group: g, update: () => (t.needsUpdate = true), live: true };
+  }
   let last = null;
   const paint = (o) => {
     const q = [1, 2, 3, 4].map((k) => !!o?.[`q${k}`]);
@@ -5363,7 +5380,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const mounted = new Set(devs.filter((d) => d.mount).map((d) => d.mount));
   const lift = devs.some((d) => d.type === "jwsim/lift");
   // Controlador de frente (JWPLC Laundry y componentes «jwplc-laundry…»): va en la tapa.
-  const frontCtl = devs.filter((d) => /^jwplc-laundry/.test(base(d.type)));
+  const laundryPlc = (d) => base(d.type) === "jwplc-basic" && d.params?.frente === "JWPLC Laundry (tapa)";
+  const frontCtl = devs.filter((d) => /^jwplc-laundry/.test(base(d.type)) || laundryPlc(d));
   const door = [...frontCtl, ...of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "pushbutton-latch", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null))];
   // Banco: los mandos van en filas de hasta 8 al frente del tablero didáctico.
   const benchCols = Math.max(1, Math.min(8, door.length));
@@ -5442,7 +5460,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // Con un JWPLC Laundry en la tapa, el JWPLC Basic de la escena (sin cables)
   // solo hospeda la simulación: no se dibuja en la placa.
   const wired = (id) => (spec.wiring ?? []).some((w) => String(w.from).split(".")[0] === id || String(w.to).split(".")[0] === id);
-  const basics = of("jwplc-basic").filter((d) => !(frontCtl.length && !bench && !kit && !wired(d.id)));
+  const basics = of("jwplc-basic").filter((d) => !laundryPlc(d) && !(frontCtl.length && !bench && !kit && !wired(d.id)));
   const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc", "transformer"), ...of("energy-meter", "ammeter", "voltmeter"), ...basics].map(withId);
   const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "relay-4", "timer-relay", "ssr", "level-relay"), ...of("feedthrough"), ...of("igniter")].map(withId);
   // Laboratorio con módulo PLC de mesa (lab-kits.js, PLC_MODULES): el PLC no
@@ -5789,7 +5807,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     doorGroups.push(dg);
     const t = base(d.type);
     if (front) {
-      const m = laundryFront(d);
+      const m = laundryFront(d, { firmware: laundryPlc(d) });
       dg.add(m.group);
       mods.push({ id: d.id, update: m.update, live: m.live });
       return;
