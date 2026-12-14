@@ -20,8 +20,10 @@ import { homedir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { externalControllers } from "../../app/lib/placas-externas.mjs";
 import { buildComponent } from "../../scene/component.mjs";
 import { Registry } from "../../scene/devices/index.mjs";
+import { conVariantes } from "../../scene/devices/jwplc-basic.mjs";
 import { Scene } from "../../scene/scene.mjs";
 import { ROOT } from "./build.mjs";
 import { checkDeviceSymbols } from "./symbol-check.mjs";
@@ -281,5 +283,9 @@ export async function registryWithInstalled({ fresh = false, onError } = {}) {
       }
     }
   }
+  // Modo desarrollador: variantes de controlador de las placas externas
+  // (JWSIM_PLACAS_EXTERNAS, placa.json "controladores").
+  const ctl = externalControllers();
+  if (Object.keys(ctl).length) reg.replace(conVariantes(reg.get("jwsim/jwplc-basic"), ctl));
   return reg;
 }

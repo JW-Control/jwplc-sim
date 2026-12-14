@@ -155,4 +155,12 @@ export class Registry {
   list() {
     return [...this.#byType.values()].map((l) => l[0]);
   }
+
+  /** Reemplaza una definición ya registrada (mismo tipo y versión). */
+  replace(def) {
+    const list = this.#byType.get(def.type) ?? [];
+    const i = list.findIndex((d) => d.version === def.version);
+    if (i < 0) throw new Error(`${def.type}@${def.version} no está registrado`);
+    list[i] = def;
+  }
 }

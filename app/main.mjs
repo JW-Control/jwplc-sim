@@ -47,7 +47,7 @@ import { createLadderEditor } from "./lib/ladder-edit.mjs";
 import { PlcDebugLink, debugMapFor } from "./lib/plc-debug.mjs";
 import { LiveRunner, LiveSession } from "./lib/plc-live.mjs";
 import { abrirEspejo } from "./lib/kuka-espejo.mjs";
-import { externalBoardFor, externalFront } from "./lib/placas-externas.mjs";
+import { externalBoardFor, externalControllers } from "./lib/placas-externas.mjs";
 
 // Portable (scripts/dist.mjs): la app empaquetada sin el desinstalador al
 // lado guarda sus datos (compilaciones, estado y dispositivos instalados) en
@@ -928,6 +928,7 @@ ipcMain.handle("project:open", async () => {
 
 function openProject(file) {
   const { project, migratedFrom, links, missing } = loadProject(file);
+  syncController(project.scene);
   if (missing.some((m) => m.link === "sketch")) throw new Error(`el sketch vinculado no existe: ${links.sketch}`);
   if (project.program?.kind === "openplc") {
     if (!links.plcProject || missing.some((m) => m.link === "plcProject")) throw new Error(`el proyecto OpenPLC vinculado no existe: ${links.plcProject}`);
@@ -1325,6 +1326,7 @@ ipcMain.handle("sim:start", async (_e, { exe, stim, projectFile, rtc, scene }) =
   let sceneObj = null;
   if (scene?.devices?.length && !stim) {
     try {
+      syncController(scene);
       sceneObj = new Scene(scene, { registry: await registry() });
     } catch (err) {
       return { error: `escena: ${err.message}` };
@@ -1503,10 +1505,12 @@ function updateHostLinks(scene) {
 function registry() {
   // Un dispositivo instalado roto no deja a la app sin la biblioteca incluida.
   // Un dispositivo enlazado que no carga (error en su código) se avisa y se salta.
-  registryPromise ??= registryWithInstalled({ onError: (d, err) => forward("sim:stderr", `[jwsim] dispositivo ${d.type ?? d.dir}: ${err.message}\n`) }).catch((err) => {
-    forward("sim:stderr", `[jwsim] dispositivos instalados: ${err.message}\n`);
-    return new Registry();
-  });
+  registryPromise ??= registryWithInstalled({ onError: (d, err) => forward("sim:stderr", `[jwsim] dispositivo ${d.type ?? d.dir}: ${err.message}\n`) })
+    .catch((err) => {
+      forward("sim:stderr", `[jwsim] dispositivos instalados: ${err.message}\n`);
+      return new Registry();
+    })
+;
   return registryPromise;
 }
 
@@ -1674,14 +1678,30 @@ ipcMain.handle("scene:symbols", () => {
 // con una placa externa que trae su propio dibujo (modo desarrollador,
 // placa.json "dibujo" y "tarjeta"), ese; si no, el JWPLC Basic.
 let dibujoExterno = { escena: null, placa: null, buzzer: null };
+// Placa externa del sketch abierto y variante de controlador de la escena
+// (parámetro «Controlador» del jwplc-basic; placa.json "controladores").
+let placaActual = null;
+let controladorActual = null;
 // Pone el dibujo de una placa externa (o el del JWPLC Basic con null); las
 // vistas lo recargan al cambiar. Se llama al abrir el sketch y al compilar.
 function applyExternalBoard(ext) {
-  const next = { escena: ext?.dibujo ?? null, placa: ext?.tarjeta ?? null, buzzer: ext?.buzzer ?? null };
+  placaActual = ext;
+  const v = controladorActual ? externalControllers()[controladorActual] : null;
+  const next = { escena: v?.dibujo ?? ext?.dibujo ?? null, placa: v?.tarjeta ?? ext?.tarjeta ?? null, buzzer: ext?.buzzer ?? null };
   if (next.escena === dibujoExterno.escena && next.placa === dibujoExterno.placa && next.buzzer === dibujoExterno.buzzer) return;
   dibujoExterno = next;
   // buzzer: GPIO que suena en la interfaz (null = el del JWPLC Basic).
   forward("scene:boardChanged", { buzzer: dibujoExterno.buzzer });
+}
+// La escena cambió (abrir, editar, simular): si usa otra variante de
+// controlador, las vistas cambian de dibujo.
+function syncController(spec) {
+  const plc = (spec?.devices ?? []).find((d) => d.type === "jwsim/jwplc-basic");
+  const f = plc?.params?.frente;
+  const next = f && externalControllers()[f] ? f : null;
+  if (next === controladorActual) return;
+  controladorActual = next;
+  applyExternalBoard(placaActual);
 }
 ipcMain.handle("scene:boardSvg", (_e, uso) => {
   const propio = uso === "escena" || uso === "placa" ? dibujoExterno[uso] : null;
@@ -1689,10 +1709,11 @@ ipcMain.handle("scene:boardSvg", (_e, uso) => {
   return readFileSync(join(import.meta.dirname, "renderer", "assets", "jwplc-basic.svg"), "utf8");
 });
 
-// Frente privado de un equipo para la Planta 3D (modo desarrollador: placa.json
-// "frentes" de una placa externa), como data URL; null si no hay.
-ipcMain.handle("scene:frenteLocal", (_e, tipo) => {
-  const f = typeof tipo === "string" ? externalFront(tipo) : null;
+// Frente privado de una variante de controlador para la tapa del tablero en la
+// Planta 3D (modo desarrollador: placa.json "controladores" … "tapa"), como
+// data URL; null si no hay.
+ipcMain.handle("scene:frenteLocal", (_e, nombre) => {
+  const f = typeof nombre === "string" ? externalControllers()[nombre]?.tapa : null;
   if (!f || !existsSync(f)) return null;
   return `data:image/png;base64,${readFileSync(f).toString("base64")}`;
 });
@@ -1700,6 +1721,7 @@ ipcMain.handle("scene:frenteLocal", (_e, tipo) => {
 // Análisis de la escena sin simular (al editar): estado en t = 0, avisos del
 // cableado y fallas inmediatas (p. ej. un cortocircuito directo).
 ipcMain.handle("scene:analyze", async (_e, spec) => {
+  syncController(spec);
   try {
     return { snapshot: wireSnapshot(new Scene(spec, { registry: await registry() }).snapshot()) };
   } catch (err) {
@@ -2009,6 +2031,7 @@ ipcMain.handle("live:start", async (_e, { exe, port, scene }) => {
   let sceneObj = null;
   if (scene?.devices?.length) {
     try {
+      syncController(scene);
       sceneObj = new Scene(scene, { registry: await registry() });
     } catch (err) {
       return { ok: false, message: `escena: ${err.message}` };

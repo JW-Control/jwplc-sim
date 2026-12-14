@@ -5232,14 +5232,16 @@ const JACK_HALO = {
   link: new THREE.MeshBasicMaterial({ color: 0x00d9ff, depthTest: false, transparent: true, opacity: 0.2 }),
 };
 /**
- * Frente del JWPLC Laundry montado en la tapa: lámina de 160 × 130 mm con la
- * ventana de la GLCD 128×64 (77,8 × 48 mm) y 7 teclas. La imagen real de la
- * máscara es privada: solo se usa en modo desarrollador, si una placa externa
- * la trae (placa.json "frentes": { "jwplc-laundry": "….png" }); si no, se
- * dibuja un frente genérico. La GLCD muestra el estado de las salidas Q1…Q4.
+ * Controlador montado en la tapa (variante del JWPLC Basic que declara una
+ * placa externa, parámetro «Controlador»): lámina de 160 × 130 mm con la
+ * ventana de la GLCD 128×64 (77,8 × 48 mm). La imagen real de cada frente es
+ * privada: solo se usa en modo desarrollador, si la placa externa la trae
+ * (placa.json "controladores" … "tapa": "….png", 1024 × 832 con la ventana
+ * transparente); si no, se dibuja un frente genérico. Sin firmware, la GLCD
+ * muestra el estado de las salidas Q1…Q4.
  */
 const LAUNDRY = { w: 0.16, h: 0.13, win: { w: 0.0778, h: 0.048, y: 0.0191 } };
-let laundryMaskTex = null;
+const laundryMaskTex = new Map();
 /** Frente genérico (lienzo 1024 × 832, la ventana queda transparente). */
 function laundryGenericMask() {
   const c = document.createElement("canvas");
@@ -5258,21 +5260,23 @@ function laundryGenericMask() {
   for (const [x, y] of [[202, 502], [202, 643], [342, 573], [464, 573], [586, 573], [726, 502], [726, 643]]) rr(x, y, 96, 96, 10);
   return new THREE.CanvasTexture(c);
 }
-function laundryMaskTexture() {
-  if (laundryMaskTex) return laundryMaskTex;
-  laundryMaskTex = laundryGenericMask();
-  laundryMaskTex.colorSpace = THREE.SRGBColorSpace;
-  const local = window.jwsim?.sceneFrenteLocal?.("jwplc-laundry");
+function laundryMaskTexture(nombre) {
+  const key = String(nombre ?? "");
+  if (laundryMaskTex.has(key)) return laundryMaskTex.get(key);
+  const tex = laundryGenericMask();
+  tex.colorSpace = THREE.SRGBColorSpace;
+  laundryMaskTex.set(key, tex);
+  const local = key ? window.jwsim?.sceneFrenteLocal?.(key) : null;
   local?.then?.((url) => {
     if (!url) return;
     const img = new Image();
     img.onload = () => {
-      laundryMaskTex.image = img;
-      laundryMaskTex.needsUpdate = true;
+      tex.image = img;
+      tex.needsUpdate = true;
     };
     img.src = url;
   });
-  return laundryMaskTex;
+  return tex;
 }
 function laundryFront(d, { firmware = false } = {}) {
   const g = new THREE.Group();
@@ -5283,7 +5287,7 @@ function laundryFront(d, { firmware = false } = {}) {
   g.add(shell);
   const mask = new THREE.Mesh(
     new THREE.PlaneGeometry(w, h),
-    new THREE.MeshStandardMaterial({ map: laundryMaskTexture(), transparent: true, alphaTest: 0.5, roughness: 0.5, metalness: 0 }),
+    new THREE.MeshStandardMaterial({ map: laundryMaskTexture(d.params?.frente), transparent: true, alphaTest: 0.5, roughness: 0.5, metalness: 0 }),
   );
   mask.position.z = 0.0185;
   g.add(mask);
@@ -5339,7 +5343,7 @@ function laundryFront(d, { firmware = false } = {}) {
     g2.font = "bold 11px monospace";
     g2.textAlign = "center";
     g2.textBaseline = "top";
-    g2.fillText("JWPLC Laundry", 64, 3);
+    g2.fillText(String(d.params?.frente ?? "Controlador"), 64, 3);
     g2.fillRect(4, 17, 120, 1);
     g2.font = "10px monospace";
     q.forEach((on, k) => {
@@ -5380,7 +5384,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const mounted = new Set(devs.filter((d) => d.mount).map((d) => d.mount));
   const lift = devs.some((d) => d.type === "jwsim/lift");
   // Controlador de frente (JWPLC Laundry y componentes «jwplc-laundry…»): va en la tapa.
-  const laundryPlc = (d) => base(d.type) === "jwplc-basic" && d.params?.frente === "JWPLC Laundry (tapa)";
+  // Variante de controlador (parámetro «Controlador» distinto del Basic): va en la tapa.
+  const laundryPlc = (d) => base(d.type) === "jwplc-basic" && !!d.params?.frente && d.params.frente !== "JWPLC Basic v2.0";
   const frontCtl = devs.filter((d) => /^jwplc-laundry/.test(base(d.type)) || laundryPlc(d));
   const door = [...frontCtl, ...of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "pushbutton-latch", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null))];
   // Banco: los mandos van en filas de hasta 8 al frente del tablero didáctico.

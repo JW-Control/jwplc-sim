@@ -1113,23 +1113,38 @@ export class Scene {
     this.evaluate(t);
   }
 
-  /** Entradas que la escena maneja en la placa (I0_x cableadas). */
+  /**
+   * Entradas que la escena maneja en la placa (I0_x cableadas) y valores
+   * analógicos (def.values.out, p. ej. PT1 en °C con 2 decimales; "nan" =
+   * sensor abierto).
+   * @returns {Record<string, number | string>}
+   */
   boardInputs() {
-    /** @type {Record<string, number>} */
+    /** @type {Record<string, number | string>} */
     const out = {};
     for (const dev of this.devices.values()) {
       for (const s of dev.def.signals?.out ?? []) {
         const v = dev.step.outputs?.[s];
         if (v !== undefined) out[s] = v ? 1 : 0;
       }
+      for (const s of dev.def.values?.out ?? []) {
+        const v = dev.step.outputs?.[s];
+        if (v !== undefined) out[s] = Number.isFinite(v) ? Math.round(v * 100) / 100 : "nan";
+      }
     }
     return out;
+  }
+
+  /** ¿Es un valor analógico de la placa (def.values.out) y no una señal? */
+  isBoardValue(name) {
+    for (const dev of this.devices.values()) if ((dev.def.values?.out ?? []).includes(name)) return true;
+    return false;
   }
 
   /** Entradas de la placa que cambiaron desde la última llamada. */
   takeInputChanges() {
     const now = this.boardInputs();
-    /** @type {Record<string, number>} */
+    /** @type {Record<string, number | string>} */
     const diff = {};
     for (const [k, v] of Object.entries(now)) if (this.#sent[k] !== v) diff[k] = v;
     this.#sent = now;
