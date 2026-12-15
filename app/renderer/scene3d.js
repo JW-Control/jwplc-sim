@@ -5694,9 +5694,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // grandes para verlos bien (interruptores, contactores, fuente) van a su
   // medida real (ancho × alto en mm), para que lo que entra en el Sim entre en
   // el gabinete de verdad.
-  const REAL = { "power-230vac": () => [0.036, 0.085], breaker: (d) => [0.018 * (parseInt(String(d.params?.poles ?? "1"), 10) || 1), 0.085], rcd: () => [0.036, 0.085], contactor: () => [0.045, 0.075], "power-24vdc": (d) => [d.params?.model === "MDR-20" ? 0.0225 : 0.0525, 0.09] };
+  const REAL = { "power-230vac": () => [0.036, 0.085], breaker: (d) => [0.018 * (parseInt(String(d.params?.poles ?? "1"), 10) || 1), 0.085], rcd: () => [0.036, 0.085], contactor: () => [0.045, 0.075], "power-24vdc": (d) => [d.params?.model === "MDR-20" ? 0.0225 : 0.0525, 0.09],
+    // JWPLC Basic: cuerpo de 110 × 111 mm; con las borneras, 116 × 137 mm.
+    "jwplc-basic": () => [0.116, 0.137] };
   const realSize = (m, d) => {
-    const f = COMPACT0 && !m.terms && REAL[base(d.type)];
+    const f = COMPACT0 && REAL[base(d.type)];
     if (!f || !m.w || !m.h) return m;
     const [rw, rh] = f(d);
     const kx = rw / m.w;
@@ -5708,6 +5710,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if (m.down) m.down *= ky;
     if (m.top) m.top = m.top.map((x) => x * kx);
     if (m.bottom) m.bottom = m.bottom.map((x) => x * kx);
+    // Bornes propios del modelo (los del JWPLC Basic): a la nueva escala.
+    for (const t of Object.values(m.terms ?? {})) {
+      t[0] *= kx;
+      t[1] *= ky;
+    }
     return m;
   };
   const withId = (d) => Object.assign(realSize(make(d), d), { id: d.id });
@@ -6164,11 +6171,13 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const dg = new THREE.Group();
     dg.position.set(cx, cy, cz);
     // Laboratorio: un cuarto valor agranda el mando (p. ej. el piloto del banco).
-    const cs = Array.isArray(dxy) ? Number(dxy[3]) || 1 : 1;
+    // Gabinete mural: mandos y pilotos de 22 mm a su medida (marco de ~32 mm).
+    const cs = Array.isArray(dxy) && Number(dxy[3]) ? Number(dxy[3]) : COMPACT && !front ? 0.55 : 1;
     if (cs !== 1) dg.scale.setScalar(cs);
+    if (COMPACT && !front && cs !== 1) doorAt.get(d.id).s = cs;
     if (!bench) {
       dg.userData.doorDev = d.id;
-      dg.userData.panelSize = front ? [LAUNDRY.w, LAUNDRY.h] : [0.075, 0.075];
+      dg.userData.panelSize = front ? [LAUNDRY.w, LAUNDRY.h] : [0.075 * cs, 0.075 * cs];
     } else dg.userData.focusId = d.id;
     hinge.add(dg);
     doorGroups.push(dg);
@@ -6283,8 +6292,13 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       t2.position.set(0, -0.076, 0.012);
       dg.add(t1, t2);
     } else {
-      const tag = plate(0.1, 0.024, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
-      tag.position.set(0, -0.06, 0.012);
+      // Mando a escala (gabinete mural): el rótulo no se achica con él.
+      const small = cs !== 1 && COMPACT;
+      const tag = plate(small ? 0.075 : 0.1, small ? 0.02 : 0.024, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
+      if (small) {
+        tag.scale.setScalar(1 / cs);
+        tag.position.set(0, -0.034 / cs, 0.012 / cs);
+      } else tag.position.set(0, -0.06, 0.012);
       dg.add(tag);
     }
   });
@@ -6692,9 +6706,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const t = API?.terminalOf?.(end);
       const fx = t ? t.fx : 0.5;
       const up = t ? t.side === "t" : true;
-      const hw = (p.w ?? 0.044) * (p.w ? 0.8 : 1);
+      const ks = p.s ?? 1; // mando a escala (gabinete mural)
+      const hw = (p.w ?? 0.044 * ks) * (p.w ? 0.8 : 1);
       const x = p.cx - hw / 2 + fx * hw;
-      const y = p.cy + (up ? 1 : -1) * (p.h ? p.h / 2 - 0.01 : 0.026);
+      const y = p.cy + (up ? 1 : -1) * (p.h ? p.h / 2 - 0.01 : 0.026 * ks);
       const k = doorWires++;
       // Cada cable con su propio carril, a más de un diámetro del vecino (si no,
       // los tubos se cruzan y los colores parpadean): en la salida del mando,
