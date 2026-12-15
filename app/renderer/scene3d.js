@@ -4448,6 +4448,53 @@ function feedthroughModel(p = {}) {
   return { group: g, w, h, terms };
 }
 
+/**
+ * Bloque de 4 bornes de paso con la ficha de la biblioteca (gris, azul o
+ * verde-amarillo según el color de la escena), uno pegado al otro a su ancho
+ * real, con el marcador numerado y el puente del Sim. null sin ficha.
+ */
+function libFeedthrough(d) {
+  const p = d.params ?? {};
+  const re = p.color === "azul" ? /azul/ : p.color === "verde-amarillo" ? /tierra/ : /gris/;
+  const f = libTipo("terminal", (x) => re.test(x.id));
+  const sc = f && LIB.escenas.get(f.modelo.glb);
+  const b1 = (f?.bornes ?? []).find((b) => b.pos_mm?.[1] > 0);
+  const b2 = (f?.bornes ?? []).find((b) => b.pos_mm?.[1] < 0);
+  if (!sc || !b1 || !b2) return null;
+  const pitch = Number(f.medidas_mm.ancho) / 1000;
+  const h = Number(f.medidas_mm.alto) / 1000;
+  const AP = libApoyo();
+  const w = pitch * 4;
+  const g = new THREE.Group();
+  const xs = [0, 1, 2, 3].map((i) => -w / 2 + pitch / 2 + i * pitch);
+  for (const x of xs) {
+    const b = sc.clone(true);
+    b.position.set(x, 0, AP);
+    g.add(b);
+  }
+  const zTop = (Number(f.medidas_mm.fondo) || 43.8) / 1000 + AP;
+  xs.forEach((x, i) => {
+    const mk = plate(pitch * 0.8, 0.006, String(i + 1), { bg: "#ffffff", fg: "#1a1d21", font: "bold 150px sans-serif" });
+    mk.position.set(x, 0.004, zTop + 0.0004);
+    g.add(mk);
+  });
+  const groups = p.puente && p.puente !== "sin puente" ? String(p.puente).split(" y ").map((q) => q.split("-").map(Number)) : [];
+  for (const gr of groups) {
+    const a = xs[gr[0] - 1];
+    const z = xs[gr.at(-1) - 1];
+    if (a == null || z == null) continue;
+    const br = box(z - a + pitch * 0.6, 0.004, 0.003, mat(0xd8282d, { roughness: 0.4 }));
+    br.position.set((a + z) / 2, -0.004, zTop + 0.0015);
+    g.add(br);
+  }
+  const terms = {};
+  xs.forEach((x, i) => {
+    terms[`${i + 1}A`] = [x, b1.pos_mm[1] / 1000, b1.pos_mm[2] / 1000 + AP, true, b1.dir];
+    terms[`${i + 1}B`] = [x, b2.pos_mm[1] / 1000, b2.pos_mm[2] / 1000 + AP, false, b2.dir];
+  });
+  return { group: g, w, h, terms, lib: f.id, pendientes: pendientesDe(f) };
+}
+
 function dinRelay() {
   const g = new THREE.Group();
   const w = 0.05;
@@ -5893,7 +5940,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       mods.push({ id: d.id, update: m.update, live: m.live });
       return m;
     }
-    if (t === "feedthrough") return feedthroughModel(d.params ?? {});
+    if (t === "feedthrough") {
+      const m = COMPACT0 && LIB.ready ? libFeedthrough(d) : null;
+      if (m) libUsed.push({ id: d.id, pieza: m.lib, pendientes: m.pendientes });
+      return m ?? feedthroughModel(d.params ?? {});
+    }
     if (t === "transformer" || t === "igniter") {
       const m = t === "transformer" ? transformerModel(d.params ?? {}) : igniterModel(d.params ?? {});
       mods.push({ id: d.id, update: m.update, live: m.live });
