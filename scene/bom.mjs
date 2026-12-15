@@ -142,6 +142,9 @@ function wireLength(w, layout) {
  * @param {{ devices: any[], wiring: any[], params?: (d:any)=>any, name?: (d:any)=>string, wired?: Set<string> }} src
  * @param {{ layout?: any }} [opts]
  */
+/** Medidas comerciales de gabinete (alto × ancho × fondo, mm); la misma lista está en «Armar el tablero». */
+export const CABINETS = [[300, 250, 150], [400, 300, 200], [500, 400, 200], [600, 400, 200], [600, 500, 250], [700, 500, 250], [800, 600, 250], [800, 600, 300], [1000, 800, 300], [1200, 800, 300]];
+
 export function bomRows(src, opts = {}) {
   const layout = opts.layout ?? null;
   const devs = src.devices ?? [];
@@ -175,16 +178,26 @@ export function bomRows(src, opts = {}) {
     // Contacto auxiliar del guardamotor: si su 13-14 / 21-22 va cableado.
     if (t === "motor-protector" && ["13", "14", "21", "22"].some((k) => wired.has(`${d.id}.${k}`))) add("motor-protector-aux", "Protección", "Contacto auxiliar frontal 1NA+1NC para guardamotor", 1, "u", d.id);
   }
-  if (ftBlocks) add("tope-final", "Bornes", "Tope final para riel DIN", 2, "u", null, true);
+  // Bornera de salida a campo (motores, sensores): un borne por punta que sale
+  // del tablero, como la arma la Planta 3D.
+  const fieldEnds = layout?.fieldEnds ?? [];
+  const pe = fieldEnds.filter((e) => /\.(PE|GND|SH|SHIELD)$/.test(e)).length;
+  if (fieldEnds.length - pe) add("borne-paso|2.5|gris", "Bornes", "Borne de paso 2,5 mm² gris", fieldEnds.length - pe, "u", "X0 (salida)");
+  if (pe) add("borne-tierra|2.5", "Bornes", "Borne de tierra 2,5 mm² verde-amarillo", pe, "u", "X0 (salida)");
+  const stops = (ftBlocks ? 2 : 0) + (fieldEnds.length ? 2 : 0);
+  if (stops) add("tope-final", "Bornes", "Tope final para riel DIN", stops, "u", null, true);
 
   // Gabinete, riel y canaleta: del armado 3D (o una estimación).
   if (layout) {
     const mm = (m) => Math.round(m * 1000);
-    add(`gabinete|${mm(layout.H)}x${mm(layout.W)}x${mm(layout.D)}`, "Gabinete y montaje", `Gabinete metálico IP66 con placa de montaje, ${mm(layout.H)}×${mm(layout.W)}×${mm(layout.D)} mm (alto×ancho×fondo)`, 1, "u");
+    const [h, w, d] = [mm(layout.H), mm(layout.W), mm(layout.D)];
+    const commercial = CABINETS.some((c) => c[0] === h && c[1] === w && c[2] === d);
+    add(`gabinete|${h}x${w}x${d}`, "Gabinete y montaje", `Gabinete ${h <= 800 ? "mural " : ""}metálico IP66 con placa de montaje, ${h}×${w}×${d} mm (alto×ancho×fondo)${commercial ? "" : " · medida no comercial (a pedido)"}`, 1, "u");
     const rail = (layout.rails ?? []).reduce((a, r) => a + Math.abs(r.x2 - r.x1), 0);
     if (rail > 0) add("riel-din", "Gabinete y montaje", "Riel DIN 35 mm perforado, tira de 2 m", Math.ceil(rail / 2), "u", null, true).note = `${rail.toFixed(2)} m`;
     const duct = (layout.ducts ?? []).reduce((a, r) => a + Math.max(Math.abs(r.x2 - r.x1), Math.abs(r.y2 - r.y1)), 0);
-    if (duct > 0) add("canaleta|60x60", "Gabinete y montaje", "Canaleta ranurada 60×60 mm con tapa, tira de 2 m", Math.ceil(duct / 2), "u", null, true).note = `${duct.toFixed(2)} m`;
+    const ds = Math.round((layout.duct ?? 0.06) * 1000);
+    if (duct > 0) add(`canaleta|${ds}x${ds}`, "Gabinete y montaje", `Canaleta ranurada ${ds}×${ds} mm con tapa, tira de 2 m`, Math.ceil(duct / 2), "u", null, true).note = `${duct.toFixed(2)} m`;
   }
   // Conductores: largo por sección y color, redondeado al metro, +10 %.
   const wires = (src.wiring ?? []).filter((w) => {

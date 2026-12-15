@@ -2884,7 +2884,7 @@ function rebuild(spec) {
   const building = plant.some((d) => d.type === "jwsim/building-water");
   const field = spec.devices.filter((d) => {
     if (!FIELD.kinds.has(d.type) || drawn.has(d.id)) return false;
-    if (V.panel?.bench && d.type === "jwsim/buzzer") return false; // va al frente del banco
+    if ((V.panel?.bench || compactPanel(spec, !!V.panel?.bench, V.panel?.kit)) && d.type === "jwsim/buzzer") return false; // va al frente del banco o en la puerta del gabinete mural
     if (SENSORS.has(d.type) && plantIds.has(sourceOf(d).split(".")[0])) return false;
     if (building && (d.type === "jwsim/pressure-rs485" || d.type === "jwsim/float-switch")) return false;
     return true;
@@ -5543,7 +5543,13 @@ function laundryFront(d, { firmware = false } = {}) {
   return { group: g, update: paint, live: true };
 }
 
+/** Gabinete mural de medida comercial (hasta 80 cm de alto) elegido en «Armar el tablero». */
+function compactPanel(spec, bench = false, kit = null) {
+  const pl = bench || kit ? null : spec?.plant3d?.panel;
+  return Array.isArray(pl?.size) && q25(Number(pl.size[1])) <= 0.8;
+}
 function buildPanel(spec, { bench = false, kit = null } = {}) {
+  const COMPACT0 = compactPanel(spec, bench, kit);
   const g = new THREE.Group();
   const base = (t) => t.split("/").pop();
   const devs = spec.devices ?? [];
@@ -5555,7 +5561,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // Variante de controlador (parámetro «Controlador» distinto del Basic): va en la tapa.
   const laundryPlc = (d) => base(d.type) === "jwplc-basic" && !!d.params?.frente && d.params.frente !== "JWPLC Basic v2.0";
   const frontCtl = devs.filter((d) => /^jwplc-laundry/.test(base(d.type)) || laundryPlc(d));
-  const door = [...frontCtl, ...of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "pushbutton-latch", "emergency-stop", ...(bench ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null))];
+  const door = [...frontCtl, ...of("lamp", "pushbutton-lit", "selector-2", "selector-3", "selector-key", "pushbutton-no", "pushbutton-nc", "pushbutton-nono", "pushbutton-nonc", "pushbutton-latch", "emergency-stop", ...(bench || COMPACT0 ? ["buzzer"] : [])).filter((d) => !(lift && callFloor(d) != null))];
   // Banco: los mandos van en filas de hasta 8 al frente del tablero didáctico.
   const benchCols = Math.max(1, Math.min(8, door.length));
   const benchRows = Math.max(1, Math.ceil(door.length / benchCols));
@@ -5634,7 +5640,27 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     }
     return dinRelay();
   };
-  const withId = (d) => Object.assign(make(d), { id: d.id });
+  // Gabinete mural de medida comercial: los equipos que en 3D se dibujan más
+  // grandes para verlos bien (interruptores, contactores, fuente) van a su
+  // medida real (ancho × alto en mm), para que lo que entra en el Sim entre en
+  // el gabinete de verdad.
+  const REAL = { "power-230vac": () => [0.036, 0.085], breaker: (d) => [0.018 * (parseInt(String(d.params?.poles ?? "1"), 10) || 1), 0.085], rcd: () => [0.036, 0.085], contactor: () => [0.045, 0.075], "power-24vdc": () => [0.0525, 0.09] };
+  const realSize = (m, d) => {
+    const f = COMPACT0 && !m.terms && REAL[base(d.type)];
+    if (!f || !m.w || !m.h) return m;
+    const [rw, rh] = f(d);
+    const kx = rw / m.w;
+    const ky = rh / m.h;
+    m.group.scale.set(kx, ky, 1);
+    m.w = rw;
+    m.h = rh;
+    if (m.up) m.up *= ky;
+    if (m.down) m.down *= ky;
+    if (m.top) m.top = m.top.map((x) => x * kx);
+    if (m.bottom) m.bottom = m.bottom.map((x) => x * kx);
+    return m;
+  };
+  const withId = (d) => Object.assign(realSize(make(d), d), { id: d.id });
   // Con un JWPLC Laundry en la tapa, el JWPLC Basic de la escena (sin cables)
   // solo hospeda la simulación: no se dibuja en la placa.
   const wired = (id) => (spec.wiring ?? []).some((w) => String(w.from).split(".")[0] === id || String(w.to).split(".")[0] === id);
@@ -5681,12 +5707,16 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const LAY = PL?.layout && Object.keys(PL.layout).length ? PL.layout : null;
   const SIZE = Array.isArray(PL?.size) ? PL.size : null;
   const DOOR = PL?.door && typeof PL.door === "object" ? PL.door : null;
-  const W = SIZE ? Math.max(0.4, Math.min(2.4, q25(Number(SIZE[0]) || 0.8))) : Math.max(0.6, Math.min(1.7, Math.ceil((Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.175 : 0) + 0.25) / 0.05) * 0.05));
+  const W = SIZE ? Math.max(0.25, Math.min(2.4, q25(Number(SIZE[0]) || 0.8))) : Math.max(0.6, Math.min(1.7, Math.ceil((Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.175 : 0) + 0.25) / 0.05) * 0.05));
   // Banco sin segunda fila (sin contactores ni relés): un solo riel.
   const oneRail = bench && !row2.length;
-  const H = kit ? Math.max(0.4, Math.min(2.2, q25(Number(SIZE[1]) || 1))) : bench ? (oneRail ? 0.6 : 1.05) + benchRows * 0.2 : SIZE ? Math.max(0.4, Math.min(2.2, q25(Number(SIZE[1]) || 1.25))) : 1.25;
-  const D = 0.325;
-  const legH = bench ? 0.8 : 0.4;
+  const H = kit ? Math.max(0.4, Math.min(2.2, q25(Number(SIZE[1]) || 1))) : bench ? (oneRail ? 0.6 : 1.05) + benchRows * 0.2 : SIZE ? Math.max(0.3, Math.min(2.2, q25(Number(SIZE[1]) || 1.25))) : 1.25;
+  // Gabinete mural (medida comercial de hasta 80 cm de alto): fondo de la
+  // medida elegida, canaletas de 40 × 40, equipos a su tamaño real y bornera de
+  // salida en el último riel. Va en un poste, a la altura de la vista.
+  const COMPACT = !bench && !kit && !!SIZE && H <= 0.8;
+  const D = SIZE && Number(SIZE[2]) > 0 ? Math.max(0.12, Math.min(0.6, Number(SIZE[2]))) : 0.325;
+  const legH = bench ? 0.8 : COMPACT ? 1.0 : 0.4;
   const y0 = legH;
   const body = mat(0xd5d9de, { roughness: 0.45, metalness: 0.25 });
   if (bench) {
@@ -5733,7 +5763,15 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   visor.position.set(0, y0 + H + 0.05, 0.03);
   visor.rotation.x = 0.12;
   if (!bench) g.add(visor);
-  if (!bench)
+  if (COMPACT) {
+    // Poste con su base: el gabinete mural va atornillado arriba.
+    const pm = mat(0x5b6470);
+    const post = box(0.06, legH, 0.06, pm);
+    post.position.set(0, legH / 2, -D / 2 - 0.03);
+    const base = box(0.3, 0.02, 0.3, pm);
+    base.position.set(0, 0.01, -D / 2 - 0.03);
+    g.add(post, base);
+  } else if (!bench)
   for (const x of [-W / 2 + 0.05, W / 2 - 0.05])
     for (const z of [-D / 2 + 0.05, D / 2 - 0.05]) {
       const leg = box(0.04, legH, 0.04, mat(0x5b6470));
@@ -5761,15 +5799,16 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     return t;
   })();
   const ductRects = [];
+  const DS = COMPACT ? 0.04 : 0.06; // canaleta de 40 × 40 o de 60 × 60
   const duct = (y, w, x = 0) => {
-    ductRects.push({ x1: x - w / 2, x2: x + w / 2, y1: y - 0.032, y2: y + 0.032 });
-    const d = box(w, 0.06, 0.06, new THREE.MeshStandardMaterial({ map: slots, roughness: 0.7 }));
+    ductRects.push({ x1: x - w / 2, x2: x + w / 2, y1: y - DS / 2 - 0.002, y2: y + DS / 2 + 0.002 });
+    const d = box(w, DS, DS, new THREE.MeshStandardMaterial({ map: slots, roughness: 0.7 }));
     d.material.map = slots.clone();
     d.material.map.repeat.set(w * 8, 1);
     d.material.map.needsUpdate = true;
-    d.position.set(x, y, zf + 0.03);
-    const lid = box(w, 0.064, 0.006, mat(0xb9bfc6));
-    lid.position.set(x, y, zf + 0.063);
+    d.position.set(x, y, zf + DS / 2);
+    const lid = box(w, DS + 0.004, 0.006, mat(0xb9bfc6));
+    lid.position.set(x, y, zf + DS + 0.003);
     g.add(d, lid);
   };
   const yTop = y0 + H - 0.075;
@@ -5780,15 +5819,20 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const yTb = y0 + 0.125;
   let yTbDuct = yLow;
   // Canaletas horizontales y una vertical a la izquierda (la que recibe el mazo de la puerta).
-  const hx1 = -W / 2 + 0.075;
-  const hx2 = W / 2 - 0.05;
+  const VDW = COMPACT ? 0.04 : 0.05;
+  const hx1 = COMPACT ? -W / 2 + 0.025 + VDW : -W / 2 + 0.075;
+  const hx2 = W / 2 - (COMPACT ? 0.025 : 0.05);
   if (!LAY) for (const y of new Set([yTop, yMid, yLow])) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
-  const vdX = -W / 2 + 0.05;
-  const vd = box(0.05, yTop - yLow + 0.06, 0.06, mat(0xa7adb4, { roughness: 0.7 }));
-  vd.position.set(vdX, (yTop + yLow) / 2, zf + 0.03);
-  const vdl = box(0.054, yTop - yLow + 0.06, 0.006, mat(0xb9bfc6));
-  vdl.position.set(vdX, (yTop + yLow) / 2, zf + 0.063);
-  if (!kit) g.add(vd, vdl);
+  const vdX = COMPACT ? -W / 2 + 0.025 + VDW / 2 : -W / 2 + 0.05;
+  // La vertical se ajusta a las canaletas que se ven (en el gabinete mural, de la de arriba a la de abajo).
+  const vdBox = { y1: yLow, y2: yTop };
+  const addVd = () => {
+    const vd = box(VDW, vdBox.y2 - vdBox.y1 + DS, DS, mat(0xa7adb4, { roughness: 0.7 }));
+    vd.position.set(vdX, (vdBox.y2 + vdBox.y1) / 2, zf + DS / 2);
+    const vdl = box(VDW + 0.004, vdBox.y2 - vdBox.y1 + DS, 0.006, mat(0xb9bfc6));
+    vdl.position.set(vdX, (vdBox.y2 + vdBox.y1) / 2, zf + DS + 0.003);
+    if (!kit) g.add(vd, vdl);
+  };
   // Equipos sobre los rieles; esquina inferior izquierda alineada a la malla de 2,5 cm.
   const PLATE = { left: -W / 2 + 0.025, bottom: y0 + 0.025, w: W - 0.05, h: H - 0.05, z: zf };
   g.userData.plate = PLATE;
@@ -5819,6 +5863,13 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // Barra de tierra al pie, a la derecha (la bornera de salida va a la izquierda).
   for (const d of of("earth-bar")) {
     const m = earthBarModel();
+    if (COMPACT0) {
+      // Barra de tierra de 10 cm en el gabinete mural.
+      const k = 0.1 / m.w;
+      m.group.scale.x = k;
+      m.w = 0.1;
+      for (const t of Object.values(m.terms ?? {})) t[0] *= k;
+    }
     const lx = Math.max(0.05, q25(PLATE.w - m.w - 0.05));
     const cx = PLATE.left + lx + m.w / 2;
     const ly = Math.max(0, q25(yTb - m.h / 2 - PLATE.bottom));
@@ -5840,7 +5891,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     }
     // Filas: equipos con el centro a menos de 5 cm; un riel DIN por fila,
     // canaletas arriba, entre filas (si hay lugar) y abajo.
-    const items = [...at.values()].sort((p, q) => q.y - p.y);
+    // Gabinete mural: la bornera de salida puede ir en su propio riel
+    // (layout.X0 = esquina inferior izquierda); cuenta como una fila más.
+    const X0 = COMPACT && Array.isArray(LAY.X0) ? { cx: PLATE.left + Number(LAY.X0[0]) + 0.05, y: PLATE.bottom + Number(LAY.X0[1]) + 0.0225, m: { w: 0.1, h: 0.045 }, strip: true } : null;
+    g.userData.x0 = X0;
+    const items = [...at.values(), ...(X0 ? [X0] : [])].sort((p, q) => q.y - p.y);
     const rows = [];
     for (const a of items) {
       const r = rows.find((r) => Math.abs(r.y - a.y) < 0.05);
@@ -5852,20 +5907,31 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const ducts = [];
     const plateTop = PLATE.bottom + PLATE.h;
     const hiTop = Math.max(...items.map(top));
-    if (plateTop - hiTop >= 0.07) ducts.push(Math.min(plateTop - 0.04, hiTop + 0.05));
+    const need = DS + 0.01 - 1e-6; // hueco mínimo para una canaleta
+    if (plateTop - hiTop >= need) ducts.push(Math.min(plateTop - DS / 2 - 0.01, hiTop + DS / 2 + 0.02));
     for (let i = 0; i + 1 < rows.length; i++) {
       const lo = Math.min(...rows[i].items.map(bot));
       const hi = Math.max(...rows[i + 1].items.map(top));
-      if (lo - hi >= 0.07) ducts.push((lo + hi) / 2);
+      if (lo - hi >= need) ducts.push((lo + hi) / 2);
+      else if (COMPACT) g.userData.overflow = [...(g.userData.overflow ?? []), `sin lugar para la canaleta entre ${rows[i].items.map((x) => x.m.id ?? x.id ?? "bornera").filter(Boolean)[0] ?? "una fila"} y la fila de abajo (${Math.round((lo - hi) * 1000)} mm de ${Math.round(DS * 1000 + 10)})`];
     }
     const loBot = Math.min(...items.map(bot));
     // Abajo queda la bornera de salida (hasta yTb + 4 cm): la canaleta de abajo va sobre ella.
-    const tbTop = yTb + 0.04;
-    if (loBot - tbTop >= 0.07) ducts.push(Math.max(tbTop + 0.035, loBot - 0.05));
+    // En el gabinete mural la bornera va en el último riel y la canaleta queda al pie.
+    const tbTop = COMPACT ? PLATE.bottom : yTb + 0.04;
+    if (COMPACT && loBot - tbTop < need) g.userData.overflow = [...(g.userData.overflow ?? []), `sin lugar para la canaleta de abajo (${Math.round((loBot - tbTop) * 1000)} mm de ${Math.round(DS * 1000 + 10)})`];
+    if (loBot - tbTop >= need) ducts.push(COMPACT ? Math.max(PLATE.bottom + DS / 2 + 0.005, loBot - DS / 2 - 0.02) : Math.max(tbTop + 0.035, loBot - 0.05));
+    if (COMPACT && ducts.length) {
+      vdBox.y1 = Math.min(...ducts);
+      vdBox.y2 = Math.max(...ducts);
+    }
     // Laboratorio: las canaletas solo bajo el riel (a la derecha van los mandos).
     const dx2 = kit ? Math.min(hx2, Math.max(...items.map((a) => a.cx + a.m.w / 2)) + 0.04) : hx2;
     for (const y of ducts) duct(y, dx2 - hx1, (hx1 + dx2) / 2);
+    g.userData.rows = rows;
+    g.userData.ductsY = ducts;
     for (const r of rows) {
+      if (r.items.every((a) => a.strip)) continue; // su riel lo pone la bornera
       const x1 = Math.min(...r.items.map((a) => a.cx - a.m.w / 2)) - 0.03;
       const x2 = Math.max(...r.items.map((a) => a.cx + a.m.w / 2)) + 0.03;
       railRuns.push({ x1, x2, y: r.y });
@@ -5927,13 +5993,16 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       hg.position.set(0, y, 0);
       hinge.add(hg);
     }
-    handle = box(0.032, 0.14, 0.034, PM.black);
-    handle.position.set(W - 0.06, H / 2, 0.025);
-    const latch = box(0.028, 0.11, 0.022, PM.black);
-    latch.position.set(W - 0.06, H / 2, -0.02);
+    // Gabinete mural: cerradura chica de cuarto de vuelta en el borde.
+    const hh = COMPACT ? 0.06 : 0.14;
+    handle = box(COMPACT ? 0.022 : 0.032, hh, COMPACT ? 0.02 : 0.034, PM.black);
+    handle.position.set(W - (COMPACT ? 0.025 : 0.06), H / 2, COMPACT ? 0.018 : 0.025);
+    const latch = box(0.028, hh * 0.8, 0.022, PM.black);
+    latch.position.set(W - (COMPACT ? 0.025 : 0.06), H / 2, -0.02);
     hinge.add(handle, latch);
     handle.userData.doorLatch = latch;
   }
+  addVd();
   const lamps = [];
   const doorAt = new Map();
   const doorGroups = [];
@@ -6102,8 +6171,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       dg.add(tag);
     }
   });
-  const brand = plate(0.24, 0.05, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" });
-  brand.position.set(W / 2, H - 0.08, 0.012);
+  const brand = COMPACT ? plate(0.12, 0.025, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" }) : plate(0.24, 0.05, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" });
+  brand.position.set(W / 2, H - (COMPACT ? 0.03 : 0.08), 0.012);
   if (!bench) hinge.add(brand);
   hinge.rotation.y = bench ? 0 : -1.7;
   g.add(hinge);
@@ -6541,27 +6610,47 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     }
     // Bornera de salida al pie: del lado de adentro sube a la canaleta, del
     // lado del campo baja al prensaestopa.
-    const pitch = 0.0125;
+    // Gabinete mural: bornes de 2,5 mm² reales (6,2 mm) en el último riel, a
+    // continuación de sus equipos.
+    const pitch = COMPACT ? 0.0062 : 0.0125;
+    let tbX0 = hx1 + 0.02;
+    let tbY = yTb;
+    const lastRow = COMPACT ? g.userData.rows?.at(-1) : null;
+    const x0 = g.userData.x0;
+    if (x0) {
+      tbX0 = x0.cx - 0.05 + 0.006 + pitch / 2;
+      tbY = x0.y;
+      const up = g.userData.ductsY?.filter((y) => y > tbY).sort((p, q) => p - q)[0];
+      yTbDuct = up ?? tbY + 0.08;
+    } else if (lastRow) {
+      tbX0 = Math.max(...lastRow.items.map((a) => a.cx + a.m.w / 2)) + 0.012 + pitch / 2;
+      tbY = lastRow.y;
+      yTbDuct = lastRow.items[0]?.upY ?? yTbDuct;
+    }
+    if (COMPACT && tbX0 + tbs.length * pitch > hx2) g.userData.overflow = [...(g.userData.overflow ?? []), `bornera de salida (${tbs.length} bornes) no entra en el último riel`];
+    g.userData.fieldTerms = tbs.map((tb) => tb.end);
+    if (COMPACT && tbs.length) g.userData.stripBox = { x1: tbX0 - pitch / 2, x2: tbX0 + (tbs.length - 0.5) * pitch, y: tbY, h: 0.045 };
     tbs.forEach((tb, i) => {
-      const x = hx1 + 0.02 + i * pitch;
+      const x = tbX0 + i * pitch;
       const pe = /\.(PE|GND|SH|SHIELD)$/.test(tb.end);
       const b = new THREE.Group();
-      passBorne(b, 0, pitch, 0.07, pe ? 0x3fae49 : 0x9aa3ad, { pe });
+      passBorne(b, 0, pitch, COMPACT ? 0.045 : 0.07, pe ? 0x3fae49 : 0x9aa3ad, { pe });
       b.scale.z = 1.4; // un poco más profunda que los bornes de 2,5 mm²
-      b.position.set(x, yTb, zf);
+      b.position.set(x, tbY, zf);
       g.add(b);
       const hex = tb.hexes[0];
       // La borna de salida lleva el borne del equipo de campo que alimenta.
-      mark(tb.end, g, x, yTb + 0.02, zf + 0.064);
-      g.add(run([[x, yTb + 0.035, zf + 0.05], [x, yTbDuct - 0.03, zIn]], R, wm(hex)));
-      g.add(run([[x, yTb - 0.035, zf + 0.05], [x, y0 + 0.012, zf + 0.05]], R * 1.3, wm(hex)));
+      mark(tb.end, g, x, tbY + 0.02, zf + 0.064);
+      g.add(run([[x, tbY + 0.022, zf + 0.05], [x, yTbDuct - DS / 2, zIn]], R, wm(hex)));
+      g.add(run([[x, tbY - 0.022, zf + 0.05], [x, y0 + 0.012, zf + 0.05]], R * 1.3, wm(hex)));
     });
-    const endStop = box(0.006, 0.08, 0.065, mat(0x2b2f35));
-    endStop.position.set(hx1 + 0.02 - pitch, yTb, zf + 0.032);
+    const endStop = box(0.006, COMPACT ? 0.05 : 0.08, 0.065, mat(0x2b2f35));
+    endStop.position.set(tbX0 - pitch, tbY, zf + 0.032);
     const endStop2 = endStop.clone();
-    endStop2.position.x = hx1 + 0.02 + tbs.length * pitch;
+    endStop2.position.x = tbX0 + tbs.length * pitch;
     const tbRail = box(Math.max(0.05, tbs.length * pitch + 0.04), 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
-    tbRail.position.set(hx1 + 0.02 + (tbs.length * pitch) / 2 - pitch / 2, yTb, zf + 0.004);
+    tbRail.position.set(tbX0 + (tbs.length * pitch) / 2 - pitch / 2, tbY, zf + 0.004);
+    if (COMPACT && tbs.length) railRuns.push({ x1: tbX0 - pitch - 0.01, x2: tbX0 + tbs.length * pitch + 0.01, y: tbY, terms: tbs.length });
     if (tbs.length || !bench) g.add(endStop, endStop2, tbRail);
     // Mazo de la puerta: manguera en espiral desde el borde de la bisagra
     // hasta la canaleta vertical.
@@ -6760,16 +6849,40 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // izquierda, vista de frente), rieles y canaletas.
   const X = (x) => +(x + W / 2).toFixed(4);
   const Yb = (y) => +(y - y0).toFixed(4);
+  // ¿Entra? Cada equipo dentro de la placa, sin pisar canaletas ni a otro
+  // equipo; cada mando dentro de la puerta y sin tocar al vecino.
+  const overflow = [...(g.userData.overflow ?? [])];
+  if (!bench && !kit) {
+    const E = 0.002;
+    const rects = [...at].map(([id, a]) => ({ id, x1: a.cx - a.m.w / 2, x2: a.cx + a.m.w / 2, y1: a.y - a.m.h / 2, y2: a.y + a.m.h / 2 }));
+    const hit = (p, q) => p.x1 < q.x2 - E && q.x1 < p.x2 - E && p.y1 < q.y2 - E && q.y1 < p.y2 - E;
+    for (const r of rects) {
+      if (r.x1 < PLATE.left - E || r.x2 > PLATE.left + PLATE.w + E || r.y1 < PLATE.bottom - E || r.y2 > PLATE.bottom + PLATE.h + E) overflow.push(`${r.id} sale de la placa`);
+      if (ductRects.some((d) => hit(r, d)) || (COMPACT && hit(r, { x1: vdX - VDW / 2, x2: vdX + VDW / 2, y1: vdBox.y1 - DS / 2, y2: vdBox.y2 + DS / 2 }))) overflow.push(`${r.id} pisa una canaleta`);
+    }
+    for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) if (hit(rects[i], rects[j])) overflow.push(`${rects[i].id} y ${rects[j].id} se pisan`);
+    const dr = [...doorAt].map(([id, c]) => ({ id, x1: c.cx - (c.w ?? 0.04) / 2, x2: c.cx + (c.w ?? 0.04) / 2, y1: c.cy - (c.h ?? 0.04) / 2, y2: c.cy + (c.h ?? 0.04) / 2 }));
+    for (const r of dr) if (r.x1 < 0.02 || r.x2 > W - 0.02 || r.y1 < 0.02 || r.y2 > H - 0.02) overflow.push(`${r.id} sale de la puerta`);
+    for (let i = 0; i < dr.length; i++) for (let j = i + 1; j < dr.length; j++) if (hit(dr[i], dr[j])) overflow.push(`${dr[i].id} y ${dr[j].id} se pisan en la puerta`);
+  }
   g.userData.layout = {
     W,
     H,
     D,
-    plate: [...at].map(([id, a]) => ({ id, x: X(a.cx), y: Yb(a.y), w: +a.m.w.toFixed(4), h: +a.m.h.toFixed(4) })),
+    duct: DS,
+    compact: COMPACT,
+    fieldEnds: g.userData.fieldTerms ?? [],
+    overflow,
+    plate: [
+      ...[...at].map(([id, a]) => ({ id, x: X(a.cx), y: Yb(a.y), w: +a.m.w.toFixed(4), h: +a.m.h.toFixed(4) })),
+      // Bornera de salida a campo (gabinete mural): un bloque con sus bornes.
+      ...(g.userData.stripBox ? [((b) => ({ id: `X0 (${g.userData.fieldTerms.length})`, x: X((b.x1 + b.x2) / 2), y: Yb(b.y), w: +(b.x2 - b.x1).toFixed(4), h: b.h }))(g.userData.stripBox)] : []),
+    ],
     door: [...doorAt].map(([id, c]) => ({ id, x: +c.cx.toFixed(4), y: +c.cy.toFixed(4), w: c.w ?? 0.03, h: c.h ?? 0.03, round: !c.w })),
     rails: railRuns.map((r) => ({ x1: X(r.x1), x2: X(r.x2), y: Yb(r.y) })),
-    ducts: [...ductRects.map((r) => ({ x1: X(r.x1), x2: X(r.x2), y1: Yb(r.y1), y2: Yb(r.y2) })), ...(!kit && !bench ? [{ x1: X(vdX - 0.025), x2: X(vdX + 0.025), y1: Yb(yLow - 0.03), y2: Yb(yTop + 0.03) }] : [])],
+    ducts: [...ductRects.map((r) => ({ x1: X(r.x1), x2: X(r.x2), y1: Yb(r.y1), y2: Yb(r.y2) })), ...(!kit && !bench ? [{ x1: X(vdX - VDW / 2), x2: X(vdX + VDW / 2), y1: Yb(vdBox.y1 - DS / 2), y2: Yb(vdBox.y2 + DS / 2) }] : [])],
   };
-  return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, fuses, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
+  return { group: g, W, D, H, legH, compact: COMPACT, vfds, plcs, contactors, mods, lamps, fuses, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
 }
 
 // Electrobomba y válvulas de la sala de bombas. Eje de la bomba a lo largo de z
@@ -8577,10 +8690,12 @@ window.Jwsim3D = {
    * Planta 3D; si todavía no se abrió, se arma aparte (sin dibujarlo).
    * null en banco de trabajo, laboratorio o máquina externa.
    */
+  /** Distribución del tablero que se ve ahora (con lo que no entra). */
+  panelLayoutLive: () => (V.panel?.bench || V.panel?.kit ? null : V.panel?.group?.userData?.layout ?? null),
   panelLayout(spec) {
     if (!spec?.devices?.some((d) => d.type === "jwsim/jwplc-basic")) return null;
     if (V.panel?.group?.userData?.layout) return V.panel.bench || V.panel.kit ? null : V.panel.group.userData.layout;
-    const key = JSON.stringify({ d: spec.devices.map((d) => [d.id, d.type, d.params]), p: spec.plant3d?.panel ?? null });
+    const key = JSON.stringify({ d: spec.devices.map((d) => [d.id, d.type, d.params]), p: spec.plant3d?.panel ?? null, w: spec.wiring ?? [] });
     if (LAYOUT_CACHE.key !== key) {
       let lay = null;
       try {

@@ -6718,6 +6718,10 @@ body[data-schem="iec"] .scene-float {
   font-size: 8.5px;
   fill: var(--iec-soft);
 }
+.iec-tiny.iec-warn {
+  fill: #c0392b;
+  font-weight: 700;
+}
 .iec-io {
   font-size: 10px;
   font-weight: 700;

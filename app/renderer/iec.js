@@ -615,8 +615,10 @@
     }
     s += dims(xB);
     const yN = top + lay.H * k + 44;
-    s += T(xA, yN, `Gabinete ${mm(lay.H)} × ${mm(lay.W)} × ${mm(lay.D)} mm (alto × ancho × fondo). Medidas en mm.`, "iec-tabc", "start");
+    const comercial = (window.JwsimCabinets ?? []).some((c) => c.join("x") === [lay.H, lay.W, lay.D].map(mm).join("x"));
+    s += T(xA, yN, `Gabinete ${mm(lay.H)} × ${mm(lay.W)} × ${mm(lay.D)} mm (alto × ancho × fondo), ${comercial ? "medida comercial" : "medida no comercial (a pedido)"}. Canaletas ${mm(lay.duct ?? 0.06)}×${mm(lay.duct ?? 0.06)}. Medidas en mm.`, "iec-tabc", "start");
     s += T(xA, yN + 14, "Distribución tomada del armado de la Planta 3D: cambia al mover los equipos en «Armar el tablero». Bisagras a la izquierda.", "iec-tiny", "start");
+    if (lay.overflow?.length) s += T(xA, yN + 28, `No entra: ${lay.overflow.join("; ")}`.slice(0, 160), "iec-tiny iec-warn", "start");
     return s;
   }
 

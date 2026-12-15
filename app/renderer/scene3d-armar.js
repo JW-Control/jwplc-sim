@@ -602,6 +602,16 @@ export function setupArmar(ctx) {
     };
   }
 
+  // Medidas comerciales de gabinete mural (alto × ancho × fondo, mm); la misma
+  // lista está en scene/bom.mjs para la lista de materiales.
+  const CABINETS = [[300, 250, 150], [400, 300, 200], [500, 400, 200], [600, 400, 200], [600, 500, 250], [700, 500, 250], [800, 600, 250], [800, 600, 300], [1000, 800, 300], [1200, 800, 300]];
+  window.JwsimCabinets = CABINETS; // también la usa la hoja «Distribución del tablero»
+  function cabinetKey(P) {
+    const mm = (v) => Math.round(v * 1000);
+    const hit = CABINETS.find(([h, w, d]) => mm(P.H) === h && mm(P.W) === w && mm(P.D) === d);
+    return hit ? hit.join("x") : "";
+  }
+
   function paintBoard(box) {
     const P = V.panel;
     const pb = boardOf();
@@ -621,10 +631,18 @@ export function setupArmar(ctx) {
     }
     if (!A.doorTab) {
       if (P) {
-        html += `<div class="vb-pos-grid two">` +
-          `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="0.4" max="2.4" data-board="w" value="${+P.W.toFixed(3)}"></label>` +
-          `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.4" max="2.2" data-board="h" value="${+P.H.toFixed(3)}"></label>` +
-          `</div>`;
+        // Gabinete: una medida comercial (alto × ancho × fondo) o una a medida.
+        const cur = cabinetKey(P);
+        html += `<label class="vb-dim">Gabinete (alto × ancho × fondo, mm) <select data-board="size">` +
+          CABINETS.map(([h, w, d]) => `<option value="${h}x${w}x${d}" ${cur === `${h}x${w}x${d}` ? "selected" : ""}>${h} × ${w} × ${d}</option>`).join("") +
+          `<option value="custom" ${cur ? "" : "selected"}>Personalizado (no comercial)</option></select></label>`;
+        if (!cur)
+          html += `<div class="vb-pos-grid two">` +
+            `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="0.25" max="2.4" data-board="w" value="${+P.W.toFixed(3)}"></label>` +
+            `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.3" max="2.2" data-board="h" value="${+P.H.toFixed(3)}"></label>` +
+            `</div><div class="vb-hint">Medida a pedido: no es de stock en tiendas.</div>`;
+        const over = window.Jwsim3D?.panelLayoutLive?.()?.overflow ?? [];
+        if (over.length) html += `<div class="vb-hint vb-warn">No entra: ${esc(over.slice(0, 4).join("; "))}${over.length > 4 ? "…" : ""}</div>`;
       }
       html += `<label class="vb-dim">Malla interior <select data-board="grid"><option value="0.05" ${g === 0.05 ? "selected" : ""}>5 cm</option><option value="0.025" ${g === 0.025 ? "selected" : ""}>2,5 cm</option></select></label>`;
     } else {
@@ -1482,6 +1500,15 @@ export function setupArmar(ctx) {
     if (b && (A.board || A.sel?.kind === "panel") && V.panel) {
       const v = Number(e.target.value);
       if (b === "grid") return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), grid: v === 0.05 ? undefined : v } }));
+      if (b === "size") {
+        const layout = { ...boardLayout(), ...(boardOf().layout ?? {}) };
+        if (e.target.value === "custom") {
+          // A medida: se queda la medida de ahora y se editan ancho y alto.
+          return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), size: [+V.panel.W.toFixed(3) + 0.05, +V.panel.H.toFixed(3)], layout } }));
+        }
+        const [h, w, d] = e.target.value.split("x").map(Number);
+        return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), size: [w / 1000, h / 1000, d / 1000], layout } }));
+      }
       if (!(v > 0)) return;
       const q = (x) => +(Math.round(x / 0.05) * 0.05).toFixed(3);
       const size = [b === "w" ? q(v) : +V.panel.W.toFixed(3), b === "h" ? q(v) : +V.panel.H.toFixed(3)];
