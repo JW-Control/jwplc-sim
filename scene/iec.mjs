@@ -1028,7 +1028,7 @@ function motor1Sheet(src, devs, wires0, rep, spec, drawn) {
   const PH = 26;
   const CW = 150; // ancho de cada circuito
   const BH = 64;
-  const QH = 84; // alto del guardamotor
+  const QH = 78; // alto del guardamotor (60 × 1,3 del símbolo de QElectroTech)
   const TRACK = 16;
   const X = X0 + 20;
   const yBus0 = 70;
@@ -1066,10 +1066,11 @@ function motor1Sheet(src, devs, wires0, rep, spec, drawn) {
       wires.push({ pts: [[px(f.t), y], [px(f.t), yQ]], rep: rep(`${c.qm.id}.${f.t}`) });
       dots.push({ x: px(f.t), y, rep: rep(`${c.qm.id}.${f.t}`) });
     }
-    // Puentes 4→5: bajan, suben por el hueco entre los dos polos (sin
-    // cruzar la salida del polo siguiente) y entran por arriba al otro polo.
+    // Puentes (6→3 en monofásico): bajan, pasan por fuera a la derecha del
+    // guardamotor y entran por arriba al otro polo, como en los planos de
+    // tablero; nunca atraviesan el símbolo.
     c.bridges.forEach(([bot, top], j) => {
-      const xr = (px(bot) + px(top)) / 2 + j * 4;
+      const xr = bx + 2 * PH + 18 + j * 6;
       const yb = yQ + QH + 8 + j * 6;
       const yt = yQ - 10 - j * 6;
       wires.push({ pts: [[px(bot), yQ + QH], [px(bot), yb], [xr, yb], [xr, yt], [px(top), yt], [px(top), yQ]], rep: rep(`${c.qm.id}.${bot}`) });

@@ -237,26 +237,35 @@
       s += `<circle class="iec-l iec-body${spd > 0.01 ? " iec-run" : ""}" cx="${cx}" cy="${cy}" r="${r}"/>` + T(cx, cy + 1, "M", "iec-sym-t iec-big") + T(cx, cy + 14, b.kind === "motor1" ? "1~" : "3~", "iec-tiny");
       s += pe(cx + r * 0.7, cy + r * 0.7, cx + r + 10, cy + r + 4) + T(cx + r + 12, cy + r + 8, "PE", "iec-term", "start");
     } else if (b.kind === "qm3") {
-      // Guardamotor (IEC 60617): contactos de interruptor (×), disparo
-      // térmico y magnético (I>) por polo y mando giratorio unido a ellos.
-      const yc = y + 30; // contacto
-      const yt = y + 50; // térmico
-      const ym = y + 66; // magnético
+      // Guardamotor (IEC 60617), con la geometría del elemento de
+      // QElectroTech (disjoncteur moteur 3P) en una rejilla de 60 de alto:
+      // borne, × del interruptor, contacto dibujado en reposo (abierto e
+      // inclinado), disparo térmico (escalón) y magnético (I>) en dos filas
+      // de casillas contiguas, y el mando giratorio unido a trazos.
+      const k = b.h / 60;
+      const Y = (v) => y + v * k;
+      const half = (b.poles.length > 1 ? b.poles[1].x - b.poles[0].x : 26) / 2;
+      const on = b.poles.some((p) => p.cid in snapC && snapC[p.cid]);
       for (const p of b.poles) {
         const pon = live(sh, p.top);
-        const c = p.cid in snapC ? !!snapC[p.cid] : false;
-        const k = pon && c ? "on" : "";
-        s += L(p.x, y, p.x, yc - 10, pon ? "on" : "") + L(p.x - 3, yc - 13, p.x + 3, yc - 7) + L(p.x - 3, yc - 7, p.x + 3, yc - 13);
-        s += L(p.x, yc + 10, c ? p.x - 1 : p.x - 10, yc - 11, `iec-blade ${k}`);
-        s += L(p.x, yc + 10, p.x, yt - 6, k) + `<path class="iec-l iec-nofill ${k}" d="M${p.x} ${yt - 6}h-5v6h10v6h-5"/>`;
-        s += `<rect class="iec-l iec-nofill" x="${p.x - 8}" y="${ym - 6}" width="16" height="12"/>` + T(p.x, ym + 3, "I>", "iec-tiny");
-        s += L(p.x, yt + 6, p.x, ym - 6, k) + L(p.x, ym + 6, p.x, y + b.h, k);
-        s += T(p.x + 4, y + 9, p.tTop, "iec-term", "start") + (p.tBot ? T(p.x + 4, y + b.h - 2, p.tBot, "iec-term", "start") : "");
+        const kk = pon && on ? "on" : "";
+        const x = p.x;
+        const d = 5 * k;
+        s += L(x, y, x, Y(10), pon ? "on" : "");
+        s += L(x - 3, Y(10) - 3, x + 3, Y(10) + 3) + L(x - 3, Y(10) + 3, x + 3, Y(10) - 3);
+        s += L(x - d, Y(10), x, Y(24), `iec-blade ${kk}`);
+        s += `<path class="iec-l iec-nofill ${kk}" d="M${x} ${Y(24)}V${Y(33)}h${d}V${Y(37)}h${-d}V${Y(40)}"/>`;
+        s += `<rect class="iec-l iec-nofill" x="${x - half}" y="${Y(30)}" width="${2 * half}" height="${10 * k}"/>`;
+        s += `<rect class="iec-l iec-nofill" x="${x - half}" y="${Y(40)}" width="${2 * half}" height="${10 * k}"/>` + T(x, Y(48) - 1, "I>", "iec-tiny");
+        s += L(x, Y(50), x, y + b.h, kk);
+        s += T(x + 4, y + 9, p.tTop, "iec-term", "start") + (p.tBot ? T(x + 4, y + b.h - 2, p.tBot, "iec-term", "start") : "");
       }
-      // Enlace mecánico: polos, disparos y mando giratorio a la izquierda.
-      const xh = x0 - 26;
-      s += L(xh + 6, yc, x1 - 4, yc, "iec-mech") + L(xh, yc + 6, xh, ym, "iec-mech") + L(xh, ym, x0 - 8, ym, "iec-mech") + L(xh, yt, x0 - 5, yt, "iec-mech");
-      s += `<rect class="iec-l iec-nofill" x="${xh - 6}" y="${yc - 6}" width="12" height="12"/>` + L(xh - 6, yc, xh + 6, yc) + L(xh, yc - 6, xh, yc + 6);
+      // Mando giratorio: cuadro con cruz a la izquierda; a trazos hasta los
+      // contactos (a la altura de la cuchilla) y bajando hasta los disparos.
+      const xh = x0 - half - 12;
+      const yh = Y(16);
+      s += `<rect class="iec-l iec-nofill" x="${xh - 4}" y="${yh - 4}" width="8" height="8"/>` + L(xh - 4, yh, xh + 4, yh) + L(xh, yh - 4, xh, yh + 4);
+      s += L(xh + 4, yh, x1 - 2.5 * k, yh, "iec-mech") + L(xh, yh + 4, xh, Y(44), "iec-mech") + L(xh, Y(44), x0 - half, Y(44), "iec-mech");
     } else {
       for (const p of b.poles) {
         const pon = live(sh, p.top);
@@ -275,7 +284,7 @@
       if (b.kind === "thermal3") s += `<rect class="iec-l iec-nofill iec-dash" x="${x0 - 12}" y="${y + b.h / 2 - 15}" width="${x1 - x0 + 24}" height="30"/>`;
       else s += L(x0 - 6, y + b.h / 2, x1 - 4, y + b.h / 2, "iec-mech");
     }
-    const lx = b.kind === "qm3" ? x0 - 38 : x0 - 16;
+    const lx = b.kind === "qm3" ? x0 - 34 : x0 - 16;
     let lab = T(lx, y + b.h / 2 - 2, b.label, "iec-desig", "end");
     if (b.ref) lab += T(lx, y + b.h / 2 + 11, `/${b.ref}`, "iec-ref", "end", goA(b.ref, b.refPt));
     const flash = isFlashing(b.dev) ? " flash" : "";
