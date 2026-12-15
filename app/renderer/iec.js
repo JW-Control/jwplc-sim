@@ -1092,8 +1092,8 @@
     }
     const sh = S.model?.sheets[S.sheet];
     if (!sh) return;
-    // Arriba queda lugar para la barra de hojas.
-    S.vb = { sheet: S.sheet, box: [-10, -56, sh.w + 20, sh.h + 66] };
+    // La barra de hojas va en su propia franja (CSS): la hoja entera, con margen.
+    S.vb = { sheet: S.sheet, box: [-10, -10, sh.w + 20, sh.h + 20] };
     $("iec-svg").setAttribute("viewBox", S.vb.box.join(" "));
   }
 

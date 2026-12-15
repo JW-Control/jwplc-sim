@@ -153,7 +153,33 @@ function normPath(p) {
   return p.replaceAll("\\", "/").toLowerCase();
 }
 
+// Cronómetro en vivo de compilación y subida (como el «Compilado en N s» de
+// los .bat de grabar del firmware): cuenta cada segundo mientras dura.
+const fmtSecs = (sec) => (sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, "0")} s`);
+function stopwatch() {
+  let id = 0;
+  return {
+    start(paint) {
+      clearInterval(id);
+      const t0 = performance.now();
+      const f = () => paint(fmtSecs(Math.floor((performance.now() - t0) / 1000)));
+      f();
+      id = setInterval(f, 1000);
+    },
+    stop() {
+      clearInterval(id);
+      id = 0;
+    },
+    get on() {
+      return !!id;
+    },
+  };
+}
+const buildWatch = stopwatch();
+const upWatch = stopwatch();
+
 function setStatus(kind, text) {
+  const wasBuilding = state.sim === "building";
   state.sim = kind;
   const el = $("status");
   el.className = `status ${kind}`;
@@ -176,9 +202,14 @@ function setStatus(kind, text) {
   btnPause.className = kind === "paused" ? "is-paused" : kind === "break" ? "is-break" : "";
   btnStop.className = live ? "is-live" : kind === "building" ? "is-cancel" : "";
   paintPlcDiagram();
+  if (kind !== "building") buildWatch.stop();
   if (kind === "building") {
-    btnRun.textContent = "⟳ Compilando";
     btnRun.title = "Compilando el programa…";
+    if (!wasBuilding || !buildWatch.on)
+      buildWatch.start((t) => {
+        btnRun.textContent = `⟳ Compilando ${t}`;
+        $("sb-build").textContent = `Compilando… ${t}`;
+      });
   } else if (kind === "running" && state.live) {
     btnRun.textContent = `◉ En vivo · ${state.live.port}`;
     btnRun.title = "El Sim muestra el JWPLC real. Clic para volver a simular (F5); ■ Detener sale de en vivo.";
@@ -1174,7 +1205,9 @@ async function buildAndRun({ keepScene = false, replay = null } = {}) {
   $("build-log").textContent = "";
   clearProblems();
   const r = await api.build(state.sketch.dir);
+  buildWatch.stop();
   $("sb-build").textContent = r.ok ? `Compilado en ${(r.ms / 1000).toFixed(1)} s` : r.cancelled ? "Compilación cancelada" : "Compilación con errores";
+  if (r.ms) $("build-log").textContent += `\n[build] ${r.ok ? "compilado" : "terminó"} en ${(r.ms / 1000).toFixed(1)} s\n`;
   if (r.cancelled) {
     setStatus("idle", "Compilación cancelada");
     setView(before);
@@ -4280,11 +4313,14 @@ async function upGo() {
   setView("build");
   setDockCollapsed(false);
   $("build-log").textContent = "";
-  $("sb-build").textContent = "Subiendo al JWPLC…";
+  upWatch.start((t) => {
+    $("sb-build").textContent = `Subiendo al JWPLC… ${t}`;
+    $("up-note").textContent = `Compilando para el ESP32 y cargando… ${t} (la primera vez tarda más)`;
+  });
   $("up-go").hidden = true;
   $("up-cancel").hidden = false;
   $("up-cancel").disabled = false;
-  const r = await api.jwplcUpload({ dir: state.sketch.dir, port });
+  const r = await api.jwplcUpload({ dir: state.sketch.dir, port }).finally(() => upWatch.stop());
   upBusy = false;
   $("up-go").hidden = false;
   $("up-cancel").hidden = true;
