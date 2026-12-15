@@ -3740,6 +3740,14 @@ function screwRow(g, xs, y, z, r = 0.006) {
   }
 }
 /** Placa con texto (plano con textura de lienzo). */
+/** Nombres cortos de las posiciones de un selector, del rótulo si trae una por posición («Auto/0/Man» → A, 0, M). */
+function posNames(three, label) {
+  const def = three ? ["I", "0", "II"] : ["0", "I"];
+  const parts = String(label ?? "").trim().split(/\s+/).reverse().find((w) => /[/-]/.test(w) && !/^izq\/0\/der$/i.test(w))?.split(/[/-]/) ?? [];
+  if (parts.length !== def.length || parts.some((p) => !p)) return def;
+  return parts.map((p) => (/^[0IO]+$/i.test(p) ? p.toUpperCase().replace(/O/g, "0") : p[0].toUpperCase()));
+}
+
 /**
  * Manija de un selector según su posición: el de 3 posiciones gira a I
  * (izquierda, -1), 0 (vertical) o II (derecha, +1); el de 2, a 0 o I.
@@ -5980,7 +5988,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       bar.position.set(0, 0, 0.05);
       // Posiciones marcadas alrededor de la manija: I-0-II (3 posiciones) u 0-I.
       const three = t === "selector-3";
-      const marks = three ? [["I", 45], ["0", 0], ["II", -45]] : [["0", 45], ["I", -45]];
+      const nm = posNames(three, d.params?.label);
+      const marks = three ? [[nm[0], 45], [nm[1], 0], [nm[2], -45]] : [[nm[0], 45], [nm[1], -45]];
       for (const [txt, deg] of marks) {
         const a = THREE.MathUtils.degToRad(deg);
         const m = plate(0.014, 0.011, txt, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 90px sans-serif", px: 96 });

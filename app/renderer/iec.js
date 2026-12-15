@@ -115,26 +115,27 @@
   // Diagrama de posiciones del selector (IEC 60617, como en QElectroTech):
   // las posiciones rotuladas sobre la varilla, con un punto en la que
   // cierra este contacto y un trazo en las demás.
+  // Posición (índice, de izquierda a derecha) en que cierra cada contacto.
   const POS = {
-    "selector-3": { names: ["I", "0", "II"], at: { "13-14": "I", "23-24": "II" } },
-    "selector-2": { names: ["0", "I"], at: { "13-14": "I", "21-22": "0" } },
+    "selector-3": { n: 3, at: { "13-14": 0, "23-24": 2 } },
+    "selector-2": { n: 2, at: { "13-14": 1, "21-22": 0 } },
+    "selector-key": { n: 2, at: { "13-14": 1, "21-22": 0 } },
   };
-  const posOf = (e) => POS[/selector-[23]$/.exec(e.type ?? "")?.[0] ?? ""];
-  const hasPos = (e) => !!posOf(e)?.at[e.cid];
+  const posOf = (e) => POS[/selector-(2|3|key)$/.exec(e.type ?? "")?.[0] ?? ""];
+  const hasPos = (e) => posOf(e)?.at[e.cid] != null;
   function positions(e, x, y) {
     const p = posOf(e);
     const here = p?.at[e.cid];
-    if (!here) return "";
-    const dx = 8;
-    const x0 = x - 14 - dx * (p.names.length - 1);
-    // En simulación se resalta la posición en que está la manija.
-    const v = devSnap(e.dev)?.outputs?.position;
-    const now = v == null ? null : p.names.length === 3 ? p.names[Math.sign(Number(v)) + 1] : p.names[Number(v) ? 1 : 0];
+    if (here == null) return "";
+    const names = e.pos?.length === p.n ? e.pos : p.n === 3 ? ["I", "0", "II"] : ["0", "I"];
+    const dx = 9;
+    const x0 = x - 14 - dx * (p.n - 1);
     let s = "";
-    p.names.forEach((n, i) => {
+    names.forEach((n, i) => {
       const px = x0 + i * dx;
-      s += T(px, y - 5, n, n === now ? "iec-pos iec-pos-on" : "iec-pos");
-      s += n === here ? `<circle class="iec-l iec-fill" cx="${px}" cy="${y}" r="1.8"/>` : L(px, y - 2, px, y + 2);
+      // Solo la posición en que cierra va marcada (punto y rótulo en negrita).
+      s += T(px, y - 5, n, i === here ? "iec-pos iec-pos-at" : "iec-pos");
+      s += i === here ? `<circle class="iec-l iec-fill" cx="${px}" cy="${y}" r="2.2"/>` : L(px, y - 2, px, y + 2);
     });
     return s;
   }

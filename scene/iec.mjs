@@ -138,6 +138,20 @@ function funcText(spec, id) {
 }
 
 /**
+ * Nombres cortos de las posiciones de un selector, en orden (izquierda a
+ * derecha). Salen del rótulo si trae una por posición («G1 Auto/0/Man» →
+ * A, 0, M); si no, los de fábrica: I-0-II o 0-I.
+ * @param {string} type
+ * @param {string} [label]
+ */
+export function selectorNames(type, label) {
+  const def = /selector-3$/.test(type) ? ["I", "0", "II"] : ["0", "I"];
+  const parts = String(label ?? "").trim().split(/\s+/).reverse().find((w) => /[/-]/.test(w) && !/^izq\/0\/der$/i.test(w))?.split(/[/-]/) ?? [];
+  if (parts.length !== def.length || parts.some((p) => !p)) return def;
+  return parts.map((p) => (/^[0IO]+$/i.test(p) ? p.toUpperCase().replace(/O/g, "0") : p[0].toUpperCase()));
+}
+
+/**
  * Modelo del esquema IEC de una escena ya construida.
  * @param {import("./scene.mjs").Scene} scene
  * @param {{ title?: string }} [opts]
@@ -859,6 +873,7 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
     const tx = funcText(spec, e.dev);
     if (tx) el.text = tx;
     if (/timer/.test(e.type)) el.mode = String(spec.devices?.find((d) => d.id === e.dev)?.params?.mode ?? "");
+    if (/selector-(2|3|key)$/.test(e.type)) el.pos = selectorNames(e.type, spec.devices?.find((d) => d.id === e.dev)?.params?.label);
     if (e.kind === "contact") {
       el.nc = e.nc;
       el.act = e.act;

@@ -8960,7 +8960,7 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
   display: none;
 }
 .iec-pos {
-  font-size: 6px;
+  font-size: 6.5px;
   fill: var(--iec-soft);
 }
-.iec-pos-on { fill: var(--iec-on); font-weight: 700; }
+.iec-pos-at { fill: var(--iec-ink); font-weight: 700; }
