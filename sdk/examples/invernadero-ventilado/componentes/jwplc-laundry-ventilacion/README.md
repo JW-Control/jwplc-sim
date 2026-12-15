@@ -1,0 +1,7 @@
+# JWPLC Laundry · ventilación (comportamiento)
+
+Bosquejo de comportamiento del JWPLC Laundry 4DI/8DO + DI adicionales + 2 PT100, programado para la ventilación del invernadero. No corre el firmware real: reproduce la lógica acordada. Alimentación L-N 230 VAC. Entradas 24 VDC (cada una con su borne de retorno In-): I1…I5 = guardamotores QM1…QM5 en I (contacto 13-14). Lee la posición de los selectores SA1/SA2 de la escena (en el tablero real, un bloque NA extra en Auto a una DI). PT100 de 3 hilos en P1 y P2. Salidas a relé (contacto seco Qn.1-Qn.2): Q1 = contactor del grupo 1 (KM1), Q2 = grupo 2 (KM2, entra 5 s después), Q3 = piloto de alarma 230 VAC, Q4 = zumbador 24 VDC. Modo temperatura: grupo 1 enciende a 26 °C y apaga a 24 °C; grupo 2 a 30/28 °C, sobre la mayor de las dos sondas válidas. Modo tiempos: ambos grupos encienden «minutos ON» cada «periodo». Reposo mínimo de 3 min por grupo. Si fallan las dos sondas, ambos grupos encienden y suena la alarma; también hay alarma si cae un guardamotor.
+
+Componente hecho con el editor de componentes de JWPLC Sim (Herramientas → Editor de componentes). Es solo datos: `component.json` (E/S, modelo por bloques y comunicación) y `symbol.svg` (generado; el dibujo original está en `art.svg`). Formato: `docs/COMPONENTES.md`.
+
+Bornes: `L`, `N`, `I1`, `I1-`, `I2`, `I2-`, `I3`, `I3-`, `I4`, `I4-`, `I5`, `I5-`, `P1.1`, `P1.2`, `P1.3`, `P2.1`, `P2.2`, `P2.3`, `Q1.1`, `Q1.2`, `Q2.1`, `Q2.2`, `Q3.1`, `Q3.2`, `Q4.1`, `Q4.2`.

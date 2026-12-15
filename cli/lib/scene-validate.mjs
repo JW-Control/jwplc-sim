@@ -291,7 +291,9 @@ export function validateSceneProject(project, { fast = false, strict = false, re
       const def = defById.get(devId);
       if (!lay || !def) continue;
       const activeTerms = Object.keys(lay.terms);
-      if (!activeTerms.includes(termId)) {
+      // Bornes de una variante de controlador (placa externa): su dibujo es privado.
+      const deVariante = def.terminals.some((t) => t.id === termId && t.variante);
+      if (!activeTerms.includes(termId) && !deVariante) {
         sceneCanRun = false;
         const info = describeDevice(def.type, { registry });
         const otherVar = info?.variants.find((v) => v.terminals.includes(termId));

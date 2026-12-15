@@ -171,6 +171,123 @@ export const timerRelay = {
   },
 };
 
+// ------------------------------------------------------------------ temporizador cíclico asimétrico
+/** Rangos de escala de las perillas T1 y T2 (fondo de escala, en segundos). */
+export const CYCLIC_RANGES = ["1 s", "10 s", "1 min", "10 min", "1 h", "10 h", "1 d", "10 d", "30 d", "100 d"];
+const RANGE_S = { "1 s": 1, "10 s": 10, "1 min": 60, "10 min": 600, "1 h": 3600, "10 h": 36000, "1 d": 86400, "10 d": 864000, "30 d": 2592000, "100 d": 8640000 };
+/** Tiempo de una perilla: ajuste (0,1 a 1) × fondo de escala del rango. */
+export const cyclicSeconds = (range, dial) => (RANGE_S[String(range)] ?? 60) * Math.max(0.1, Math.min(1, Number(dial) || 0.1));
+/** «5 min», «1,5 h», «2 d»: el tiempo en la unidad del rango. */
+export function cyclicText(sec) {
+  const fmt = (v, u) => `${(Math.round(v * 10) / 10).toString().replace(".", ",")} ${u}`;
+  if (sec < 60) return fmt(sec, "s");
+  if (sec < 3600) return fmt(sec / 60, "min");
+  if (sec < 86400) return fmt(sec / 3600, "h");
+  return fmt(sec / 86400, "d");
+}
+
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const timerCyclic = {
+  type: "jwsim/timer-cyclic",
+  version: "1.0.0",
+  name: "Temporizador cíclico asimétrico",
+  category: "Maniobra",
+  description:
+    "Relé temporizador cíclico asimétrico de riel DIN, 1 módulo (24–240 VAC/DC, contactos 8 A): con A1-A2 alimentado repite T1 con el relé cerrado (pulso) y T2 abierto (pausa), cada uno con su perilla de rango (1 s, 10 s, 1 min, 10 min, 1 h, 10 h, 1 d, 10 d, 30 d, 100 d) y su perilla de ajuste (0,1 a 1 × el rango): de 0,1 s a 100 días. Ejemplo: cada 1 h encendido 10 min → T1 = 10 min, T2 = 50 min. Arranca con el pulso; con un puente entre A1 y S (o «Arranque: con pausa») arranca con la pausa. Bornes A1 S A2 arriba; abajo 28 25 26 (contacto 2) y 18 15 16 (contacto 1), conmutados 15-16-18 y 25-26-28 que cambian juntos. LED verde: alimentado; LED rojo: relé cerrado.",
+  parameters: [
+    { id: "coil", label: "Alimentación A1-A2", type: "enum", options: RATINGS, default: "230VAC" },
+    { id: "r1", label: "Rango T1 (pulso)", type: "enum", options: CYCLIC_RANGES, default: "10 min" },
+    { id: "t1", label: "Ajuste T1", type: "number", default: 0.5, unit: "× rango", hint: "0,1 a 1" },
+    { id: "r2", label: "Rango T2 (pausa)", type: "enum", options: CYCLIC_RANGES, default: "1 h" },
+    { id: "t2", label: "Ajuste T2", type: "number", default: 1, unit: "× rango", hint: "0,1 a 1" },
+    { id: "start", label: "Arranque (sin puente A1-S)", type: "enum", options: ["con pulso", "con pausa"], default: "con pulso" },
+  ],
+  // Las cuatro perillas del frente se giran con la simulación en marcha (cada clic, un paso).
+  actions: [
+    { id: "r1", label: "Rango T1", kind: "select", param: "r1", options: CYCLIC_RANGES.map((_, i) => i), labels: CYCLIC_RANGES, mando: false },
+    { id: "t1", label: "Ajuste T1", kind: "select", param: "t1", options: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], mando: false },
+    { id: "r2", label: "Rango T2", kind: "select", param: "r2", options: CYCLIC_RANGES.map((_, i) => i), labels: CYCLIC_RANGES, mando: false },
+    { id: "t2", label: "Ajuste T2", kind: "select", param: "t2", options: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], mando: false },
+  ],
+  terminals: [
+    { id: "A1" }, { id: "S", label: "S (puente a A1: arranca con pausa)" }, { id: "A2" },
+    { id: "15", label: "15 (común 1)" }, { id: "16", label: "16 (NC 1)" }, { id: "18", label: "18 (NA 1)" },
+    { id: "25", label: "25 (común 2)" }, { id: "26", label: "26 (NC 2)" }, { id: "28", label: "28 (NA 2)" },
+  ],
+  electrical: (p) => ({
+    loads: [
+      { id: "coil", a: "A1", b: "A2", rating: String(p.coil), coil: true },
+      { id: "s", a: "S", b: "A2", rating: String(p.coil) },
+    ],
+    contacts: { "15-18": ["15", "18"], "15-16": ["15", "16"], "25-28": ["25", "28"], "25-26": ["25", "26"] },
+  }),
+  create(ctx) {
+    const p = ctx.params;
+    const pauseParam = String(p.start) === "con pausa";
+    let pauseFirst = pauseParam;
+    /** @type {bigint | null} */
+    let onSince = null;
+    return {
+      update(t, inp) {
+        // Perillas: lo girado a mano en la simulación manda sobre lo configurado.
+        const a = inp.actions ?? {};
+        const r1 = a.r1 != null ? CYCLIC_RANGES[Number(a.r1)] : p.r1;
+        const r2 = a.r2 != null ? CYCLIC_RANGES[Number(a.r2)] : p.r2;
+        const t1 = a.t1 != null ? Number(a.t1) : p.t1;
+        const t2 = a.t2 != null ? Number(a.t2) : p.t2;
+        const T1 = ms(cyclicSeconds(r1, t1) * 1000);
+        const T2 = ms(cyclicSeconds(r2, t2) * 1000);
+        const txt = `${cyclicText(cyclicSeconds(r1, t1))} / ${cyclicText(cyclicSeconds(r2, t2))}`;
+        const on = inp.loads.coil.on;
+        // El puente A1-S se lee al energizar: con S alimentado arranca con la pausa.
+        if (on && onSince === null) {
+          onSince = t;
+          pauseFirst = pauseParam || !!inp.loads.s?.on;
+        } else if (!on) onSince = null;
+        let closed = false;
+        /** @type {bigint | undefined} */
+        let next;
+        let progress = 0;
+        let phase = "";
+        if (on && onSince !== null) {
+          const P = T1 + T2;
+          const since = t - onSince;
+          const k = since / P;
+          const inCycle = since - k * P;
+          const first = pauseFirst ? T2 : T1;
+          const inFirst = inCycle < first;
+          closed = pauseFirst ? !inFirst : inFirst;
+          next = onSince + k * P + (inFirst ? first : P);
+          const len = inFirst ? first : P - first;
+          progress = Number(inFirst ? inCycle : inCycle - first) / Number(len);
+          phase = closed ? "T1" : "T2";
+        }
+        const remaining = next !== undefined ? Math.max(0, Number(next - t) / 1e9) : 0;
+        return {
+          contacts: { "15-18": closed, "15-16": !closed, "25-28": closed, "25-26": !closed },
+          outputs: {
+            energized: on,
+            closed,
+            closed1: closed,
+            closed2: closed,
+            timing: on,
+            phase,
+            progress: Math.round(progress * 1000) / 1000,
+            remaining: Math.round(remaining * 10) / 10,
+            timeTxt: txt,
+            r1,
+            t1: Number(t1),
+            r2,
+            t2: Number(t2),
+            remainTxt: on ? `${phase} ${cyclicText(remaining)}` : "",
+          },
+          nextEventNs: earliest(next),
+        };
+      },
+    };
+  },
+};
+
 // ------------------------------------------------------------------ relé de estado sólido
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const ssr = {
@@ -476,7 +593,10 @@ export const motorProtector = {
         const theta = heat.update(t, I / ajuste);
         const terms = inp.phases?.line?.terms ?? {};
         const n = new Set(["1", "3", "5"].map((k) => terms[k]?.phase).filter(Boolean)).size;
-        const loss = on && (n === 1 || n === 2);
+        // Monofásico con los 3 polos en serie (L por 1-2, retorno por 3-4 y 5-6):
+        // los tres bimetales llevan la misma corriente y no hay falta de fase.
+        const balanced = amps.length === 3 && Math.min(...amps) > 0.5 * Math.max(...amps) && Math.max(...amps) > 0;
+        const loss = on && (n === 1 || n === 2) && !balanced;
         if (loss) lossSince ??= t;
         else lossSince = null;
         const due = lossSince === null ? undefined : lossSince + ms(p.tripMs);

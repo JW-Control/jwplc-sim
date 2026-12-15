@@ -568,3 +568,48 @@ test("diferencial: corta fase y neutro con T y se rearma subiendo la palanca", (
   s.advanceTo(ms(1000));
   assert.deepEqual([s.output("Q", "on"), s.output("Q", "tripped"), s.output("M", "running")], [true, false, true]);
 });
+
+test("JWPLC Basic con variante de controlador: comunes por bloque y PT100 hacia la placa", async () => {
+  const { conVariantes } = await import("../devices/jwplc-basic.mjs");
+  const reg = new Registry();
+  reg.replace(conVariantes(reg.get("jwsim/jwplc-basic"), { "Ctl 7P": { comunes: [[0, 1, 2, 3]], pt100: 2 } }));
+  reg.add({
+    type: "test/sonda",
+    version: "1.0.0",
+    name: "Sonda PT100 de prueba",
+    parameters: [{ id: "t", label: "T", type: "number", default: 25 }],
+    terminals: ["1", "2", "3"].map((id) => ({ id })),
+    probes: () => [{ id: "pt", kind: "pt100", terminals: ["1", "2", "3"], output: "temp" }],
+    create: (ctx) => ({ update: () => ({ outputs: { temp: ctx.params.t } }) }),
+  });
+  const s = scene(
+    ["plc:jwplc-basic", "PS:power-24vdc", "H:lamp", { id: "B1", type: "test/sonda", params: { t: 23.456 } }],
+    ["PS.+V1 - plc.24VDC", "PS.-V1 - plc.M0", "PS.+V1 - plc.Q0_0.1", "plc.Q0_2.2 - H.X1", "H.X2 - PS.-V1",
+      "B1.1 - plc.PT1_1", "B1.2 - plc.PT1_2", "B1.3 - plc.PT1_3"].map((w) => w),
+    { registry: reg },
+  );
+  // Sin la variante, los bornes PT no existen en el JWPLC Basic.
+  assert.throws(() => scene(["plc:jwplc-basic"], ["plc.PT1_1 - plc.M0"]), /PT1_1/);
+  const s7 = new (s.constructor)({ ...s.spec, devices: s.spec.devices.map((d) => (d.id === "plc" ? { ...d, params: { frente: "Ctl 7P" } } : d)) }, { registry: reg });
+  assert.deepEqual(s7.boardInputs(), { PT1: 23.46, PT2: "nan" }, "PT1 de la sonda; PT2 abierta");
+  assert.equal(s7.isBoardValue("PT1"), true);
+  assert.equal(s7.isBoardValue("I0_0"), false);
+  // Sonda de 4 hilos en la PT100 2 (los cuatro bornes).
+  reg.add({
+    type: "test/sonda4",
+    version: "1.0.0",
+    name: "Sonda PT100 de 4 hilos",
+    terminals: ["1", "2", "3", "4"].map((id) => ({ id })),
+    probes: () => [{ id: "pt", kind: "pt100", terminals: ["1", "2", "3", "4"], output: "temp" }],
+    create: () => ({ update: () => ({ outputs: { temp: 30 } }) }),
+  });
+  const s4 = new (s.constructor)(
+    { ...s7.spec, devices: [...s7.spec.devices, { id: "B2", type: "test/sonda4" }], wiring: [...s7.spec.wiring, ...[1, 2, 3, 4].map((h) => ({ from: `B2.${h}`, to: `plc.PT2_${h}` }))] },
+    { registry: reg },
+  );
+  assert.deepEqual(s4.boardInputs(), { PT1: 23.46, PT2: 30 });
+  // Q0.2 cierra contra COM0 (Q0_0.1): la lámpara prende.
+  s7.setSignals({ Q0_2: 1 }, ms(20));
+  s7.advanceTo(ms(40));
+  assert.equal(s7.output("H", "lit"), true);
+});

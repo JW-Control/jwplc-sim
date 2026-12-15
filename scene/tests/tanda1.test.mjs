@@ -282,3 +282,68 @@ test("guardamotor: la falta de fase dispara después del tiempo", () => {
   s.advanceTo(ms(3000));
   assert.equal(s.output("Q", "tripped"), true);
 });
+
+test("guardamotor en monofásico: fase por 1-2 y retorno por 3-4-5-6, sin falta de fase y con su corriente", () => {
+  const qm = { id: "Q", type: "jwsim/motor-protector", params: { range: "1-1.6 A", ajuste: 1.3, start: "cerrado (I)" } };
+  const devs = (n) => ["L:power-230vac", ...Array.from({ length: n }, (_, i) => [{ ...qm, id: `Q${i}` }, { id: `M${i}`, type: "jwsim/motor-1ph", params: { In: 1.3, carga: 75 } }]).flat()];
+  // Varios circuitos en las mismas barras L y N: cada guardamotor lee solo su motor.
+  const wires = (n) => Array.from({ length: n }, (_, i) => [`L.L - Q${i}.1`, `Q${i}.2 - M${i}.U1`, `M${i}.U2 - Q${i}.3`, `Q${i}.4 - Q${i}.5`, `Q${i}.6 - L.N`]).flat();
+  const s = scene(devs(3), wires(3));
+  s.advanceTo(ms(30_000));
+  for (let i = 0; i < 3; i++) {
+    assert.equal(s.output(`Q${i}`, "tripped"), false, `Q${i} no dispara`);
+    assert.equal(s.output(`Q${i}`, "faltaFase"), false);
+    assert.equal(s.output(`M${i}`, "running"), true);
+    assert.ok(Math.abs(s.output(`Q${i}`, "corriente") - s.output(`M${i}`, "corriente")) < 0.01, "lee la corriente de su motor");
+  }
+});
+
+// Cíclico asimétrico: T1 (pulso) y T2 (pausa) independientes, arranque elegible.
+const cyclicScene = (params) =>
+  scene(
+    ["PS:power-24vdc", "S:selector-2", { id: "KT", type: "jwsim/timer-cyclic", params: { coil: "24VDC", r1: "1 s", t1: 1, r2: "10 s", t2: 0.3, ...params } }, "H1:lamp", "H2:lamp"],
+    ["PS.+V1 - S.13", "S.14 - KT.A1", "KT.A2 - PS.-V1", "PS.+V2 - KT.15", "KT.18 - H1.X1", "H1.X2 - PS.-V2", "PS.+V2 - KT.25", "KT.26 - H2.X1", "H2.X2 - PS.-V2"],
+  );
+
+test("temporizador cíclico asimétrico: 1 s cerrado y 3 s abierto, empezando con el pulso", () => {
+  const s = cyclicScene({});
+  assert.equal(s.output("H1", "lit"), false);
+  assert.equal(s.output("H2", "lit"), true); // 25-26 NC sin alimentar
+  s.act("S", "position", 1, ms(1000));
+  assert.equal(s.output("H1", "lit"), true);
+  assert.equal(s.output("H2", "lit"), false);
+  s.advanceTo(ms(1999));
+  assert.equal(s.output("H1", "lit"), true);
+  s.advanceTo(ms(2000));
+  assert.equal(s.output("H1", "lit"), false);
+  s.advanceTo(ms(4999));
+  assert.equal(s.output("H1", "lit"), false);
+  s.advanceTo(ms(5000));
+  assert.equal(s.output("H1", "lit"), true);
+  s.act("S", "position", 0, ms(5500));
+  assert.equal(s.output("H1", "lit"), false);
+});
+
+test("temporizador cíclico asimétrico: arranque con la pausa y rangos largos", () => {
+  const s = cyclicScene({ start: "con pausa" });
+  s.act("S", "position", 1, ms(1000));
+  assert.equal(s.output("H1", "lit"), false);
+  s.advanceTo(ms(4000));
+  assert.equal(s.output("H1", "lit"), true);
+  s.advanceTo(ms(5000));
+  assert.equal(s.output("H1", "lit"), false);
+  const l = cyclicScene({ r1: "100 d", t1: 1, r2: "1 h", t2: 0.1 });
+  l.act("S", "position", 1, ms(0));
+  assert.equal(l.output("KT", "timeTxt"), "100 d / 6 min");
+});
+
+test("temporizador cíclico asimétrico: el puente A1-S hace arrancar con la pausa", () => {
+  const s = scene(
+    ["PS:power-24vdc", "S:selector-2", { id: "KT", type: "jwsim/timer-cyclic", params: { coil: "24VDC", r1: "1 s", t1: 1, r2: "10 s", t2: 0.3 } }, "H1:lamp"],
+    ["PS.+V1 - S.13", "S.14 - KT.A1", "KT.A1 - KT.S", "KT.A2 - PS.-V1", "PS.+V2 - KT.15", "KT.18 - H1.X1", "H1.X2 - PS.-V2"],
+  );
+  s.act("S", "position", 1, ms(1000));
+  assert.equal(s.output("H1", "lit"), false);
+  s.advanceTo(ms(4000));
+  assert.equal(s.output("H1", "lit"), true);
+});

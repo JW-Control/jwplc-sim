@@ -190,6 +190,11 @@ previsualicen escenas `.jwsim` (ver [`REFERENCIA_ESCENA.md`](REFERENCIA_ESCENA.m
 | `scene preview <archivo.jwsim> [--out dir] [--view 2d\|3d\|both] [--smoke-ms ms] [--json]` | Abre la escena en Electron headless, valida `JwsimSymbols.warnings === 0` y exporta capturas PNG 2D y 3D. |
 | `scene build <entrada.json> --out <dir> [--create-ino] [--strict] [--json]` | Normaliza y valida el borrador antes de escribir `<dir>/<nombre>.jwsim`; con `--create-ino` solo crea un `.ino` inicial si todavía no existe en disco. |
 
+Los subcomandos `scene` reconocen, además de los equipos incluidos, los
+dispositivos de escena instalados y los enlazados (`device link` o
+`device component --link`), igual que la app: un borrador puede usar un
+componente propio `jwcomp/1` por su tipo (`autor/nombre`).
+
 ### grade (G9)
 
 `jwsim-cli grade <ejercicio.jwsim|carpeta> [<sketch_dir>] [--solution] [--runs N]`

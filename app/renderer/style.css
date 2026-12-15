@@ -6314,10 +6314,14 @@ body.dock-collapsed #btn-dock-toggle {
 }
 
 /* ---------------------------------------------------------------- esquema normalizado IEC (iec.js) */
+/* La barra de hojas va arriba, en su propia franja: el plano empieza debajo
+   y «Ajustar» lo muestra completo sin que nada lo tape. */
 .iec-view {
   grid-column: 1;
   grid-row: 1;
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--surface-scene);
@@ -6344,18 +6348,20 @@ body[data-schem="iec"] .scene-float {
 }
 #iec-svg {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
-  height: 100%;
+  height: auto;
+  min-height: 0;
   cursor: grab;
   touch-action: none;
   user-select: none;
   font-family: "Segoe UI", system-ui, sans-serif;
 }
 .iec-tools {
-  position: absolute;
-  left: 10px;
-  top: 10px;
-  right: 10px;
+  order: -1;
+  flex: none;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
   display: flex;
   gap: 10px;
   align-items: center;
@@ -6449,10 +6455,11 @@ body[data-schem="iec"] .scene-float {
   color: var(--muted);
 }
 .iec-doc {
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
-  height: 100%;
   overflow: auto;
-  padding: 58px 20px 28px;
+  padding: 16px 20px 28px;
   box-sizing: border-box;
   background: var(--surface-scene);
 }
@@ -6711,6 +6718,10 @@ body[data-schem="iec"] .scene-float {
   font-size: 8.5px;
   fill: var(--iec-soft);
 }
+.iec-tiny.iec-warn {
+  fill: #c0392b;
+  font-weight: 700;
+}
 .iec-io {
   font-size: 10px;
   font-weight: 700;
@@ -6808,6 +6819,14 @@ body[data-schem="iec"] .scene-float {
   font: inherit;
   padding: 4px 6px;
 }
+.iec-lay-box { fill: none; stroke: var(--iec-ink); stroke-width: 1.4; }
+.iec-lay-plate { fill: #f3f1ea; stroke: #9aa1a9; stroke-width: 0.6; }
+.iec-lay-duct { fill: #dfe2e6; stroke: #8f979f; stroke-width: 0.6; }
+.iec-lay-rail { fill: #b9c0c7; stroke: none; }
+.iec-lay-dev { fill: #fff; stroke: var(--iec-ink); stroke-width: 0.9; }
+.iec-lay-hinge { stroke: var(--iec-ink); stroke-width: 3; }
+.iec-lay-id { font-size: 9px; font-weight: 600; fill: var(--iec-ink); }
+.iec-lay-dim { font-size: 9px; fill: var(--iec-ink); }
 .iec-tabt {
   font-size: 11px;
   font-weight: 700;
@@ -6914,6 +6933,35 @@ body[data-schem="iec"] .scene-float {
 }
 .iec-edit button.danger {
   color: var(--err);
+}
+.iec-edit.iec-edit-wide {
+  width: 320px;
+  max-height: 86%;
+}
+.iec-price-l {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 3px;
+}
+.iec-price-chk {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  margin: 6px 0 2px;
+}
+.iec-price-res {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+}
+.iec-price-res button {
+  white-space: normal;
+  line-height: 1.25;
 }
 .iec-edit-foot {
   color: var(--muted);
@@ -8963,3 +9011,8 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
   flex: 1;
   min-width: 0;
 }
+.iec-pos {
+  font-size: 6.5px;
+  fill: var(--iec-soft);
+}
+.iec-pos-at { fill: var(--iec-ink); font-weight: 700; }

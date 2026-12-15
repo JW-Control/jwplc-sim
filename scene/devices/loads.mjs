@@ -63,10 +63,16 @@ export const buzzer = {
   version: "1.0.0",
   name: "Zumbador",
   category: "Señalización",
-  description: "Zumbador de 24 VDC polarizado (+/-).",
-  parameters: [{ id: "toneHz", label: "Tono", type: "number", default: 2400, unit: "Hz" }],
+  description: "Zumbador de 22 mm: 24 VDC polarizado (+/-) o 230 VAC (AD22, sin polaridad; + = fase, - = neutro).",
+  parameters: [
+    { id: "rating", label: "Tensión", type: "enum", options: ["24VDC", "230VAC"], default: "24VDC" },
+    { id: "toneHz", label: "Tono", type: "number", default: 2400, unit: "Hz" },
+  ],
   terminals: [{ id: "+" }, { id: "-" }],
-  electrical: () => ({ loads: [{ id: "buzzer", a: "+", b: "-", rating: "24VDC", polar: true }] }),
+  electrical: (p) => {
+    const rating = String(p.rating ?? "24VDC");
+    return { loads: [{ id: "buzzer", a: "+", b: "-", rating, polar: rating.endsWith("DC") }] };
+  },
   create: () => ({ update: (_t, inp) => ({ outputs: { sounding: inp.loads.buzzer.on } }) }),
 };
 
@@ -148,6 +154,8 @@ export const contactor = {
     { id: "dropOutMs", label: "Caída", type: "number", default: 10, unit: "ms" },
   ],
   terminals: ["A1", "A2", "1", "2", "3", "4", "5", "6", "13", "14", "21", "22"].map((id) => ({ id })),
+  // Empujador de prueba del frente: cierra los contactos a mano mientras se aprieta (sin bobina).
+  actions: [{ id: "push", label: "Empujador manual", kind: "momentary", mando: false }],
   electrical: (p) => ({
     loads: [{ id: "coil", a: "A1", b: "A2", rating: String(p.coil), coil: true }],
     contacts: { "1-2": ["1", "2"], "3-4": ["3", "4"], "5-6": ["5", "6"], ...(p.aux === "01" ? { "21-22": ["21", "22"] } : { "13-14": ["13", "14"] }) },
@@ -157,10 +165,11 @@ export const contactor = {
     const nc = ctx.params.aux === "01";
     return {
       update(t, inp) {
-        const on = k.step(t, inp.loads.coil.on);
+        const manual = !!inp.actions?.push;
+        const on = k.step(t, inp.loads.coil.on) || manual;
         return {
           contacts: { "1-2": on, "3-4": on, "5-6": on, ...(nc ? { "21-22": !on } : { "13-14": on }) },
-          outputs: { energized: inp.loads.coil.on, closed: on },
+          outputs: { energized: inp.loads.coil.on, closed: on, manual },
           nextEventNs: earliest(k.next),
         };
       },

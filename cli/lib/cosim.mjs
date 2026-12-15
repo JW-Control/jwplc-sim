@@ -73,6 +73,10 @@ export async function cosim(o) {
 
   const sendInputs = (changes, at) => {
     for (const [signal, value] of Object.entries(changes)) {
+      if (scene.isBoardValue(signal)) {
+        proc.send({ type: "value", name: signal, value: String(value), at_ns: String(at) });
+        continue;
+      }
       proc.send({ type: "set", signal, value, at_ns: String(at) });
       inputs.push({ t: at, name: signal, v: value ? 1 : 0 });
       stats.inputsSent++;

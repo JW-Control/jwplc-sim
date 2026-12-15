@@ -29,7 +29,7 @@
 
 namespace jwsim::runner {
 
-enum class InputOp { Set, Force, Unforce, Uart, Net, Noise };
+enum class InputOp { Set, Force, Unforce, Uart, Net, Noise, Value };
 
 struct InputEvent {
   jwsim_ns_t when = 0;
@@ -42,6 +42,7 @@ struct InputEvent {
   uint32_t ip = 0;
   uint16_t ip_port = 0;
   double rate = 0;    // InputOp::Noise (puerto en `port`)
+  double value = 0;   // InputOp::Value (nombre en `signal`; NaN = sensor abierto)
   uint64_t seed = 1;
   bool applied = false;   // ya se aplicó (para reanudar tras un reinicio)
 };

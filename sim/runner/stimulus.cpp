@@ -3,6 +3,9 @@
 #include "stimulus.h"
 
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <cstdio>
 #include <sstream>
 
@@ -38,6 +41,16 @@ void apply(void *arg, jwsim_ns_t) {
     jwsim::uart_set_noise(ev->port, ev->rate, ev->seed);
     return;
   }
+  if (ev->op == InputOp::Value) {
+    const uint8_t rec[1] = {'V'};
+    jwsim_trace_bytes(rec, sizeof(rec));
+    jwsim_trace_bytes(ev->signal.data(), ev->signal.size());
+    uint64_t bits = 0;
+    std::memcpy(&bits, &ev->value, sizeof bits);
+    jwsim_trace_u64(bits);
+    g_board->set_value(ev->signal, ev->value);
+    return;
+  }
   if (ev->op == InputOp::Uart) {
     const uint8_t rec[2] = {'U', static_cast<uint8_t>(ev->port)};
     jwsim_trace_bytes(rec, sizeof(rec));
@@ -49,7 +62,7 @@ void apply(void *arg, jwsim_ns_t) {
     case InputOp::Set: net->drive(ev->level); break;
     case InputOp::Force: net->force(ev->level); break;
     case InputOp::Unforce: net->unforce(); break;
-    case InputOp::Uart: case InputOp::Net: case InputOp::Noise: break;
+    case InputOp::Uart: case InputOp::Net: case InputOp::Noise: case InputOp::Value: break;
   }
   // Los forzados quedan en la traza aunque no cambien el nivel.
   if (ev->op != InputOp::Set) {
@@ -154,6 +167,18 @@ std::string parse_input(const std::string &text, InputEvent &out) {
     if (!(ss >> out.seed)) out.seed = 1;
     return "";
   }
+  if (first == "value") {
+    // value PT1=23.5 (nan = sensor abierto)
+    out.op = InputOp::Value;
+    const auto eq = (ss >> second, second.find('='));
+    if (eq == std::string::npos || eq == 0) return "valor inválido (value NOMBRE=número): " + text;
+    out.signal = second.substr(0, eq);
+    const std::string v = second.substr(eq + 1);
+    char *end = nullptr;
+    out.value = v == "nan" ? NAN : std::strtod(v.c_str(), &end);
+    if (v != "nan" && (end == v.c_str() || *end)) return "valor inválido (value NOMBRE=número): " + text;
+    return "";
+  }
   if (first.rfind("uart", 0) == 0) return parse_uart(text, out);
   if (first == "net") return parse_net(text, out);
   if (first == "force" || first == "unforce") {
@@ -184,6 +209,7 @@ std::string validate_input(jwsim::boards::RunnerBoard &board, const InputEvent &
     if (ev.port != 0 && ev.port != 2) return "solo se recibe por la UART 0 (consola) y la 2 (RS-485): uart" + std::to_string(ev.port);
     return "";
   }
+  if (ev.op == InputOp::Value) return board.has_value(ev.signal) ? "" : "la placa no tiene la entrada analógica " + ev.signal;
   if (!board.signal(ev.signal)) return "señal desconocida: " + ev.signal;
   // Entradas: bornes I0_k, botones del frente (BTN_LEFT, BTN_OK...) y la
   // tarjeta microSD (SD_CARD: 1 = insertada).
@@ -204,6 +230,12 @@ std::string format_input(const InputEvent &ev) {
     case InputOp::Set: return ev.signal + "=" + (ev.level ? "1" : "0");
     case InputOp::Force: return "force " + ev.signal + "=" + (ev.level ? "1" : "0");
     case InputOp::Unforce: return "unforce " + ev.signal;
+    case InputOp::Value: {
+      if (std::isnan(ev.value)) return "value " + ev.signal + "=nan";
+      char buf[48];
+      std::snprintf(buf, sizeof(buf), "=%.6g", ev.value);
+      return "value " + ev.signal + buf;
+    }
     case InputOp::Noise: {
       char buf[64];
       std::snprintf(buf, sizeof(buf), "noise uart%d %.6g %llu", ev.port, ev.rate, static_cast<unsigned long long>(ev.seed));

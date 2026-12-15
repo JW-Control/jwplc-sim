@@ -19,6 +19,9 @@
 // de referencia de cada tramo: la vista lo pinta energizado mirando los polos
 // del snapshot (`poles["PS1.+V1"]` contiene "PS1+"), sin repetir el análisis.
 
+import { bomRows, bomTotals, priceOf, refsText } from "./bom.mjs";
+import { cyclicSeconds, cyclicText } from "./devices/panel.mjs";
+
 // Rejilla de la hoja (A4 apaisado de 1100 unidades): franja de filas A–F de
 // 34 y 10 columnas iguales. Cada columna del mando cae en una de la rejilla;
 // la columna 1 queda para los rótulos de las barras (como en los planos).
@@ -108,7 +111,7 @@ function actuatorOf(type, cid) {
   if (/pressure-switch/.test(type)) return "pressure";
   if (/thermostat|temp-controller/.test(type)) return "temp";
   if (/overload-relay|motor-protector/.test(type) && /^9[5-8]-/.test(cid)) return "thermal";
-  if (/timer-relay/.test(type)) return "timer";
+  if (/timer-relay|timer-cyclic/.test(type)) return "timer";
   if (/jwplc-basic|remote-io/.test(type)) return "plc";
   if (/breaker|rcd/.test(type)) return "breaker";
   return "";
@@ -117,7 +120,7 @@ function actuatorOf(type, cid) {
 /** Clase de carga (dibujo). */
 function loadKind(type, l) {
   if (/jwplc-basic|remote-io/.test(type)) return l.id === "power" || l.id === "supply" ? "plcpower" : "plcin";
-  if (l.id === "supply" || l.id === "input" && /vfd/.test(type)) return "supply";
+  if (l.id === "supply" || l.id === "input" && /vfd/.test(type) || /^jwsim\/power-\d+vdc$/.test(type)) return "supply";
   if (/lamp|stack-light|pushbutton-lit/.test(type)) return "lamp";
   if (/buzzer/.test(type)) return "buzzer";
   if (/^jwsim\/motor/.test(type) || /winding|main|aux|bomba/.test(l.id)) return "motor1";
@@ -134,7 +137,26 @@ const desig = (id) => `-${id}`;
 function funcText(spec, id) {
   const d = (spec.devices ?? []).find((x) => x.id === id);
   const p = d?.params ?? {};
-  return typeof p.label === "string" && p.label ? p.label : "";
+  if (typeof p.label === "string" && p.label) return p.label;
+  // Cíclico asimétrico: los dos tiempos ajustados en las perillas.
+  if (/timer-cyclic/.test(d?.type ?? "")) {
+    return `T1 ${cyclicText(cyclicSeconds(p.r1, p.t1))} T2 ${cyclicText(cyclicSeconds(p.r2, p.t2))}`;
+  }
+  return "";
+}
+
+/**
+ * Nombres cortos de las posiciones de un selector, en orden (izquierda a
+ * derecha). Salen del rótulo si trae una por posición («G1 Auto/0/Man» →
+ * A, 0, M); si no, los de fábrica: I-0-II o 0-I.
+ * @param {string} type
+ * @param {string} [label]
+ */
+export function selectorNames(type, label) {
+  const def = /selector-3$/.test(type) ? ["I", "0", "II"] : ["0", "I"];
+  const parts = String(label ?? "").trim().split(/\s+/).reverse().find((w) => /[/-]/.test(w) && !/^izq\/0\/der$/i.test(w))?.split(/[/-]/) ?? [];
+  if (parts.length !== def.length || parts.some((p) => !p)) return def;
+  return parts.map((p) => (/^[0IO]+$/i.test(p) ? p.toUpperCase().replace(/O/g, "0") : p[0].toUpperCase()));
 }
 
 /**
@@ -170,6 +192,17 @@ export function iecModel(scene, opts = {}) {
           }
         }
       }
+    }
+  }
+  // Puentes enchufables de las borneras (P1-2, P1-3…): unen bornes vecinos al
+  // mismo potencial, así que son conductor y no un borne más. Cada borne se
+  // dibuja una sola vez (su paso A→B) y el puente queda en la lista de bornes.
+  for (const dev of devs) {
+    if (!/feedthrough$/.test(dev.def.type)) continue;
+    for (const [cid, [a, b]] of Object.entries(dev.el.contacts ?? {})) {
+      if (!/^P\d+-\d+$/.test(cid)) continue;
+      uf.union(`${dev.id}.${a}`, `${dev.id}.${b}`);
+      bridged.add(`${dev.id}.${cid}`);
     }
   }
   const net = (t) => uf.find(t);
@@ -227,6 +260,31 @@ export function iecModel(scene, opts = {}) {
     two.push(...feeders);
   }
 
+  // ---------- Alimentación: protección general de 2 polos (L y N) a la
+  // salida de la fuente (termomagnético, diferencial) en hoja propia, con
+  // sus dos polos: la fase y el neutro pasan por ellos. Las demás hojas de
+  // esa fuente empiezan después (barras L y N de distribución).
+  for (const src of two.filter((x) => x.kind !== "DC")) {
+    const head = headOf(src, adj, net);
+    if (!head.length) continue;
+    sheets.push(supplySheet(src, head, rep, spec));
+    const last = head[head.length - 1];
+    src.pos = `${last.dev}.${last.l.bot}`;
+    src.neg = `${last.dev}.${last.n.bot}`;
+    // Los caminos del mando ya no recorren los polos de la cabecera (fase y
+    // neutro): misma profundidad útil que antes de separarla.
+    src.depth = MAX_DEPTH - 2 * head.length;
+    src.via = head.map((h) => desig(h.dev)).join(" ");
+  }
+
+  // ---------- Potencia monofásica: motores de 230 VAC con guardamotor
+  for (const src of two.filter((x) => x.kind !== "DC")) {
+    // Un guardamotor ya dibujado (hoja trifásica u otra fuente) no se repite.
+    const drawn = new Set(sheets.flatMap((x) => x.blocks.map((b) => b.dev)));
+    const sh = motor1Sheet(src, devs, scene.wires, rep, spec, drawn);
+    if (sh) sheets.push(sh);
+  }
+
   // ---------- Mando: caminos de + a − por fuente de 2 polos
   const usedPower = new Set(sheets.flatMap((s) => s.blocks.flatMap((b) => b.poles.map((p) => `${b.dev}.${p.cid}`))));
   for (const src of two) {
@@ -244,7 +302,7 @@ export function iecModel(scene, opts = {}) {
         if (path.some((s) => s.e.kind === "load")) paths.push([...path]);
         return;
       }
-      if (path.length >= MAX_DEPTH || (otherRails.has(n) && path.length)) return;
+      if (path.length >= (src.depth ?? MAX_DEPTH) || (otherRails.has(n) && path.length)) return;
       for (const e of adj.get(n) ?? []) {
         if (used.has(e.key) || usedPower.has(e.key)) continue;
         const fwd = net(e.ta) === n;
@@ -318,14 +376,56 @@ export function iecModel(scene, opts = {}) {
     s.n = i + 1;
     s.id = `h${i + 1}`;
   });
+  for (const s of sheets) {
+    if (!s.supply) continue;
+    const to = sheets.filter((x) => x !== s && x.src === s.src && !x.supply).map((x) => x.n);
+    const out = s.bus?.find((b) => b.out);
+    if (out && to.length) out.note = `a hoja${to.length > 1 ? "s" : ""} ${to.join(", ")}`;
+  }
   // Lista de E/S y bornes (hoja final) y formato: todas las hojas del mismo
   // tamaño A4 apaisado con la misma rejilla (columnas 1–10, filas A–F).
   const io = ioRows(sheets, devs, spec);
   if (io) {
+    // Borneras de paso con sus puentes: el puente no se dibuja como borne en
+    // los circuitos, así que aquí queda dicho qué bornes reparten el potencial.
+    io.strips = devs
+      .filter((d) => /feedthrough$/.test(d.def.type))
+      .map((d) => {
+        const p = spec.devices?.find((x) => x.id === d.id)?.params ?? {};
+        const used = FT_NUMS.filter((k) => scene.wired.has(`${d.id}.${k}A`) || scene.wired.has(`${d.id}.${k}B`));
+        return { id: d.id, cells: [desig(d.id), used.join(", ") || "—", p.puente && p.puente !== "sin puente" ? `${p.puente} (mismo potencial)` : "sin puente", p.color ?? ""] };
+      })
+      .sort((a, b) => a.id.localeCompare(b.id, "es", { numeric: true }))
+      .map((x) => x.cells);
     const ls = ioSheet(io);
+    ls.io = true;
     ls.n = sheets.length + 1;
     ls.id = `h${ls.n}`;
     sheets.push(ls);
+  }
+  // Distribución del tablero (del armado 3D) y lista de materiales con precios.
+  if (opts.layout?.plate?.length) {
+    const ds = layoutSheet(opts.layout);
+    ds.n = sheets.length + 1;
+    ds.id = `h${ds.n}`;
+    sheets.push(ds);
+  }
+  if (opts.bom) {
+    const bom = bomRows(
+      {
+        devices: spec.devices ?? [],
+        wiring: spec.wiring ?? [],
+        params: (d) => scene.devices.get(d.id)?.params ?? d.params ?? {},
+        name: (d) => scene.devices.get(d.id)?.def?.name ?? "",
+        wired: scene.wired,
+      },
+      { layout: opts.layout ?? null },
+    );
+    for (const s of bomSheets(bom, spec.bom?.prices ?? {}, opts.prices ?? {}, !!opts.layout)) {
+      s.n = sheets.length + 1;
+      s.id = `h${s.n}`;
+      sheets.push(s);
+    }
   }
   toPaper(sheets);
   /** Referencia «hoja-FilaColumna» de un punto (como 4-C3), sobre la rejilla. */
@@ -369,7 +469,8 @@ export function iecModel(scene, opts = {}) {
       r.at = at(/** @type {Sheet} */ (sheets.find((x) => x.n === r.sheet)), r.x, r.y);
       r.pt = ptOf(Number(r.x), Number(r.y));
     }
-    sheets[sheets.length - 1].tables = ioTables(io);
+    const ioSh = sheets.find((x) => x.io);
+    if (ioSh) ioSh.tables = ioTables(io);
     linkPlc(sheets, io.rows, at);
   }
   // Contactos libres (sin cables en sus bornes) de los equipos con bobina:
@@ -635,6 +736,79 @@ function ioRows(sheets, devs, spec) {
 
 const IO_CW = [52, 64, 190, 130, 110, 52];
 const SRC_CW = [260, 120];
+const STRIP_CW = [70, 110, 200, 90];
+const FT_NUMS = [1, 2, 3, 4];
+
+const BOM_CW = [26, 38, 32, 318, 168, 104, 64, 72, 150];
+const BOM_X = 56;
+const BOM_ROWS = 34;
+const soles = (v) => v.toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fdate = (d) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d ?? ""));
+  return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : String(d ?? "");
+};
+
+/** Hoja en blanco de lista (tablas), del tamaño de las demás. */
+function listSheet(title, kind = "list") {
+  return /** @type {Sheet} */ ({ n: 0, id: "", kind, title, src: "", srcKind: "", w: 1100, h: 700, cols: 0, colW: COLW, x0: X0, elems: [], blocks: [], wires: [], dots: [], notes: [] });
+}
+
+/**
+ * Lista de materiales: una o más hojas de hasta 30 filas; en la última, los
+ * totales (sin IGV, IGV y con IGV) y de dónde sale cada precio. El precio
+ * unitario se edita con un clic (columna «P. unit.»).
+ */
+function bomSheets(rows, projectPrices, list, fromLayout) {
+  const out = [];
+  const head = ["N°", "Cant.", "Und.", "Descripción", "Marca / código", "Desig.", "P. unit.", "Subtotal", "Fuente del precio"];
+  const cells = rows.map((r, i) => {
+    const p = priceOf(r, projectPrices, list);
+    const src = p ? [p.store || (p.origin === "proyecto" ? "ingresado" : "lista JW"), fdate(p.date), p.status && p.status !== "reportado" ? `(${p.status})` : ""].filter(Boolean).join(" · ") : r.est ? "pendiente · cantidad estimada" : "pendiente";
+    return {
+      cells: [String(i + 1), String(r.qty), r.unit, r.desc, p?.brand ?? "", refsText(r.refs), p ? soles(p.price) : "—", p ? soles(p.price * r.qty) : "—", src],
+      free: !p,
+      at: "",
+      edit: { col: 6, bom: r.key, desc: r.desc, value: p ? String(p.price) : "", brand: p?.brand ?? "", store: p?.store ?? "", date: p?.date ?? "", url: p?.url ?? "" },
+    };
+  });
+  const pages = Math.max(1, Math.ceil(cells.length / BOM_ROWS));
+  const t = bomTotals(rows, projectPrices, list);
+  for (let k = 0; k < pages; k++) {
+    const s = listSheet(`Lista de materiales${pages > 1 ? ` (${k + 1}/${pages})` : ""}`);
+    const part = cells.slice(k * BOM_ROWS, (k + 1) * BOM_ROWS);
+    const tables = [{ title: k ? "" : "Lista de materiales del tablero (precios en S/, IGV incluido)", x: BOM_X, y: 66, cw: BOM_CW, head, rows: part, rowH: 15 }];
+    if (k === pages - 1) {
+      const y = 66 + 20 + 15 * (part.length + 1) + 18;
+      const tot = [
+        ["Total sin IGV", soles(t.net)],
+        [`IGV ${Math.round(0.18 * 100)} %`, soles(t.igv)],
+        ["Total con IGV (desembolso)", soles(t.withIgv)],
+      ];
+      tables.push({ title: "", x: BOM_X + BOM_CW.slice(0, 5).reduce((a, v) => a + v, 0), y: y - 20, cw: [BOM_CW[5] + BOM_CW[6], BOM_CW[7]], head: ["Resumen", "S/"], rows: tot.map((c) => ({ cells: c, free: false, at: "" })), rowH: 15 });
+      const notes = [
+        t.missing ? `${t.missing} ítem(s) sin precio: el total no los incluye.` : "Todos los ítems tienen precio.",
+        `Cantidades de ${fromLayout ? "gabinete, riel, canaleta y " : ""}conductores estimadas${fromLayout ? " del armado 3D" : ""}: revisar antes de comprar.`,
+        "Clic en el precio unitario para escribirlo, buscarlo en una tienda o guardarlo en la lista de precios.",
+      ];
+      notes.forEach((n, i) => tables.push({ title: "", x: BOM_X, y: y + 15 * i, cw: [], head: [], rows: [], rowH: 15, note: n }));
+    }
+    s.tables = tables;
+    s.bom = true;
+    out.push(s);
+  }
+  return out;
+}
+
+/**
+ * Distribución del tablero: vista frontal de la placa (equipos sobre los
+ * rieles, canaletas) y de la puerta (mandos), a escala, con las medidas.
+ * @param {{ W: number, H: number, D: number, plate: any[], door: any[], railsY?: number[], ductsY?: number[], ductX?: number[] }} lay
+ */
+function layoutSheet(lay) {
+  const s = listSheet("Distribución del tablero", "layout");
+  s.layout = lay;
+  return s;
+}
 
 /**
  * Hoja final con la lista de E/S y el plan de bornes (como el folio de
@@ -650,7 +824,7 @@ function ioSheet(io) {
     src: "",
     srcKind: "",
     w: X0 + IO_CW.reduce((a, v) => a + v, 0) + 60,
-    h: 74 + 3 * 44 + 15 * (n + io.sources.length) + 140,
+    h: 74 + 4 * 44 + 15 * (n + io.sources.length + (io.strips?.length ?? 0)) + 140,
     cols: 0,
     colW: COLW,
     x0: X0,
@@ -677,6 +851,7 @@ function ioTables(io) {
   if (ins.length) add(`Entradas digitales ${desig(io.plc)}`, ["E/S", "Borne", "Función / dispositivo", "Equipo / contacto", "Común", "Ref."], IO_CW, ins.map(rowOf));
   if (outs.length) add(`Salidas digitales ${desig(io.plc)} (relé)`, ["E/S", "Borne", "Función", "Destino / bornes", "COM / NA", "Ref."], IO_CW, outs.map(rowOf));
   if (io.sources.length) add("Fuentes de mando", ["Fuente", "Hojas"], SRC_CW, io.sources.map((c) => ({ cells: c, free: false, at: "" })));
+  if (io.strips?.length) add("Borneras de paso", ["Bornera", "Bornes usados", "Puente", "Color"], STRIP_CW, io.strips.map((c) => ({ cells: c, free: false, at: "" })));
   out.push({ title: "", x: X0, y: y - 12, cw: [], head: [], rows: [], rowH: 15, note: "Clic en un borne para escribirlo. * = propuesto automáticamente por canal (XI entradas, XQ salidas): revisar antes de fabricar." });
   return out;
 }
@@ -800,8 +975,12 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
       label: desig(e.dev),
       col,
     });
-    const tx = funcText(spec, e.dev);
+    // Los tiempos del cíclico van solo sobre su bobina: sus contactos dejan
+    // la columna al equipo que mandan (p. ej. el selector).
+    const tx = /timer-cyclic/.test(e.type) && e.kind === "contact" ? "" : funcText(spec, e.dev);
     if (tx) el.text = tx;
+    if (/timer/.test(e.type)) el.mode = /timer-cyclic/.test(e.type) ? "intermitente" : String(spec.devices?.find((d) => d.id === e.dev)?.params?.mode ?? "");
+    if (/selector-(2|3|key)$/.test(e.type)) el.pos = selectorNames(e.type, spec.devices?.find((d) => d.id === e.dev)?.params?.label);
     if (e.kind === "contact") {
       el.nc = e.nc;
       el.act = e.act;
@@ -832,12 +1011,20 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
       wires.push({ pts: [[from[0], from[1]], [x0, yT]], rep: from[2] });
       wires.push({ pts: [[x0, yT], [x1, yT]], rep: from[2] });
       let bRep = "";
+      // Si cada rama termina en un contacto del mismo equipo (los dos
+      // contactos de un selector que alimentan la misma bobina), las ramas
+      // se alinean por abajo: esos contactos quedan a la misma altura y se
+      // dibujan como una sola pieza, unidos por su varilla.
+      const lasts = it.par.map((m) => m[m.length - 1]?.e);
+      const joint = k > 1 && lasts.every((e) => e?.kind === "contact" && e.act !== "plc" && e.dev === lasts[0].dev);
       it.par.forEach((m, j) => {
         const x = colX(col + j);
         let prev = [x, yT, from[2]];
         if (j > 0) dots.push({ x: colX(col + j - 1), y: yT, rep: from[2] });
+        const off = joint ? hh - m.length : 0;
         m.forEach((s, i) => {
-          const el = mk(s, col + j, row + i, false);
+          const el = mk(s, col + j, row + off + i, false);
+          if (joint && i === m.length - 1 && j > 0) el.linkFrom = colX(col);
           wires.push({ pts: [[prev[0], prev[1]], [x, el.y - SYM]], rep: el.top });
           prev = [x, el.y + SYM, el.bot];
         });
@@ -921,11 +1108,299 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
     colW: COLW,
     x0: X0,
     rails: {
-      top: { y: RAIL_TOP, label: dc ? `+${src.volts} V` : "L", rep: posRep, desig: `${desig(src.dev.id)} ${vt}` },
+      top: { y: RAIL_TOP, label: dc ? `+${src.volts} V` : "L", rep: posRep, desig: `${desig(src.dev.id)} ${vt}${src.via ? ` (por ${src.via})` : ""}` },
       bot: { y: railBot, label: dc ? "0 V" : "N", rep: negRep },
     },
     elems,
     blocks: [],
+    wires,
+    dots,
+    notes: [],
+  });
+}
+
+/**
+ * Protección general a la salida de una fuente de 2 polos: equipos en serie
+ * (termomagnético, diferencial) con un polo en la fase y otro en el neutro,
+ * sin nada más colgado entre uno y otro. Devuelve sus polos en orden.
+ */
+function headOf(src, adj, net) {
+  const head = [];
+  const used = new Set();
+  let p = net(src.pos);
+  let n = net(src.neg);
+  for (let k = 0; k < 6; k++) {
+    const ep = (adj.get(p) ?? []).filter((e) => !used.has(e.key));
+    const en = (adj.get(n) ?? []).filter((e) => !used.has(e.key));
+    if (ep.length !== 1 || en.length !== 1) break;
+    const [a, b] = [ep[0], en[0]];
+    if (a.kind !== "contact" || b.kind !== "contact" || a.dev !== b.dev || !/\/(breaker|rcd)$/.test(a.type)) break;
+    const side = (e, at) => (net(e.ta) === at ? { cid: e.cid, top: e.a, bot: e.b } : { cid: e.cid, top: e.b, bot: e.a });
+    const l = side(a, p);
+    const nn = side(b, n);
+    head.push({ dev: a.dev, type: a.type, l, n: nn });
+    used.add(a.key).add(b.key);
+    p = net(`${a.dev}.${l.bot}`);
+    n = net(`${b.dev}.${nn.bot}`);
+  }
+  return head;
+}
+
+/**
+ * Hoja de alimentación: barras L y N de la fuente, la protección general con
+ * sus dos polos uno al lado del otro (la fase y el neutro la atraviesan) y
+ * las barras de distribución que siguen en las hojas de potencia y mando.
+ */
+function supplySheet(src, head, rep, spec) {
+  const PH = 26;
+  const BH = 64;
+  const TRACK = 16;
+  const X = X0 + 20;
+  const xL = X + 70;
+  const xN = xL + PH;
+  const yBus = 70;
+  const yB = (i) => yBus + TRACK + 40 + i * (BH + 34);
+  /** @type {Block[]} */
+  const blocks = [];
+  /** @type {Wire[]} */
+  const wires = [];
+  /** @type {Dot[]} */
+  const dots = [];
+  let prevL = [yBus, rep(src.pos)];
+  let prevN = [yBus + TRACK, rep(src.neg)];
+  dots.push({ x: xL, y: yBus, rep: prevL[1] }, { x: xN, y: yBus + TRACK, rep: prevN[1] });
+  head.forEach((h, i) => {
+    const y = yB(i);
+    const pole = (x, q) => ({ x, cid: q.cid, top: rep(`${h.dev}.${q.top}`), bot: rep(`${h.dev}.${q.bot}`), tTop: q.top, tBot: q.bot });
+    const blk = /** @type {Block} */ ({ kind: /rcd/.test(h.type) ? "rcd2" : "breaker3", dev: h.dev, type: h.type, label: desig(h.dev), x: xL, y, w: PH, h: BH, poles: [pole(xL, h.l), pole(xN, h.n)] });
+    const tx = funcText(spec, h.dev);
+    if (tx) blk.text = tx;
+    blocks.push(blk);
+    wires.push({ pts: [[xL, prevL[0]], [xL, y]], rep: prevL[1] }, { pts: [[xN, prevN[0]], [xN, y]], rep: prevN[1] });
+    prevL = [y + BH, rep(`${h.dev}.${h.l.bot}`)];
+    prevN = [y + BH, rep(`${h.dev}.${h.n.bot}`)];
+  });
+  const yOut = yB(head.length) - 4;
+  const w = 760;
+  const x2 = w - 60;
+  wires.push({ pts: [[xL, prevL[0]], [xL, yOut]], rep: prevL[1] }, { pts: [[xN, prevN[0]], [xN, yOut + TRACK]], rep: prevN[1] });
+  dots.push({ x: xL, y: yOut, rep: prevL[1] }, { x: xN, y: yOut + TRACK, rep: prevN[1] });
+  const xIn = xN + 50;
+  const bus = [
+    { y: yBus, label: "L", rep: rep(src.pos), x1: X - 20, x2: xIn, desig: `${desig(src.dev.id)} 1~ ${src.volts} V` },
+    { y: yBus + TRACK, label: "N", rep: rep(src.neg), x1: X - 20, x2: xIn },
+    { y: yOut, label: "L", rep: prevL[1], x1: xL, x2, out: true },
+    { y: yOut + TRACK, label: "N", rep: prevN[1], x1: xN, x2, out: true },
+  ];
+  for (const b of bus) wires.push({ pts: [[b.x1, b.y], [b.x2, b.y]], rep: b.rep });
+  return /** @type {Sheet} */ ({
+    n: 0,
+    id: "",
+    kind: "power",
+    supply: true,
+    title: `Alimentación ${src.volts} VAC`,
+    src: src.id,
+    srcKind: "AC1",
+    w,
+    h: yOut + TRACK + 140,
+    cols: 4,
+    colW: COLW,
+    x0: X - 20,
+    bus,
+    elems: [],
+    blocks,
+    wires,
+    dots,
+    notes: [],
+  });
+}
+
+/**
+ * Hoja de potencia monofásica: motores de 230 VAC protegidos por guardamotor,
+ * como en los planos de tablero. Barras L y N arriba; cada circuito es el
+ * guardamotor con sus 3 polos lado a lado (fase por 1-2, neutro por 3-4 y
+ * 5-6 con el puente 4→5), los contactos en serie de abajo (contactor) y el
+ * motor M 1~. Los bornes de paso (bloques X) son conductores.
+ */
+function motor1Sheet(src, devs, wires0, rep, spec, drawn) {
+  const uf = new UF();
+  for (const [a, b] of wires0) uf.union(a, b);
+  for (const dev of devs) {
+    if (!/feedthrough$/.test(dev.def.type)) continue;
+    for (const [a, b] of Object.values(dev.el.contacts ?? {})) uf.union(`${dev.id}.${a}`, `${dev.id}.${b}`);
+  }
+  const net = (t) => uf.find(t);
+  /** Bornes de otros equipos (no del propio `dev`) en un nodo. */
+  const others = (n, dev) => {
+    const r = [];
+    for (const d of devs) {
+      if (d === dev || /feedthrough$/.test(d.def.type)) continue;
+      for (const t of d.def.terminals ?? []) if (net(`${d.id}.${t.id}`) === n) r.push({ d, t: t.id });
+    }
+    return r;
+  };
+  const qms = devs.filter((d) => /motor-protector$/.test(d.def.type) && !drawn.has(d.id));
+  /** @type {any[]} */
+  const circuits = [];
+  for (const qm of qms) {
+    const poles = [["1", "2"], ["3", "4"], ["5", "6"]];
+    // Puentes internos: el borne de abajo de un polo unido solo al de arriba de otro.
+    const bridges = [];
+    for (const [, bot] of poles) for (const [top] of poles) {
+      const n = net(`${qm.id}.${bot}`);
+      if (n === net(`${qm.id}.${top}`) && !others(n, qm).length) bridges.push([bot, top]);
+    }
+    const bridgedTop = new Set(bridges.map((x) => x[1]));
+    const bridgedBot = new Set(bridges.map((x) => x[0]));
+    // Lo que alimenta los polos (barras) y lo que sale hacia el motor.
+    const feeds = poles.filter(([top]) => !bridgedTop.has(top) && others(net(`${qm.id}.${top}`), qm).length).map(([top]) => ({ t: top, n: net(`${qm.id}.${top}`) }));
+    const outs = poles.filter(([, bot]) => !bridgedBot.has(bot) && others(net(`${qm.id}.${bot}`), qm).length).map(([, bot]) => bot);
+    if (!feeds.length || !outs.length) continue;
+    // Bajando desde cada salida: contactos en serie hasta un motor.
+    let motor = null;
+    const legs = [];
+    for (const bot of outs) {
+      let n = net(`${qm.id}.${bot}`);
+      const chain = [];
+      let end = null;
+      for (let k = 0; k < 4 && !end; k++) {
+        const here = others(n, qm);
+        const m = here.find((h) => /\/motor/.test(h.d.def.type) && (h.d.el.loads ?? []).some((l) => l.a === h.t || l.b === h.t));
+        if (m) {
+          end = m;
+          break;
+        }
+        // Un solo contacto de otro equipo que siga bajando.
+        const nexts = [];
+        for (const h of here) for (const [cid, [a, b]] of Object.entries(h.d.el.contacts ?? {})) {
+          if (h.t !== a && h.t !== b) continue;
+          const o = h.t === a ? b : a;
+          if (net(`${h.d.id}.${o}`) !== n) nexts.push({ d: h.d, cid, top: h.t, bot: o });
+        }
+        if (nexts.length !== 1) break;
+        chain.push(nexts[0]);
+        n = net(`${nexts[0].d.id}.${nexts[0].bot}`);
+      }
+      if (!end || (motor && motor !== end.d)) {
+        motor = null;
+        break;
+      }
+      motor = end.d;
+      legs.push({ bot, chain, mt: end.t });
+    }
+    if (!motor || legs.length !== outs.length) continue;
+    circuits.push({ qm, feeds, bridges, legs, motor });
+  }
+  if (!circuits.length) return null;
+  // Barras: un nodo de alimentación por barra; L la que entra por el borne 1.
+  /** @type {string[]} */
+  const busNets = [];
+  for (const c of circuits) for (const f of c.feeds) if (!busNets.includes(f.n)) busNets.push(f.n);
+  busNets.sort((a, b) => {
+    const isL = (n) => circuits.some((c) => c.feeds.some((f) => f.n === n && f.t === "1"));
+    return Number(isL(b)) - Number(isL(a));
+  });
+  const PH = 26;
+  const CW = 150; // ancho de cada circuito
+  const BH = 64;
+  const QH = 78; // alto del guardamotor (60 × 1,3 del símbolo de QElectroTech)
+  const TRACK = 16;
+  const X = X0 + 20;
+  const yBus0 = 70;
+  const yQ = yBus0 + (busNets.length - 1) * TRACK + 34;
+  const nLv = Math.max(...circuits.map((c) => Math.max(...c.legs.map((l) => l.chain.length))));
+  const yLv = (k) => yQ + QH + 34 + k * (BH + 30);
+  const yM = yLv(nLv);
+  /** @type {Block[]} */
+  const blocks = [];
+  /** @type {Wire[]} */
+  const wires = [];
+  /** @type {Dot[]} */
+  const dots = [];
+  circuits.forEach((c, i) => {
+    const bx = X + 50 + i * CW;
+    const px = (t) => bx + Math.floor((Number(t) - 1) / 2) * PH; // 1/2 → 0, 3/4 → 1, 5/6 → 2
+    const qb = /** @type {Block} */ ({
+      kind: "qm3",
+      dev: c.qm.id,
+      type: c.qm.def.type,
+      label: desig(c.qm.id),
+      x: bx,
+      y: yQ,
+      w: 2 * PH,
+      h: QH,
+      poles: [["1", "2"], ["3", "4"], ["5", "6"]].map(([a, b]) => ({ x: px(a), cid: `${a}-${b}`, top: rep(`${c.qm.id}.${a}`), bot: rep(`${c.qm.id}.${b}`), tTop: a, tBot: b })),
+    });
+    const tx = funcText(spec, c.qm.id);
+    if (tx) qb.text = tx;
+    blocks.push(qb);
+    // Bajadas desde las barras.
+    for (const f of c.feeds) {
+      const k = busNets.indexOf(f.n);
+      const y = yBus0 + k * TRACK;
+      wires.push({ pts: [[px(f.t), y], [px(f.t), yQ]], rep: rep(`${c.qm.id}.${f.t}`) });
+      dots.push({ x: px(f.t), y, rep: rep(`${c.qm.id}.${f.t}`) });
+    }
+    // Puentes (6→3 en monofásico): bajan, pasan por fuera a la derecha del
+    // guardamotor y entran por arriba al otro polo, como en los planos de
+    // tablero; nunca atraviesan el símbolo.
+    c.bridges.forEach(([bot, top], j) => {
+      const xr = bx + 2 * PH + 18 + j * 6;
+      const yb = yQ + QH + 8 + j * 6;
+      const yt = yQ - 10 - j * 6;
+      wires.push({ pts: [[px(bot), yQ + QH], [px(bot), yb], [xr, yb], [xr, yt], [px(top), yt], [px(top), yQ]], rep: rep(`${c.qm.id}.${bot}`) });
+    });
+    // Cada salida: contactos en serie y el motor.
+    const mPoles = [];
+    for (const leg of c.legs) {
+      const x = px(leg.bot);
+      let yPrev = yQ + QH;
+      let repPrev = rep(`${c.qm.id}.${leg.bot}`);
+      leg.chain.forEach((h, k) => {
+        const y = yLv(k);
+        wires.push({ pts: [[x, yPrev], [x, y]], rep: repPrev });
+        blocks.push(/** @type {Block} */ ({
+          kind: /rcd/.test(h.d.def.type) ? "rcd2" : /breaker/.test(h.d.def.type) ? "breaker3" : "poles3",
+          dev: h.d.id,
+          type: h.d.def.type,
+          label: desig(h.d.id),
+          x,
+          y,
+          w: 0,
+          h: BH,
+          poles: [{ x, cid: h.cid, top: rep(`${h.d.id}.${h.top}`), bot: rep(`${h.d.id}.${h.bot}`), tTop: h.top, tBot: h.bot }],
+        }));
+        yPrev = y + BH;
+        repPrev = rep(`${h.d.id}.${h.bot}`);
+      });
+      wires.push({ pts: [[x, yPrev], [x, yM]], rep: repPrev });
+      mPoles.push({ x, cid: leg.mt, top: rep(`${c.motor.id}.${leg.mt}`), bot: "", tTop: leg.mt, tBot: "" });
+    }
+    mPoles.sort((p, q) => p.x - q.x);
+    blocks.push(/** @type {Block} */ ({ kind: "motor1", dev: c.motor.id, type: c.motor.def.type, label: desig(c.motor.id), x: mPoles[0].x, y: yM, w: mPoles[mPoles.length - 1].x - mPoles[0].x, h: 80, poles: mPoles }));
+  });
+  const w = Math.max(X + 50 + circuits.length * CW + 40, 760);
+  const bus = busNets.map((n, k) => {
+    const isL = circuits.some((c) => c.feeds.some((f) => f.n === n && f.t === "1"));
+    const r = rep(circuits.flatMap((c) => c.feeds.filter((f) => f.n === n).map((f) => `${c.qm.id}.${f.t}`))[0]);
+    return { y: yBus0 + k * TRACK, label: busNets.length === 2 ? (isL ? "L" : "N") : `${isL ? "L" : "N"}${k + 1}`, rep: r };
+  });
+  for (const b of bus) wires.push({ pts: [[X - 20, b.y], [w - 40, b.y]], rep: b.rep });
+  return /** @type {Sheet} */ ({
+    n: 0,
+    id: "",
+    kind: "power",
+    title: `Potencia ${src.volts} VAC: motores`,
+    src: src.id,
+    srcKind: "AC1",
+    w,
+    h: yM + 80 + 60,
+    cols: Math.max(4, Math.ceil((w - X) / COLW)),
+    colW: COLW,
+    x0: X - 20,
+    bus: bus.map((b) => ({ ...b, desig: `${desig(src.dev.id)} 1~ ${src.volts} V` })),
+    elems: [],
+    blocks,
     wires,
     dots,
     notes: [],
@@ -1029,7 +1504,7 @@ function powerSheet(src, devs, net, rep, isWired, spec, feeders = null) {
     row.forEach((b, i) => {
       b.poles.sort((p, q) => natural(p.tTop, q.tTop));
       const bx = X + 40 + i * BW;
-      const kind = b.motor ? "motor3" : /overload|protector/.test(b.dev.def.type) ? "thermal3" : /breaker|rcd/.test(b.dev.def.type) ? "breaker3" : /vfd/.test(b.dev.def.type) ? "vfd" : "poles3";
+      const kind = b.motor ? "motor3" : /motor-protector/.test(b.dev.def.type) ? "qm3" : /overload/.test(b.dev.def.type) ? "thermal3" : /rcd/.test(b.dev.def.type) ? "rcd2" : /breaker/.test(b.dev.def.type) ? "breaker3" : /vfd/.test(b.dev.def.type) ? "vfd" : "poles3";
       const blk = /** @type {Block} */ ({
         kind,
         dev: b.dev.id,

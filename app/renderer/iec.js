@@ -13,7 +13,9 @@
 
   const spec = () => window.JwsimScene?.specForSave?.() ?? { devices: [], wiring: [] };
   const has = () => (window.JwsimScene?.specForView?.()?.devices ?? []).some((d) => d.type !== "jwsim/jwplc-basic");
-  const title = () => document.title.replace(/\s+—\s+JWPLC Sim$/, "").replace(/^JWPLC Sim$/, "");
+  // Título del plano (cajetín): el nombre del proyecto (.jwsim) si tiene uno;
+  // si no, el del sketch (título de la ventana).
+  const title = () => window.JwsimProject?.()?.name || document.title.replace(/^● /, "").replace(/\s+—\s+JWPLC Sim$/, "").replace(/^JWPLC Sim$/, "");
 
   // ---------- estado en vivo (snapshot)
   const polesOf = (rep) => S.snap?.poles?.[rep] ?? [];
@@ -46,12 +48,12 @@
   const T = (x, y, s, cls = "", anchor = "middle", extra = "") => `<text class="iec-t ${cls}" x="${x}" y="${y}" text-anchor="${anchor}"${extra}>${esc(s)}</text>`;
   const L = (x1, y1, x2, y2, cls = "") => `<line class="iec-l ${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
 
-  function actuator(act, x, y) {
+  function actuator(act, x, y, axAt, x1 = x - 5) {
     // Varilla de mando punteada desde la lengüeta hacia la izquierda y el
     // símbolo del accionamiento en su extremo.
     if (!act || act === "plc") return "";
-    const ax = x - 24;
-    let s = L(x - 5, y, ax, y, "iec-mech");
+    const ax = axAt ?? x - 24;
+    let s = L(x1, y, ax, y, "iec-mech");
     switch (act) {
       case "push":
         s += `<path class="iec-l" d="M${ax} ${y - 6}h-4v12h4"/>`;
@@ -93,17 +95,97 @@
     return s;
   }
 
+  // Polo de interruptor termomagnético como en QElectroTech (disjonct-m):
+  // borne, × del interruptor con su tope, cuchilla en reposo, disparo
+  // térmico (escalón) y magnético (semicírculo), en la rejilla de 50 de
+  // alto del elemento (de -30 a 20) entre y0 y y1.
+  function mcbPole(x, y0, y1, onTop, onBot, shut = false) {
+    const k = (y1 - y0) / 50;
+    const kx = Math.max(1.4 * k, 1.2);
+    const Y = (v) => y0 + (v + 30) * k;
+    const t = onTop ? "on" : "";
+    const b = onBot ? "on" : "";
+    let s = L(x, y0, x, Y(-20), t);
+    s += L(x - 2 * kx, Y(-26), x + 2 * kx, Y(-22)) + L(x - 2 * kx, Y(-22), x + 2 * kx, Y(-26)) + L(x - 2 * kx, Y(-20), x + 2 * kx, Y(-20));
+    s += L(shut ? x + 1.2 : x - 5 * kx, Y(-20), x, Y(0), `iec-blade ${b}`);
+    s += `<path class="iec-l iec-nofill ${b}" d="M${x} ${Y(0)}V${Y(3)}h${5 * kx}V${Y(8)}h${-5 * kx}V${Y(10.5)}a${4 * kx} ${2.5 * k} 0 0 1 0 ${5 * k}V${y1}"/>`;
+    return { s, yMech: Y(-10), xMech: x - 2.5 * kx };
+  }
+
+  // Diagrama de posiciones del selector (IEC 60617, como en QElectroTech):
+  // las posiciones rotuladas sobre la varilla, con un punto en la que
+  // cierra este contacto y un trazo en las demás.
+  // Posición (índice, de izquierda a derecha) en que cierra cada contacto.
+  const POS = {
+    "selector-3": { n: 3, at: { "13-14": 0, "23-24": 2 } },
+    "selector-2": { n: 2, at: { "13-14": 1, "21-22": 0 } },
+    "selector-key": { n: 2, at: { "13-14": 1, "21-22": 0 } },
+  };
+  const posOf = (e) => POS[/selector-(2|3|key)$/.exec(e.type ?? "")?.[0] ?? ""];
+  const hasPos = (e) => posOf(e)?.at[e.cid] != null;
+  function positions(e, x, y) {
+    const p = posOf(e);
+    const here = p?.at[e.cid];
+    if (here == null) return "";
+    const names = e.pos?.length === p.n ? e.pos : p.n === 3 ? ["I", "0", "II"] : ["0", "I"];
+    const dx = 9;
+    const x0 = x - 14 - dx * (p.n - 1);
+    let s = "";
+    names.forEach((n, i) => {
+      const px = x0 + i * dx;
+      // Solo la posición en que cierra va marcada (punto y rótulo en negrita).
+      s += T(px, y - 5, n, i === here ? "iec-pos iec-pos-at" : "iec-pos");
+      s += i === here ? `<circle class="iec-l iec-fill" cx="${px}" cy="${y}" r="2.2"/>` : L(px, y - 2, px, y + 2);
+    });
+    return s;
+  }
+
   function contact(e, on) {
     const { x, y } = e;
     const c = closed(e);
     const cls = on ? "on" : "";
+    // Borne de paso (bloque X): no es un contacto; el conductor pasa de
+    // largo por el borne (círculo), como el símbolo de borne de QElectroTech.
+    if (/feedthrough/.test(e.type ?? "")) {
+      const s = L(x, y - SYM, x, y - 4, on ? "on" : "") + L(x, y + 4, x, y + SYM, on ? "on" : "") + `<circle class="iec-l iec-body" cx="${x}" cy="${y}" r="4"/>`;
+      return { s, cls };
+    }
+    // Termomagnético de 1 polo en el mando: su símbolo completo, sin varilla.
+    if (e.act === "breaker" && /breaker/.test(e.type ?? "")) return { s: mcbPole(x, y - SYM, y + SYM, on, c && on, !!S.snap && c).s, cls };
     let s = L(x, y - SYM, x, y - 10, on ? "on" : "") + L(x, y + 10, x, y + SYM, c && on ? "on" : "");
-    // Lengüeta: cerrada llega al borne de arriba; abierta queda girada.
-    const bx = c ? (e.nc ? x + 2 : x - 1) : e.nc ? x - 10 : x - 10;
-    const by = c ? y - 10 : y - 11;
-    if (e.nc) s += L(x, y - 10, x + 7, y - 10);
-    s += L(x, y + 10, e.nc && c ? x + 8 : bx, e.nc && c ? y - 12 : by, `iec-blade ${c && on ? "on" : ""}`);
-    s += actuator(e.act, x, y);
+    // Como en QElectroTech (IEC 60617): el contacto se dibuja siempre en
+    // reposo, con la lengüeta inclinada fija (NA a la izquierda del borne;
+    // NC a la derecha, cruzando el tope del contacto fijo). Si conduce se
+    // ve por el color, no girando la lengüeta.
+    if (e.nc) s += L(x, y - 9, x + 8, y - 9);
+    // Simulando, un contacto accionado se ve cambiar: el NA cierra (lengüeta
+    // contra el contacto fijo) y el NC abre (se separa del tope). El PDF y la
+    // vista sin simular quedan en reposo, como pide la norma.
+    const moved = !!S.snap && c !== !!e.nc;
+    const tip = e.nc ? (moved ? x - 4 : x + 7) : moved ? x + 1.5 : x - 7;
+    s += L(x, y + 10, tip, moved && !e.nc ? y - 11 : y - 10, `iec-blade ${c && on ? "on" : ""}`);
+    const rodEnd = (x + tip) / 2 - 1.5;
+    // Polo principal de contactor: semicírculo en el contacto fijo.
+    if (!e.nc && /contactor/.test(e.type ?? "") && /^[135]-[246]$/.test(e.cid)) s += `<path class="iec-l iec-nofill" d="M${x} ${y - 15}a3.5 3.5 0 0 0 0 7"/>`;
+    // Contactos de temporizador (QElectroTech con_simple_tmp_t / _tmp_r):
+    // doble varilla con el semicírculo del retardo, abierto hacia afuera a
+    // la conexión y hacia el contacto a la desconexión. En intermitente o
+    // impulso el contacto es uno común del relé (la función va en la bobina).
+    if (e.act === "timer") {
+      const xb = e.nc ? x + 3.5 : x - 3.5;
+      const dir = e.nc ? 1 : -1;
+      if (/desconexi/.test(e.mode ?? "")) {
+        s += L(xb, y - 1.5, xb + dir * 10, y - 1.5) + L(xb, y + 1.5, xb + dir * 10, y + 1.5);
+        s += `<path class="iec-l iec-nofill" d="M${xb + dir * 15} ${y - 5}a5 5 0 0 ${dir < 0 ? 1 : 0} 0 10"/>`;
+      } else if (/conexi/.test(e.mode ?? "")) {
+        s += L(xb, y - 1.5, xb + dir * 12, y - 1.5) + L(xb, y + 1.5, xb + dir * 12, y + 1.5);
+        s += `<path class="iec-l iec-nofill" d="M${xb + dir * 8} ${y - 5}a5 5 0 0 ${dir < 0 ? 0 : 1} 0 10"/>`;
+      }
+    } else if (e.linkFrom != null) {
+      // Segundo contacto de la misma pieza (selector): sin mando propio, la
+      // varilla a trazos lo une con la lengüeta del primero.
+      s += L(rodEnd, y, e.linkFrom - 1.5, y, "iec-mech") + (hasPos(e) ? positions(e, x, y) : "");
+    } else if (e.act !== "breaker") s += hasPos(e) ? actuator(e.act, x, y, x - 38, rodEnd) + positions(e, x, y) : actuator(e.act, x, y, undefined, rodEnd);
     if (e.act === "plc") s += `<rect class="iec-l iec-nofill iec-plcbox" x="${x - 16}" y="${y - SYM - 2}" width="32" height="${2 * SYM + 4}" rx="2"/>`;
     return { s, cls };
   }
@@ -116,14 +198,29 @@
       case "coiltimer":
       case "valve":
         s += `<rect class="iec-l iec-body" x="${x - 15}" y="${y - 10}" width="30" height="20"/>`;
-        if (e.kind === "coiltimer") s += `<rect class="iec-l iec-fill" x="${x - 15}" y="${y - 10}" width="7" height="20"/>`;
+        if (e.kind === "coiltimer") {
+          // QElectroTech: a la conexión, casilla con aspa a la derecha; a la
+          // desconexión, casilla llena; intermitente, casilla con onda
+          // cuadrada a la izquierda (relais_clignoteur).
+          if (/desconexi/.test(e.mode ?? "")) s += `<rect class="iec-l iec-fill" x="${x + 10}" y="${y - 10}" width="5" height="20"/>`;
+          else if (/conexi/.test(e.mode ?? "")) s += `<rect class="iec-l iec-nofill" x="${x + 10}" y="${y - 10}" width="5" height="20"/>` + L(x + 10, y - 10, x + 15, y + 10) + L(x + 10, y + 10, x + 15, y - 10);
+          else if (/intermit/.test(e.mode ?? "")) s += `<rect class="iec-l iec-nofill" x="${x + 15}" y="${y - 10}" width="7" height="20"/><path class="iec-l iec-nofill" d="M${x + 17} ${y + 5}V${y + 2}h3V${y - 2}h-3V${y - 5}"/>`;
+          else s += `<rect class="iec-l iec-fill" x="${x - 15}" y="${y - 10}" width="7" height="20"/>`;
+        }
         if (e.kind === "valve") s += L(x - 15, y + 10, x + 15, y - 10);
         break;
       case "lamp":
         s += `<circle class="iec-l iec-body" cx="${x}" cy="${y}" r="10"/>` + L(x - 7, y - 7, x + 7, y + 7) + L(x - 7, y + 7, x + 7, y - 7);
         break;
       case "buzzer":
-        s += `<path class="iec-l iec-body" d="M${x - 12} ${y - 4}a12 12 0 0 1 24 0z"/>` + L(x - 12, y - 4, x - 12, y + 10) + L(x + 12, y - 4, x + 12, y + 10) + L(x - 12, y + 10, x + 12, y + 10);
+        // QElectroTech (buzzer): el circuito entra por dos varillas a un
+        // semicírculo cerrado por su diámetro, a la derecha del conductor.
+        s = L(x, y - SYM, x, y - 5) + L(x, y + 5, x, y + SYM) + L(x, y - 5, x + 21, y - 5) + L(x, y + 5, x + 21, y + 5);
+        s += `<path class="iec-l iec-body" d="M${x + 30} ${y - 10}a10 10 0 0 0 0 20z"/>`;
+        break;
+      case "supply":
+        // Fuente AC/DC (QElectroTech): rectángulo con su diagonal, ~ y =.
+        s += `<rect class="iec-l iec-body" x="${x - 15}" y="${y - 10}" width="30" height="20"/>` + L(x + 15, y - 10, x - 15, y + 10) + T(x - 8, y - 1, "~", "iec-tiny") + T(x + 8, y + 8, "=", "iec-tiny");
         break;
       case "motor1":
         s += `<circle class="iec-l iec-body" cx="${x}" cy="${y}" r="13"/>` + T(x, y - 1, "M", "iec-sym-t") + T(x, y + 9, "1~", "iec-tiny");
@@ -187,7 +284,9 @@
     const plcBox = e.kind === "plcin" || e.kind === "plcpower";
     const lx = e.x - (isC && e.act && e.act !== "plc" ? 42 : plcBox ? 26 : 20);
     // Dentro del módulo del PLC la designación va una vez, en el marco.
-    let lab = e.inModule ? "" : T(lx, e.y - 2, e.label, "iec-desig", "end");
+    // Con diagrama de posiciones la varilla es más larga: la designación sube.
+    // La segunda parte de una pieza unida no repite la designación.
+    let lab = e.inModule || e.linkFrom != null ? "" : T(lx, e.y - (isC && hasPos(e) ? 10 : 2), e.label, "iec-desig", "end");
     // La función va en la franja de arriba de su columna (colTexts).
     if (isC && e.io) lab += T(e.x + 19, e.y + 4, e.io, "iec-io", "start");
     if (e.ref) lab += T(lx, e.y + 11, `/${e.ref}`, "iec-ref", "end", goA(e.ref, e.refPt));
@@ -225,7 +324,7 @@
     const x1 = b.poles[b.poles.length - 1].x;
     const y = b.y;
     const snapC = devSnap(b.dev)?.contacts ?? {};
-    if (b.kind === "motor3") {
+    if (b.kind === "motor3" || b.kind === "motor1") {
       const cx = (x0 + x1) / 2;
       const r = 26;
       const cy = y + 14 + r;
@@ -234,8 +333,38 @@
         s += L(p.x, y, p.x, yy, live(sh, p.top) ? "on" : "") + T(p.x + 3, y + 10, p.tTop, "iec-term", "start");
       }
       const spd = Number(devSnap(b.dev)?.outputs?.speed ?? 0);
-      s += `<circle class="iec-l iec-body${spd > 0.01 ? " iec-run" : ""}" cx="${cx}" cy="${cy}" r="${r}"/>` + T(cx, cy + 1, "M", "iec-sym-t iec-big") + T(cx, cy + 14, "3~", "iec-tiny");
+      s += `<circle class="iec-l iec-body${spd > 0.01 ? " iec-run" : ""}" cx="${cx}" cy="${cy}" r="${r}"/>` + T(cx, cy + 1, "M", "iec-sym-t iec-big") + T(cx, cy + 14, b.kind === "motor1" ? "1~" : "3~", "iec-tiny");
       s += pe(cx + r * 0.7, cy + r * 0.7, cx + r + 10, cy + r + 4) + T(cx + r + 12, cy + r + 8, "PE", "iec-term", "start");
+    } else if (b.kind === "qm3") {
+      // Guardamotor (IEC 60617), con la geometría del elemento de
+      // QElectroTech (disjoncteur moteur 3P) en una rejilla de 60 de alto:
+      // borne, × del interruptor, contacto dibujado en reposo (abierto e
+      // inclinado), disparo térmico (escalón) y magnético (I>) en dos filas
+      // de casillas contiguas, y el mando giratorio unido a trazos.
+      const k = b.h / 60;
+      const Y = (v) => y + v * k;
+      const half = (b.poles.length > 1 ? b.poles[1].x - b.poles[0].x : 26) / 2;
+      const on = b.poles.some((p) => p.cid in snapC && snapC[p.cid]);
+      for (const p of b.poles) {
+        const pon = live(sh, p.top);
+        const kk = pon && on ? "on" : "";
+        const x = p.x;
+        const d = 5 * k;
+        s += L(x, y, x, Y(10), pon ? "on" : "");
+        s += L(x - 3, Y(10) - 3, x + 3, Y(10) + 3) + L(x - 3, Y(10) + 3, x + 3, Y(10) - 3);
+        s += L(S.snap && on ? x + 1.2 : x - d, Y(10), x, Y(24), `iec-blade ${kk}`);
+        s += `<path class="iec-l iec-nofill ${kk}" d="M${x} ${Y(24)}V${Y(33)}h${d}V${Y(37)}h${-d}V${Y(40)}"/>`;
+        s += `<rect class="iec-l iec-nofill" x="${x - half}" y="${Y(30)}" width="${2 * half}" height="${10 * k}"/>`;
+        s += `<rect class="iec-l iec-nofill" x="${x - half}" y="${Y(40)}" width="${2 * half}" height="${10 * k}"/>` + T(x, Y(48) - 1, "I>", "iec-tiny");
+        s += L(x, Y(50), x, y + b.h, kk);
+        s += T(x + 4, y + 9, p.tTop, "iec-term", "start") + (p.tBot ? T(x + 4, y + b.h - 2, p.tBot, "iec-term", "start") : "");
+      }
+      // Mando giratorio: cuadro con cruz a la izquierda; a trazos hasta los
+      // contactos (a la altura de la cuchilla) y bajando hasta los disparos.
+      const xh = x0 - half - 12;
+      const yh = Y(16);
+      s += `<rect class="iec-l iec-nofill" x="${xh - 4}" y="${yh - 4}" width="8" height="8"/>` + L(xh - 4, yh, xh + 4, yh) + L(xh, yh - 4, xh, yh + 4);
+      s += L(xh + 4, yh, x1 - 2.5 * k, yh, "iec-mech") + L(xh, yh + 4, xh, Y(44), "iec-mech") + L(xh, Y(44), x0 - half, Y(44), "iec-mech");
     } else {
       for (const p of b.poles) {
         const pon = live(sh, p.top);
@@ -244,17 +373,45 @@
         if (b.kind === "thermal3") {
           s += L(p.x, y, p.x, ym - 10, pon ? "on" : "") + `<path class="iec-l ${pon ? "on" : ""}" d="M${p.x} ${ym - 10}h-5v6h10v6h-5v8"/>` + L(p.x, ym + 10, p.x, y + b.h, pon ? "on" : "");
         } else {
-          s += L(p.x, y, p.x, ym - 10, pon ? "on" : "") + L(p.x, ym + 10, p.x, y + b.h, pon && c ? "on" : "");
-          s += L(p.x, ym + 10, c ? p.x - 1 : p.x - 10, ym - 11, `iec-blade ${pon && c ? "on" : ""}`);
-          if (b.kind === "poles3") s += `<path class="iec-l iec-nofill" d="M${p.x} ${ym - 10}a3.5 3.5 0 0 1 7 0"/>`;
-          if (b.kind === "breaker3") s += L(p.x - 3, ym - 13, p.x + 3, ym - 7) + L(p.x - 3, ym - 7, p.x + 3, ym - 13);
+          // Polo de potencia como en QElectroTech (com_puiss): borne,
+          // contacto fijo (semicírculo de contactor o × de interruptor) y
+          // lengüeta en reposo, inclinada siempre igual; conduce = color.
+          const kk = pon && c ? "on" : "";
+          const shut = !!S.snap && c;
+          if (b.kind === "breaker3") s += mcbPole(p.x, y, y + b.h, pon, pon && c, shut).s;
+          else if (b.kind === "rcd2") {
+            // Diferencial (QElectroTech int_diff): cuchilla en reposo y el
+            // toroide que abraza a todos los polos (abajo, con el relé IΔ).
+            s += L(p.x, y, p.x, ym - 14, pon ? "on" : "") + L(p.x, ym + 14, p.x, y + b.h, kk);
+            s += L(shut ? p.x + 1.5 : p.x - 7, ym - 14, p.x, ym + 14, `iec-blade ${kk}`);
+          } else {
+            s += L(p.x, y, p.x, ym - 10, pon ? "on" : "") + L(p.x, ym + 10, p.x, y + b.h, kk);
+            s += L(shut ? p.x + 1.5 : p.x - 7, ym - 10, p.x, ym + 10, `iec-blade ${kk}`);
+            if (b.kind === "poles3") s += `<path class="iec-l iec-nofill" d="M${p.x} ${ym - 15}a3.5 3.5 0 0 0 0 7"/>`;
+          }
         }
         s += T(p.x + 4, y + 9, p.tTop, "iec-term", "start") + (p.tBot ? T(p.x + 4, y + b.h - 2, p.tBot, "iec-term", "start") : "");
       }
       if (b.kind === "thermal3") s += `<rect class="iec-l iec-nofill iec-dash" x="${x0 - 12}" y="${y + b.h / 2 - 15}" width="${x1 - x0 + 24}" height="30"/>`;
-      else s += L(x0 - 6, y + b.h / 2, x1 - 4, y + b.h / 2, "iec-mech");
+      else if (b.kind === "breaker3") {
+        if (b.poles.length > 1) {
+          const m = mcbPole(x0, y, y + b.h, false, false);
+          s += L(m.xMech, m.yMech, x1 - (x0 - m.xMech), m.yMech, "iec-mech");
+        }
+      } else if (b.kind === "rcd2") {
+        const ym = y + b.h / 2;
+        const cx = (x0 + x1) / 2;
+        const rx = (x1 - x0) / 2 + 10;
+        const yt = ym + 19;
+        const xr = x0 - rx + (cx - x0) - 22; // relé IΔ a la izquierda
+        s += `<ellipse class="iec-l iec-nofill" cx="${cx}" cy="${yt}" rx="${rx}" ry="3.5"/>`;
+        s += L(cx - rx, yt, xr + 9, yt) + `<rect class="iec-l iec-nofill" x="${xr - 9}" y="${yt - 7}" width="18" height="14"/>` + T(xr, yt + 4, "IΔ", "iec-tiny");
+        s += L(xr, yt - 7, xr, ym, "iec-mech") + L(xr, ym, x1 - 3.5, ym, "iec-mech");
+      }
+      // Unión mecánica a trazos por el medio de las lengüetas (solo con 2+ polos).
+      else if (b.poles.length > 1) s += L(x0 - 3.5, y + b.h / 2, x1 - 3.5, y + b.h / 2, "iec-mech");
     }
-    const lx = x0 - 16;
+    const lx = b.kind === "qm3" ? x0 - 34 : b.kind === "rcd2" ? x0 - 36 : x0 - 16;
     let lab = T(lx, y + b.h / 2 - 2, b.label, "iec-desig", "end");
     if (b.ref) lab += T(lx, y + b.h / 2 + 11, `/${b.ref}`, "iec-ref", "end", goA(b.ref, b.refPt));
     const flash = isFlashing(b.dev) ? " flash" : "";
@@ -309,7 +466,12 @@
     s += `<rect class="iec-titleblock" x="${bx}" y="${by}" width="${bw}" height="${bh}"/>`;
     s += L(bx + 110, by, bx + 110, by + bh, "iec-thin") + L(bx + 110, by + bh / 2, bx + bw, by + bh / 2, "iec-thin") + L(bx + bw - 70, by, bx + bw - 70, by + bh, "iec-thin");
     s += T(bx + 55, by + bh / 2, "JW Control", "iec-brand") + T(bx + 55, by + bh / 2 + 16, "JWPLC Sim", "iec-tiny");
-    s += T(bx + 118, by + bh / 2 - 10, S.model.title || "Proyecto sin título", "iec-tb", "start") + T(bx + 118, by + bh - 12, sh.title, "iec-tb iec-tb-strong", "start");
+    // Si el título no cabe en su casilla (hasta la de «Hoja»), se comprime
+    // a lo ancho de la casilla en lugar de montarse sobre ella.
+    const tbW = bw - 70 - 118 - 8;
+    const fit = (txt, px) => (String(txt).length * px > tbW ? ` textLength="${tbW}" lengthAdjust="spacingAndGlyphs"` : "");
+    const pTitle = S.model.title || "Proyecto sin título";
+    s += T(bx + 118, by + bh / 2 - 10, pTitle, "iec-tb", "start", fit(pTitle, 6)) + T(bx + 118, by + bh - 12, sh.title, "iec-tb iec-tb-strong", "start", fit(sh.title, 7.5));
     s += T(bx + bw - 35, by + bh / 2 - 10, "Hoja", "iec-tiny") + T(bx + bw - 35, by + bh - 12, `${sh.n} / ${N}`, "iec-tb iec-tb-strong");
     s += T(20, by + 18, "Generado del circuito de la escena · símbolos IEC 60617 · designaciones IEC 81346", "iec-tiny", "start");
     if (S.colors !== "mono") {
@@ -398,11 +560,65 @@
         const last = i === r.cells.length - 1 && r.at;
         const cls = i === 0 ? "iec-io" : last ? "iec-ref" : "iec-tabc";
         const ed = r.edit && r.edit.col === i ? r.edit : null;
-        if (ed) s += `<rect class="iec-cellhit" x="${xs[i]}" y="${y}" width="${t.cw[i]}" height="${t.rowH}" data-borne="${esc(ed.ch ?? "")}" data-dev="${esc(ed.dev)}" data-value="${esc(ed.value)}"><title>Clic: escribir el borne</title></rect>`;
+        if (ed?.bom) s += `<rect class="iec-cellhit" x="${xs[i]}" y="${y}" width="${t.cw[i]}" height="${t.rowH}" data-bom="${esc(ed.bom)}" data-desc="${esc(ed.desc)}" data-value="${esc(ed.value)}" data-brand="${esc(ed.brand)}" data-store="${esc(ed.store)}" data-date="${esc(ed.date)}" data-url="${esc(ed.url)}"><title>Clic: precio</title></rect>`;
+        else if (ed) s += `<rect class="iec-cellhit" x="${xs[i]}" y="${y}" width="${t.cw[i]}" height="${t.rowH}" data-borne="${esc(ed.ch ?? "")}" data-dev="${esc(ed.dev)}" data-value="${esc(ed.value)}"><title>Clic: escribir el borne</title></rect>`;
         s += T(xs[i] + 4, y + t.rowH - 4, fit(String(c), t.cw[i]), `${cls}${r.free && !last ? " iec-free" : ""}`, "start", last ? goA(r.at, r.pt) : "");
       });
     });
     for (let i = 1; i < xs.length - 1; i++) s += L(xs[i], y0, xs[i], y0 + H, "iec-thin");
+    return s;
+  }
+
+  // Distribución del tablero: placa (puerta abierta) y puerta por fuera, a
+  // escala, con las medidas en mm. Coordenadas del armado 3D (m, desde la
+  // esquina inferior izquierda, vista de frente).
+  function layoutViews(lay) {
+    const mm = (m) => String(Math.round(m * 1000));
+    const top = 96;
+    const k = Math.min(500 / lay.H, 820 / (2 * lay.W));
+    const gap = Math.max(130, 1000 - 2 * lay.W * k - 120);
+    const xA = 90;
+    const xB = xA + lay.W * k + gap;
+    const P = (x0, x, y) => [x0 + x * k, top + (lay.H - y) * k];
+    const R = (x0, x, y, w, h, cls) => {
+      const [px, py] = P(x0, x - w / 2, y + h / 2);
+      return `<rect class="${cls}" x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${(w * k).toFixed(1)}" height="${(h * k).toFixed(1)}"/>`;
+    };
+    const dims = (x0) => {
+      const yb = top + lay.H * k + 22;
+      const xl = x0 - 22;
+      let d = L(x0, yb, x0 + lay.W * k, yb, "iec-thin") + L(x0, yb - 5, x0, yb + 5, "iec-thin") + L(x0 + lay.W * k, yb - 5, x0 + lay.W * k, yb + 5, "iec-thin");
+      d += T(x0 + (lay.W * k) / 2, yb - 4, mm(lay.W), "iec-lay-dim");
+      d += L(xl, top, xl, top + lay.H * k, "iec-thin") + L(xl - 5, top, xl + 5, top, "iec-thin") + L(xl - 5, top + lay.H * k, xl + 5, top + lay.H * k, "iec-thin");
+      d += `<text class="iec-t iec-lay-dim" x="${xl - 5}" y="${top + (lay.H * k) / 2}" text-anchor="middle" transform="rotate(-90 ${xl - 5} ${top + (lay.H * k) / 2})">${mm(lay.H)}</text>`;
+      return d;
+    };
+    let s = T(xA, top - 16, "Placa de montaje (puerta abierta)", "iec-tabt", "start");
+    s += R(xA, lay.W / 2, lay.H / 2, lay.W, lay.H, "iec-lay-box");
+    s += R(xA, lay.W / 2, lay.H / 2, lay.W - 0.05, lay.H - 0.05, "iec-lay-plate");
+    for (const d of lay.ducts ?? []) s += R(xA, (d.x1 + d.x2) / 2, (d.y1 + d.y2) / 2, Math.abs(d.x2 - d.x1), Math.abs(d.y2 - d.y1), "iec-lay-duct");
+    for (const r of lay.rails ?? []) s += R(xA, (r.x1 + r.x2) / 2, r.y, Math.abs(r.x2 - r.x1), 0.035, "iec-lay-rail");
+    for (const d of lay.plate ?? []) {
+      s += R(xA, d.x, d.y, d.w, d.h, "iec-lay-dev");
+      const [cx, cy] = P(xA, d.x, d.y);
+      const small = d.w * k < 26;
+      s += small ? `<text class="iec-t iec-lay-id" x="${cx}" y="${cy}" text-anchor="middle" transform="rotate(-90 ${cx} ${cy})" dy="3">${esc(`-${d.id}`)}</text>` : T(cx, cy + 3, `-${d.id}`, "iec-lay-id");
+    }
+    s += dims(xA);
+    s += T(xB, top - 16, "Puerta (vista exterior)", "iec-tabt", "start");
+    s += R(xB, lay.W / 2, lay.H / 2, lay.W, lay.H, "iec-lay-box");
+    s += L(xB + 3, top + 20, xB + 3, top + 50, "iec-lay-hinge") + L(xB + 3, top + lay.H * k - 50, xB + 3, top + lay.H * k - 20, "iec-lay-hinge");
+    for (const d of lay.door ?? []) {
+      const [cx, cy] = P(xB, d.x, d.y);
+      if (d.round) s += `<circle class="iec-lay-dev" cx="${cx}" cy="${cy}" r="${(0.015 * k).toFixed(1)}"/>` + T(cx, cy + 0.015 * k + 10, `-${d.id}`, "iec-lay-id");
+      else s += R(xB, d.x, d.y, d.w, d.h, "iec-lay-dev") + T(cx, cy + 3, `-${d.id}`, "iec-lay-id");
+    }
+    s += dims(xB);
+    const yN = top + lay.H * k + 44;
+    const comercial = (window.JwsimCabinets ?? []).some((c) => c.join("x") === [lay.H, lay.W, lay.D].map(mm).join("x"));
+    s += T(xA, yN, `Gabinete ${mm(lay.H)} × ${mm(lay.W)} × ${mm(lay.D)} mm (alto × ancho × fondo), ${comercial ? "medida comercial" : "medida no comercial (a pedido)"}. Canaletas ${mm(lay.duct ?? 0.06)}×${mm(lay.duct ?? 0.06)}. Medidas en mm.`, "iec-tabc", "start");
+    s += T(xA, yN + 14, "Distribución tomada del armado de la Planta 3D: cambia al mover los equipos en «Armar el tablero». Bisagras a la izquierda.", "iec-tiny", "start");
+    if (lay.overflow?.length) s += T(xA, yN + 28, `No entra: ${lay.overflow.join("; ")}`.slice(0, 160), "iec-tiny iec-warn", "start");
     return s;
   }
 
@@ -491,15 +707,19 @@
       s += T(xr, top.y - 6, top.desig ?? "", "iec-tiny", "end");
     }
     for (const b of sh.bus ?? []) {
-      s += T(sh.x0 - 4, b.y + 4, b.label, "iec-railt", "end");
+      // Barras de salida (hoja de alimentación): rótulo al final, a la
+      // derecha, con la hoja a la que siguen.
+      if (b.out) s += T(b.x2 + 4, b.y + 4, b.label, "iec-railt", "start") + (b.note ? T(b.x2, b.y - 5, b.note, "iec-tiny", "end") : "");
+      else s += T((b.x1 ?? sh.x0) - 4, b.y + 4, b.label, "iec-railt", "end");
     }
-    if (sh.bus?.length) s += T(sh.w - 40, sh.bus[0].y - 8, sh.bus[0].desig ?? "", "iec-tiny", "end");
+    if (sh.bus?.length) s += T(sh.bus[0].x2 ?? sh.w - 40, sh.bus[0].y - 8, sh.bus[0].desig ?? "", "iec-tiny", "end");
     // Sombreado suave sobre la línea de destino al seguir una referencia cruzada.
     for (const w of hi.wires) s += `<polyline class="iec-wire-hi" points="${w.pts.map((p) => p.join(",")).join(" ")}"/>`;
     for (const pts of hi.leads) s += `<polyline class="iec-wire-hi" points="${pts.map((p) => p.join(",")).join(" ")}"/>`;
     for (const w of sh.wires) s += `<polyline class="iec-w${wireCls(sh, w.rep)}${live(sh, w.rep) ? " on" : ""}${sh.bus && sh.bus.some((b) => b.rep === w.rep && w.pts[0][1] === b.y && w.pts[1][1] === b.y) ? " iec-rail" : ""}" points="${w.pts.map((p) => p.join(",")).join(" ")}"/>`;
     for (const d of sh.dots) s += `<circle class="iec-dot${wireCls(sh, d.rep)}${live(sh, d.rep) ? " on" : ""}" cx="${d.x}" cy="${d.y}" r="2.6"/>`;
     for (const t of sh.tables ?? []) s += table(t);
+    if (sh.layout) s += layoutViews(sh.layout);
     if (sh.plc) s += plcModule(sh, sh.plc);
     for (const b of sh.blocks) s += block(sh, b);
     for (const e of sh.elems) s += elem(sh, e);
@@ -908,7 +1128,7 @@
     for (const b of sh.blocks ?? []) {
       for (const p of b.poles ?? []) {
         if (p.tTop) add(`${b.dev}.${p.tTop}`, p.x, b.y);
-        if (p.tBot && b.kind !== "motor3") add(`${b.dev}.${p.tBot}`, p.x, b.y + b.h);
+        if (p.tBot && !/^motor/.test(b.kind)) add(`${b.dev}.${p.tBot}`, p.x, b.y + b.h);
       }
     }
     if (sh.rails) for (const r of [sh.rails.top, sh.rails.bot]) add(r.rep, sh.x0 - 10, r.y);
@@ -950,8 +1170,8 @@
     }
     const sh = S.model?.sheets[S.sheet];
     if (!sh) return;
-    // Arriba queda lugar para la barra de hojas.
-    S.vb = { sheet: S.sheet, box: [-10, -56, sh.w + 20, sh.h + 66] };
+    // La barra de hojas va en su propia franja (CSS): la hoja entera, con margen.
+    S.vb = { sheet: S.sheet, box: [-10, -10, sh.w + 20, sh.h + 20] };
     $("iec-svg").setAttribute("viewBox", S.vb.box.join(" "));
   }
 
@@ -983,12 +1203,12 @@
 
   async function load() {
     const sp = spec();
-    const key = JSON.stringify({ d: sp.devices.map(({ id, type, version, params, mount }) => ({ id, type, version, params, mount })), w: sp.wiring.map((w) => [w.from, w.to]), t: title() });
+    const key = JSON.stringify({ d: sp.devices.map(({ id, type, version, params, mount }) => ({ id, type, version, params, mount })), w: sp.wiring.map((w) => [w.from, w.to, w.color]), t: title(), b: sp.bom ?? null, p: sp.plant3d?.panel ?? null, l: S.listVer ?? 0 });
     if (key === S.key && S.model) return draw();
     S.key = key;
     const ticket = (S.loading = {});
     draw();
-    const m = await window.jwsim.sceneIec(sp, title());
+    const m = await window.jwsim.sceneIec(sp, title(), panelLayout(sp));
     if (S.loading !== ticket) return;
     S.loading = null;
     S.model = m;
@@ -1065,7 +1285,10 @@
   function closeEdit() {
     S.edit = null;
     const box = $("iec-edit");
-    if (box) box.hidden = true;
+    if (box) {
+      box.hidden = true;
+      box.classList.remove("iec-edit-wide");
+    }
     draw();
   }
   function openEdit(what, ev) {
@@ -1100,6 +1323,138 @@
     box.style.top = `${Math.max(48, y)}px`;
     draw();
   }
+  // ---- Lista de materiales: precio unitario de una fila. Se guarda en el
+  // proyecto y, si se marca, también en la lista de precios del usuario
+  // (un JSON que se reutiliza entre proyectos). Con internet se puede buscar
+  // en una tienda en línea y tomar su precio (queda la tienda y la fecha).
+  function panelLayout(sp) {
+    try {
+      return window.Jwsim3D?.panelLayout?.(sp) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  const today = () => new Date().toISOString().slice(0, 10);
+  function openPrice(ds, ev) {
+    const box = $("iec-edit");
+    const view = $("iec-view").getBoundingClientRect();
+    S.edit = { sheet: S.model.sheets[S.sheet].n, bom: ds.bom, desc: ds.desc };
+    S.found = [];
+    box.innerHTML =
+      `<div class="iec-edit-h">${esc(ds.desc)}</div>` +
+      `<label class="iec-price-l">Precio unitario S/ (IGV incluido)<input id="iec-pr-price" class="iec-borne-in" inputmode="decimal" value="${esc(ds.value ?? "")}"></label>` +
+      `<label class="iec-price-l">Marca / código<input id="iec-pr-brand" class="iec-borne-in" value="${esc(ds.brand ?? "")}"></label>` +
+      `<label class="iec-price-l">Tienda<input id="iec-pr-store" class="iec-borne-in" value="${esc(ds.store ?? "")}"></label>` +
+      `<label class="iec-price-l">Fecha<input id="iec-pr-date" class="iec-borne-in" type="date" value="${esc(ds.date || today())}"></label>` +
+      `<input id="iec-pr-url" type="hidden" value="${esc(ds.url ?? "")}">` +
+      `<label class="iec-price-chk"><input id="iec-pr-list" type="checkbox" checked> Guardar también en la lista de precios</label>` +
+      `<button data-act="price-ok">Guardar</button>` +
+      `<button data-act="price-clear" class="danger">Quitar el precio del proyecto</button>` +
+      `<div class="iec-edit-s">Buscar en tienda en línea</div>` +
+      `<input id="iec-pr-q" class="iec-borne-in" placeholder="código o descripción" value="${esc(searchText(ds.desc))}">` +
+      `<button data-act="price-search">Buscar en SyZ Cominsa</button>` +
+      `<div id="iec-pr-res" class="iec-price-res"></div>` +
+      `<div class="iec-edit-s">Lista de precios: <span id="iec-pr-path" class="muted">…</span></div>` +
+      `<button data-act="price-choose">Elegir lista…</button><button data-act="price-new">Nueva lista…</button>` +
+      `<div class="iec-edit-foot">Precio de tienda = referencia de mercado; confirmar stock y precio antes de comprar.</div>`;
+    box.classList.add("iec-edit-wide");
+    box.hidden = false;
+    box.style.left = `${Math.max(8, Math.min(ev.clientX - view.left + 12, view.width - 330))}px`;
+    box.style.top = `${Math.max(48, Math.min(ev.clientY - view.top - 120, view.height - 520))}px`;
+    const inp = $("iec-pr-price");
+    inp.focus();
+    inp.select();
+    for (const el of box.querySelectorAll("input")) {
+      el.addEventListener("keydown", (k) => {
+        if (k.key === "Enter") priceAct(el.id === "iec-pr-q" ? "search" : "ok", {});
+        else if (k.key === "Escape") closeEdit();
+        k.stopPropagation();
+      });
+    }
+    window.jwsim.bomList?.().then((l) => {
+      const el = $("iec-pr-path");
+      if (el) el.textContent = l?.path ? l.path.split(/[\\/]/).pop() : "ninguna";
+      if (el && l?.path) el.title = l.path;
+    });
+  }
+  /** Texto de búsqueda a partir de la descripción: lo que suele estar en el título de la tienda. */
+  function searchText(desc) {
+    const d = String(desc ?? "");
+    const m = /(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*A/.exec(d);
+    if (/^Guardamotor/.test(d) && m) return `guardamotor ${m[1]}-${m[2]}A`;
+    if (/^Contactor/.test(d)) return "contactor 9A 220";
+    if (/^Interruptor termomagnético/.test(d)) return d.replace(/Interruptor termomagnético (\S+) ([BCD])(\d+) A.*/, "termomagnético $1 $3A curva $2");
+    if (/^Interruptor diferencial/.test(d)) return d.replace(/Interruptor diferencial (\S+) (\d+) A (\d+) mA.*/, "diferencial $1 $2A $3mA");
+    if (/^Piloto/.test(d)) return d.replace(/Piloto LED Ø22 mm (\S+) (\d+)VAC/, "piloto $1 $2");
+    if (/^Selector 3/.test(d)) return "selector 3 posiciones 22mm";
+    if (/^Zumbador/.test(d)) return "zumbador 24V";
+    if (/^Fuente/.test(d)) return "fuente 24V";
+    if (/^Relé temporizador/.test(d)) return "temporizador";
+    if (/^Cable flexible/.test(d)) return d.replace(/Cable flexible ([\d,]+) mm² (\S+).*/, "cable $1mm2 $2").replace(",", ".");
+    if (/^Borne de paso/.test(d)) return "borne 2.5";
+    if (/^Canaleta/.test(d)) return "canaleta 60";
+    if (/^Riel DIN/.test(d)) return "riel din";
+    if (/^Gabinete/.test(d)) return "tablero mural";
+    if (/^Prensaestopa/.test(d)) return "prensa estopa";
+    return d.split(",")[0];
+  }
+  async function priceAct(act, ds) {
+    const ed = S.edit;
+    if (!ed?.bom) return;
+    const v = (id) => String($(id)?.value ?? "").trim();
+    if (act === "ok" || act === "pick") {
+      if (act === "pick") {
+        const f = S.found[Number(ds.i)];
+        if (!f) return;
+        $("iec-pr-price").value = String(f.price);
+        $("iec-pr-brand").value = `${f.brand} ${f.title.split(" ")[0]}`.trim();
+        $("iec-pr-store").value = f.store;
+        $("iec-pr-date").value = today();
+        $("iec-pr-url").value = f.url;
+        return;
+      }
+      const price = Number(v("iec-pr-price").replace(",", "."));
+      if (!Number.isFinite(price) || price < 0) return $("iec-pr-price").focus();
+      const entry = { price, brand: v("iec-pr-brand") || undefined, store: v("iec-pr-store") || undefined, date: v("iec-pr-date") || today(), url: v("iec-pr-url") || undefined, status: "reportado", desc: ed.desc };
+      for (const k of Object.keys(entry)) if (entry[k] === undefined) delete entry[k];
+      if ($("iec-pr-list")?.checked) {
+        const r = await window.jwsim.bomSave?.(ed.bom, entry);
+        if (r?.error) return showPathMsg(r.error);
+        S.listVer = (S.listVer ?? 0) + 1;
+      }
+      window.JwsimScene?.setBomPrice?.(ed.bom, entry);
+      closeEdit();
+      return;
+    }
+    if (act === "clear") {
+      window.JwsimScene?.setBomPrice?.(ed.bom, null);
+      closeEdit();
+      return;
+    }
+    if (act === "choose" || act === "new") {
+      const l = await window.jwsim.bomChoose?.(act === "new");
+      if (!l) return;
+      S.listVer = (S.listVer ?? 0) + 1;
+      showPathMsg(l.path.split(/[\\/]/).pop());
+      S.key = "";
+      load();
+      return;
+    }
+    if (act === "search") {
+      const res = $("iec-pr-res");
+      res.textContent = "Buscando…";
+      const r = await window.jwsim.bomSearch?.(v("iec-pr-q"));
+      S.found = r?.results ?? [];
+      if (r?.error) return (res.textContent = `Sin conexión con la tienda (${r.error})`);
+      if (!S.found.length) return (res.textContent = "Sin resultados: pruebe con el código del fabricante.");
+      res.innerHTML = S.found.map((f, i) => `<button data-act="price-pick" data-i="${i}" title="${esc(f.url)}"><b>S/ ${f.price.toFixed(2)}</b> ${f.available ? "" : "<span class='muted'>(sin stock)</span> "}${esc(f.title)}</button>`).join("");
+    }
+  }
+  function showPathMsg(t) {
+    const el = $("iec-pr-path");
+    if (el) el.textContent = t;
+  }
+
   // Borne de un canal del PLC (hoja de bornes): se guarda en el equipo.
   function openBorne(ds, ev) {
     if (window.JwsimScene?.isRunning?.()) return;
@@ -1232,7 +1587,9 @@
       const el = d.target.closest?.(".iec-el[data-key]");
       const rail = d.target.closest?.("[data-rail]");
       const borne = d.target.closest?.("[data-borne]");
-      if (borne) openBorne(borne.dataset, e);
+      const bom = d.target.closest?.("[data-bom]");
+      if (bom) openPrice(bom.dataset, e);
+      else if (borne) openBorne(borne.dataset, e);
       else if (el) openEdit({ key: el.dataset.key }, e);
       else if (rail) openEdit({ rail: rail.dataset.rail }, e);
       else closeEdit();
@@ -1271,6 +1628,7 @@
       if (b.dataset.act.startsWith("force-")) return doForce(b.dataset.act === "force-x" ? null : Number(b.dataset.act.slice(6)));
       if (b.dataset.act === "borne-ok") return saveBorne($("iec-borne-in")?.value);
       if (b.dataset.act === "borne-auto") return saveBorne("");
+      if (b.dataset.act.startsWith("price-")) return priceAct(b.dataset.act.slice(6), b.dataset);
       doEdit(b.dataset.act, Number(b.dataset.i ?? 0));
     });
     window.addEventListener("keydown", (e) => e.key === "Escape" && S.edit && closeEdit());
@@ -1341,6 +1699,11 @@
       // Editando (sin simular) el circuito pudo cambiar: se regenera si hace falta.
       if (!window.JwsimScene?.isRunning?.()) load();
       else if (S.model) draw();
+    },
+    /** Vuelve a generar las hojas quedándose en la misma (precios, lista de precios). */
+    refresh() {
+      S.key = "";
+      if (S.shown) load();
     },
     onSpec() {
       S.key = "";

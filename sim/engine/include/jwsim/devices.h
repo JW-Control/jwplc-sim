@@ -247,6 +247,12 @@ struct Board {
   // [start, end] del bit de inicio al de parada.
   virtual void uart_char(int, uint8_t, jwsim_ns_t, jwsim_ns_t) {}
   virtual std::vector<std::string> signal_names() const = 0;
+  // Valores analógicos que la escena entrega a la placa (p. ej. la
+  // temperatura de una PT100 cableada, «value PT1=23.5»). NaN = sensor
+  // abierto. Sin ninguno por defecto (el JWPLC Basic no tiene entradas
+  // analógicas); una placa externa los declara.
+  virtual bool has_value(const std::string &) const { return false; }
+  virtual void set_value(const std::string &, double) {}
 };
 
 Board &board();

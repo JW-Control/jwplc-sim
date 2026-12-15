@@ -518,16 +518,61 @@ export class Scene {
       if (dev === sensor) continue;
       for (const [cid, [a, b]] of Object.entries(dev.el.contacts ?? {})) if (dev.step.contacts?.[cid]) join(`${dev.id}.${a}`, `${dev.id}.${b}`);
     }
+    // Corriente en el nodo de un borne y cuántos bornes de otros equipos hay
+    // en él (0: el nodo es un puente que solo toca a este equipo).
+    const at = (term) => {
+      const net = find(`${sensor.id}.${term}`);
+      let amps = 0;
+      let n = 0;
+      for (const dev of this.devices.values()) {
+        if (dev === sensor) continue;
+        for (const t of dev.def.terminals ?? []) if (find(`${dev.id}.${t.id}`) === net) n++;
+        for (const [k, a] of Object.entries(dev.step.currents ?? {})) if (find(`${dev.id}.${k}`) === net) amps += Number(a) || 0;
+      }
+      return { net, amps, n };
+    };
+    // Polos del propio equipo (1-2, 3-4, 5-6) y los puentes entre ellos: un
+    // guardamotor en monofásico lleva sus polos en serie (2→3, 4→5) o la
+    // fase por 1-2 y el retorno por 3-4 y 5-6. En una cadena de polos en
+    // serie pasa la misma corriente, y se lee en el extremo de la cadena que
+    // da a una sola carga (el motor), no en el que da a una barra común
+    // (L o N del tablero), donde se suman los demás circuitos.
+    /** @type {[string, string][]} */
+    const poles = Object.values(sensor.el.contacts ?? {}).filter(([a, b]) => /^\d+$/.test(a) && /^\d+$/.test(b) && Number(b) === Number(a) + 1 && Number(a) % 2 === 1);
     /** @type {Record<string, number>} */
     const out = {};
     for (const term of terms) {
-      const net = find(`${sensor.id}.${term}`);
-      let amps = 0;
-      for (const dev of this.devices.values()) {
-        if (dev === sensor) continue;
-        for (const [k, a] of Object.entries(dev.step.currents ?? {})) if (find(`${dev.id}.${k}`) === net) amps += Number(a) || 0;
+      const pole = poles.find((p) => p.includes(term));
+      if (!pole) {
+        out[term] = Math.round(at(term).amps * 1000) / 1000;
+        continue;
       }
-      out[term] = Math.round(amps * 1000) / 1000;
+      // Cadena de polos unidos por puentes que solo tocan a este equipo.
+      const chain = [pole];
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const p of poles) {
+          if (chain.includes(p)) continue;
+          const nets = chain.flat().map((t) => at(t).net);
+          if (p.some((t) => nets.includes(at(t).net) && at(t).n === 0)) {
+            chain.push(p);
+            grew = true;
+          }
+        }
+      }
+      // Polo suelto: se lee en su borne, como siempre.
+      if (chain.length === 1) {
+        out[term] = Math.round(at(term).amps * 1000) / 1000;
+        continue;
+      }
+      const ends = chain.flat().map((t) => ({ t, ...at(t), load: Number(t) % 2 === 0 })).filter((e) => e.n > 0);
+      if (!ends.length) {
+        out[term] = Math.round(at(term).amps * 1000) / 1000;
+        continue;
+      }
+      // El extremo con menos equipos; a igualdad, el lado de carga.
+      ends.sort((a, b) => a.n - b.n || Number(b.load) - Number(a.load));
+      out[term] = Math.round(Math.abs(ends[0].amps) * 1000) / 1000;
     }
     return out;
   }
@@ -1113,23 +1158,38 @@ export class Scene {
     this.evaluate(t);
   }
 
-  /** Entradas que la escena maneja en la placa (I0_x cableadas). */
+  /**
+   * Entradas que la escena maneja en la placa (I0_x cableadas) y valores
+   * analógicos (def.values.out, p. ej. PT1 en °C con 2 decimales; "nan" =
+   * sensor abierto).
+   * @returns {Record<string, number | string>}
+   */
   boardInputs() {
-    /** @type {Record<string, number>} */
+    /** @type {Record<string, number | string>} */
     const out = {};
     for (const dev of this.devices.values()) {
       for (const s of dev.def.signals?.out ?? []) {
         const v = dev.step.outputs?.[s];
         if (v !== undefined) out[s] = v ? 1 : 0;
       }
+      for (const s of dev.def.values?.out ?? []) {
+        const v = dev.step.outputs?.[s];
+        if (v !== undefined) out[s] = Number.isFinite(v) ? Math.round(v * 100) / 100 : "nan";
+      }
     }
     return out;
+  }
+
+  /** ¿Es un valor analógico de la placa (def.values.out) y no una señal? */
+  isBoardValue(name) {
+    for (const dev of this.devices.values()) if ((dev.def.values?.out ?? []).includes(name)) return true;
+    return false;
   }
 
   /** Entradas de la placa que cambiaron desde la última llamada. */
   takeInputChanges() {
     const now = this.boardInputs();
-    /** @type {Record<string, number>} */
+    /** @type {Record<string, number | string>} */
     const diff = {};
     for (const [k, v] of Object.entries(now)) if (this.#sent[k] !== v) diff[k] = v;
     this.#sent = now;

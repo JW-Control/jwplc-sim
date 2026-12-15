@@ -54,6 +54,7 @@ export const PREFIX_BY_TYPE = {
   relay: "K",
   "relay-4": "K",
   "timer-relay": "KT",
+  "timer-cyclic": "KT",
   contactor: "KM",
   ssr: "K",
   "level-relay": "KL",

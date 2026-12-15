@@ -164,3 +164,41 @@ test("collectTestWarnings detecta loop() vacío y press temprano (< 500 ms) sin 
   );
   assert.deepEqual(cleanWarnings, []);
 });
+
+test("scene build y describe usan un componente propio enlazado (jwcomp/1)", () => {
+  const home = mkdtempSync(join(tmpdir(), "jwsim-home-"));
+  const env = { ...process.env, JWSIM_HOME: home };
+  const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env });
+  const comp = join(home, "lampara-propia");
+  mkdirSync(comp);
+  writeFileSync(
+    join(comp, "component.json"),
+    JSON.stringify({
+      format: "jwcomp/1", type: "prueba/lampara-propia", version: "1.0.0", name: "Lámpara propia",
+      category: "Señalización", stepMs: 100,
+      io: [
+        { kind: "digital-in", var: "on", terminals: ["X1", "X2"], rating: "24VDC" },
+      ],
+      blocks: [],
+    }),
+  );
+  writeFileSync(join(comp, "art.svg"), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100"/></svg>');
+  const link = run("device", "component", comp, "--link", "--json");
+  assert.equal(link.status, 0, link.stderr || link.stdout);
+
+  const desc = run("scene", "describe", "prueba/lampara-propia", "--json");
+  assert.equal(desc.status, 0, desc.stderr || desc.stdout);
+  assert.equal(JSON.parse(desc.stdout).device.type, "prueba/lampara-propia");
+
+  const raw = join(home, "borrador.json");
+  writeFileSync(raw, JSON.stringify({
+    name: "Con componente propio",
+    scene: {
+      devices: [{ type: "jwsim/power-24vdc", id: "PS1" }, { type: "prueba/lampara-propia", id: "HP1" }],
+      wiring: ["PS1.+V1 -> HP1.X1 [rojo]", "HP1.X2 -> PS1.-V1 [azul]"],
+    },
+  }));
+  const b = run("scene", "build", raw, "--out", join(home, "out"), "--json");
+  assert.equal(b.status, 0, b.stderr || b.stdout);
+  assert.equal(JSON.parse(b.stdout).validation.ok, true);
+});

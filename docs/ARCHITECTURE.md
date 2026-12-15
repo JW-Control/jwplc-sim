@@ -1529,3 +1529,32 @@ sin cambios. Se proponen para alphas futuras; el simulador no los parcha.
 | H18 | Los ejemplos `Block_Config`, `Strings` y `Struct_Config` de `JW_FRAM` crean `JW_FRAM fram(5)`, pero en el JWPLC Basic GPIO5 es el CS del W5500 (`JWPLC_ETH_CS`); la FRAM está en GPIO13 (`JWPLC_FRAM_CS`, como usa `Basic_RW`). | Las lecturas fallan ("Bloque invalido", textos vacíos, estructura en cero); en la placa además se escribe al W5500. Las pruebas fijan ese comportamiento y su `$comment` dice lo esperado con el pin corregido. | Usar `JW_FRAM fram(JWPLC_FRAM_CS)` (13). **Corregido en alpha.14** ([platform-jwplc#142](https://github.com/JW-Control/platform-jwplc/pull/142), ejemplos). |
 | H19 | `ModbusRTU_Native` y `ModbusRTU_Master_Native` usan `readHoldingRegisters()` como si bloqueara, pero el motor por defecto del package es ASYNC: la llamada solo inicia la transacción y el sketch nunca llama a `task()`. | Imprimen "Read OK" con ceros y luego "Master busy" para siempre; la respuesta nunca se procesa (en el simulador y en la placa). | Seleccionar el motor bloqueante en esos ejemplos o llamar a `task()` y esperar el resultado. **Corregido en alpha.14** ([platform-jwplc#142](https://github.com/JW-Control/platform-jwplc/pull/142), ejemplos). |
 | H20 | **Punteros cortados en el simulador de Windows** (alpha.16, `06.HMI_Botonera_Interactiva`). TFT_eSPI lee punteros guardados en PROGMEM con `pgm_read_dword()` (`(GFXglyph *)pgm_read_dword(&gfxFont->glyph)` en `setFreeFont()`/`drawChar()`), y el `pgmspace.h` del core lo define como `*(const unsigned long *)`. En el ESP32 (ILP32) y en Linux (LP64) `unsigned long` mide lo mismo que un puntero; en Windows (LLP64) mide 32 bits. | Solo en el `.exe`: al usar una FreeFont (cambiar de página en el HMI del 06) el puntero 0x140199440 queda en 0x40199440 y el firmware termina con 0xC0000005. En la placa no pasa. | En el simulador: `sim/hal/include/pgmspace.h` toma el lugar del header del core y, en C++, lee el ancho de un puntero cuando lo apuntado mide eso (si no, 32 bits como en la placa). La lista de headers propios entra en la clave de la caché de objetos (`cli/lib/build.mjs`, `halHeaders()`). **Corregido en la línea alpha.17 del simulador.** |
+
+## Planos IEC: distribución del tablero y lista de materiales
+
+Después de la lista de E/S y bornes, «Planos IEC» agrega dos hojas que salen
+del mismo proyecto (y van al PDF):
+
+- **Distribución del tablero**: placa de montaje (puerta abierta) y puerta por
+  fuera, a escala y con las medidas del gabinete. Los datos los da
+  `Jwsim3D.panelLayout(spec)`: el tablero armado de la Planta 3D (o uno armado
+  aparte si la pestaña 3D no se abrió). No se dibuja en banco de trabajo,
+  laboratorio ni máquina externa.
+- **Lista de materiales** (`scene/bom.mjs`): equipos del tablero agrupados por
+  la pieza que se compra (tipo y parámetros que la cambian), contactos
+  auxiliares deducidos del cableado, bornes y puentes, gabinete, riel,
+  canaleta, prensaestopas, punteras y conductores por sección y color con su
+  largo estimado del armado 3D. Los equipos de campo (motores, sensores) y la
+  red no entran.
+
+Precios: en S/ con IGV incluido, como se ven en la tienda. Cada fila tiene una
+clave estable; el precio sale primero de `scene.bom.prices` (escrito en el
+proyecto) y si no, de la **lista de precios** del usuario: un JSON
+`jwsim-precios/1` que se elige en el editor de precio (o con `JWSIM_PRECIOS`) y
+se reutiliza entre proyectos; su ruta queda en `preferencias.json`. La lista
+puede vivir fuera del repositorio (carpeta de compras de la empresa). Con
+internet, el editor busca en una tienda en línea con catálogo público
+(`app/lib/price-list.mjs`) y toma su precio con la tienda y la fecha. La última
+hoja da el total sin IGV, el IGV y el total con IGV; los ítems sin precio y
+las cantidades estimadas quedan marcados. La lista es referencial: quien arma
+el tablero puede proponer equivalentes.
