@@ -182,7 +182,11 @@ export class SceneSession extends EventEmitter {
   }
 
   #send(changes, at) {
-    for (const [signal, value] of Object.entries(changes)) this.runner.send({ type: "set", signal, value, at_ns: String(at) });
+    for (const [signal, value] of Object.entries(changes)) {
+      // Valor analógico (PT100 cableada a una variante de controlador): «value».
+      if (this.scene.isBoardValue(signal)) this.runner.send({ type: "value", name: signal, value: String(value), at_ns: String(at) });
+      else this.runner.send({ type: "set", signal, value, at_ns: String(at) });
+    }
   }
 
   #next() {

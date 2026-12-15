@@ -167,3 +167,23 @@ test("iec: mando de 220 VAC entre dos fases → hoja de mando propia, no potenci
   assert.equal(ac.elems.filter((e) => e.dev === "ES").length, 1, "la emergencia una sola vez");
   assert.deepEqual(ac.elems.filter((e) => e.act === "plc").map((e) => e.io).sort(), ["Q0.0", "Q0.1"]);
 });
+
+test("iec: lista de materiales agrupada, con precios del proyecto y de la lista", () => {
+  const sc = montacargas220();
+  const m = iecModel(new Scene(sc), { bom: true, prices: {} });
+  const hojas = m.sheets.filter((s) => s.bom);
+  assert.ok(hojas.length >= 1);
+  const filas = hojas.flatMap((s) => s.tables[0].rows);
+  assert.ok(filas.length > 3);
+  // Cada equipo del tablero aparece una sola vez (agrupado por modelo).
+  const desig = filas.flatMap((r) => r.cells[5].split(", ")).filter(Boolean);
+  assert.equal(new Set(desig).size, desig.length);
+  // Precio del proyecto: manda sobre el de la lista y entra al total.
+  const key = filas[0].edit.bom;
+  const conPrecio = iecModel(new Scene({ ...sc, bom: { prices: { [key]: { price: 118, store: "prueba", date: "2026-12-15" } } } }), { bom: true, prices: { [key]: { price: 1 } } });
+  const fila = conPrecio.sheets.find((s) => s.bom).tables[0].rows[0];
+  assert.equal(fila.cells[6], "118.00");
+  assert.match(fila.cells[8], /prueba/);
+  // Sin opción, el modelo no cambia (la lista de E/S sigue al final).
+  assert.ok(!iecModel(new Scene(sc)).sheets.some((s) => s.bom));
+});

@@ -31,6 +31,16 @@
 //   .tecla[data-btn=BTN_…] > rect         teclas (clic = tecla de la placa)
 //   [data-senal=Q0_0|I0_1|…]              recibe data-on="1"/"0" con la señal
 //   [data-texto=nombre]                   recibe el valor de esa variable
+// "controladores" (opcional): variantes del controlador de la escena (el
+// equipo jwsim/jwplc-basic, parámetro «Controlador»), privadas de la placa:
+//   { "<nombre>": { "tarjeta": "….svg", "dibujo": "….svg", "tapa": "….png",
+//                   "comunes": [[0,1,2,3], [4,5,6,7]], "pt100": 2 } }
+// tarjeta y dibujo reemplazan a los de la placa cuando la escena usa esa
+// variante; tapa es la imagen de su frente para la puerta del tablero en la
+// Planta 3D (el controlador va en la tapa); comunes y pt100: ver
+// conVariantes en scene/devices/jwplc-basic.mjs. Se leen de cualquier placa
+// externa configurada; sin la variable de entorno solo existe el JWPLC Basic.
+//
 // Variables: el firmware simulado (la placa) escribe por cualquier UART
 // líneas «@escena nombre=valor …»; cada una queda como propiedad CSS
 // --nombre en el <svg> (para transform/opacity con calc()) y en data-texto.
@@ -57,12 +67,38 @@ export function externalBoards(env = process.env) {
         },
         dibujo: typeof cfg.dibujo === "string" && cfg.dibujo ? resolve(dir, cfg.dibujo) : null,
         tarjeta: typeof cfg.tarjeta === "string" && cfg.tarjeta ? resolve(dir, cfg.tarjeta) : null,
+        controladores: controladores(dir, cfg.controladores),
         buzzer: Number.isInteger(cfg.buzzer) && cfg.buzzer >= 0 && cfg.buzzer < 40 ? cfg.buzzer : null,
       });
     } catch {
       // placa.json inválido: se ignora (el modo desarrollador no debe romper la app)
     }
   }
+  return out;
+}
+
+function controladores(dir, raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  const file = (v, ext) => (typeof v === "string" && ext.test(v) ? resolve(dir, v) : null);
+  for (const [nombre, c] of Object.entries(raw)) {
+    if (!c || typeof c !== "object" || !/^[\w .()-]{1,40}$/.test(nombre)) continue;
+    const comunes = Array.isArray(c.comunes) ? c.comunes.filter((g) => Array.isArray(g) && g.length && g.every((k) => Number.isInteger(k) && k >= 0 && k < 8)) : [];
+    out[nombre] = {
+      tarjeta: file(c.tarjeta, /\.svg$/i),
+      dibujo: file(c.dibujo, /\.svg$/i),
+      tapa: file(c.tapa, /\.png$/i),
+      comunes,
+      pt100: Number.isInteger(c.pt100) && c.pt100 > 0 && c.pt100 <= 4 ? c.pt100 : 0,
+    };
+  }
+  return out;
+}
+
+// Variantes de controlador de todas las placas externas ({ nombre: {...} }).
+export function externalControllers(env = process.env) {
+  const out = {};
+  for (const b of externalBoards(env)) for (const [k, v] of Object.entries(b.controladores)) out[k] ??= v;
   return out;
 }
 

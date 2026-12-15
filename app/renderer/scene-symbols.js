@@ -406,6 +406,14 @@
    * @param {Record<string, any>} p parámetros
    * @param {object} def definición (para genéricos)
    */
+  /** Nombres cortos de las posiciones de un selector, del rótulo si trae una por posición («Auto/0/Man» → A, 0, M). */
+  function posNames(three, label) {
+    const def = three ? ["I", "0", "II"] : ["0", "I"];
+    const parts = String(label ?? "").trim().split(/\s+/).reverse().find((w) => /[/-]/.test(w) && !/^izq\/0\/der$/i.test(w))?.split(/[/-]/) ?? [];
+    if (parts.length !== def.length || parts.some((q) => !q)) return def;
+    return parts.map((q) => (/^[0IO]+$/i.test(q) ? q.toUpperCase().replace(/O/g, "0") : q[0].toUpperCase()));
+  }
+
   function draw(type, lay, st, p, def) {
     const key = templateKey(type, def, p);
     if (key) return drawTemplate(templates.get(key), st, p);
@@ -435,7 +443,7 @@
       case "selector-3": {
         const pos = Number(o.position ?? 0);
         const ang = short === "selector-2" ? (pos ? 45 : -45) : pos * 45;
-        const labels = short === "selector-2" ? ["0", "I"] : ["I", "0", "II"];
+        const labels = posNames(short === "selector-3", p.label);
         const marks = short === "selector-2" ? [-45, 45] : [-45, 0, 45];
         return (
           module(w, h) + band(w, 28, 44, "#3a3f46") + terminals(type, lay) +

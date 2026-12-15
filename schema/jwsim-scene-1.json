@@ -71,11 +71,12 @@
             "required": ["id", "kind", "x", "z"],
             "properties": {
               "id": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" },
-              "kind": { "enum": ["plataforma", "escalera", "baranda", "cerco", "poste", "franja", "paso", "piso", "caja", "pallet"] },
+              "kind": { "enum": ["plataforma", "escalera", "baranda", "cerco", "poste", "franja", "paso", "piso", "caja", "pallet", "modelo"] },
               "x": { "type": "number" },
               "z": { "type": "number" },
               "r": { "enum": [0, 90, 180, 270] },
-              "params": { "type": "object", "description": "Medidas de la pieza (ancho, largo, alto en metros)." }
+              "params": { "type": "object", "description": "Medidas de la pieza (ancho, largo, alto en metros). En «modelo»: src (archivo .glb como data URL), nombre y escala." },
+              "enlaces": { "type": "object", "description": "Solo en «modelo»: parte del modelo → equipo de la escena (p. ej. { \"Extractor_1\": \"M1\" }). Sin enlace se usa extras.jwsim.motor del .glb.", "additionalProperties": { "type": "string" } }
             }
           }
         }

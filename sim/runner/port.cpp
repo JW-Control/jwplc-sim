@@ -7,6 +7,7 @@
 // = JSON UTF-8. Mensajes del MVP de G2:
 //   UI → runner : {"type":"run","speed":1|10|0}  (0 = lo más rápido posible)
 //                 {"type":"pause"} · {"type":"set","signal":"I0_3","value":1}
+//                 {"type":"value","name":"PT1","value":"23.5"} (valor analógico; "nan" = abierto)
 //                 {"type":"force","signal":"Q0_1","value":1} · {"type":"unforce","signal":"Q0_1"}
 //                 {"type":"subscribe","buses":1|0[,"lossless":1]} · {"type":"quit"}
 //                 {"type":"rs485","port":2,"on":1} → {"type":"uart_tx","port":2,"bytes":[[inicio,fin,byte]...]}
@@ -648,6 +649,22 @@ int run_port(jwsim::boards::RunnerBoard &board, const std::function<RestartInfo(
       inputs.push_back(ev);
       // En pausa el evento queda pendiente y se aplica al continuar, en el
       // mismo instante virtual (el firmware no corre mientras tanto).
+      schedule_input(board, &inputs.back());
+      send_json("{\"type\":\"input\",\"t_ns\":" + std::to_string(ev.when) + ",\"stim\":" + quoted(format_input(ev)) + "}");
+    } else if (type == "value") {
+      // Valor analógico de la escena para la placa (PT100 cableada a una
+      // variante de controlador): {"type":"value","name":"PT1","value":"23.5"}.
+      InputEvent ev;
+      const std::string text = "value " + (f.count("name") ? f.at("name") : std::string()) + "=" + (f.count("value") ? f.at("value") : std::string("nan"));
+      std::string err = parse_input(text, ev);
+      ev.when = jwsim_now();
+      if (f.count("at_ns")) ev.when = std::max(ev.when, static_cast<jwsim_ns_t>(std::strtoull(f.at("at_ns").c_str(), nullptr, 10)));
+      if (err.empty()) err = validate_input(board, ev);
+      if (!err.empty()) {
+        std::fprintf(stderr, "[jwsim] value: %s\n", err.c_str());
+        return;
+      }
+      inputs.push_back(ev);
       schedule_input(board, &inputs.back());
       send_json("{\"type\":\"input\",\"t_ns\":" + std::to_string(ev.when) + ",\"stim\":" + quoted(format_input(ev)) + "}");
     } else if (type == "uart") {

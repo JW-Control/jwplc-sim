@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { externalBoardFor, externalBoards } from "../lib/placas-externas.mjs";
+import { externalBoardFor, externalBoards, externalControllers } from "../lib/placas-externas.mjs";
 
 function placa(cfg) {
   const dir = mkdtempSync(join(tmpdir(), "jwsim-placa-"));
@@ -29,4 +29,21 @@ test("dibujo opcional, con ruta relativa a la carpeta de la placa", () => {
   assert.equal(a.dibujo, resolve(con, "escena/maquina.svg"));
   assert.equal(b.dibujo, null);
   assert.equal(externalBoardFor(join(con, "sk"), env)?.nombre, "Con dibujo");
+});
+
+test("controladores privados: archivos por tipo, comunes y PT100 validados; nada sin la variable", () => {
+  const dir = placa({
+    controladores: {
+      "Ctl 7P": { tarjeta: "t.svg", dibujo: "d.svg", tapa: "m.png", comunes: [[0, 1], [2, 9]], pt100: 2 },
+      "Ctl malo": { tarjeta: "t.png", tapa: "m.svg", pt100: 9 },
+      "Malo/..": { tapa: "y.png" },
+    },
+  });
+  const ctl = externalControllers({ JWSIM_PLACAS_EXTERNAS: dir });
+  assert.deepEqual(Object.keys(ctl), ["Ctl 7P", "Ctl malo"]);
+  assert.equal(ctl["Ctl 7P"].tapa, resolve(dir, "m.png"));
+  assert.deepEqual(ctl["Ctl 7P"].comunes, [[0, 1]]);
+  assert.equal(ctl["Ctl 7P"].pt100, 2);
+  assert.deepEqual([ctl["Ctl malo"].tarjeta, ctl["Ctl malo"].tapa, ctl["Ctl malo"].pt100], [null, null, 0]);
+  assert.deepEqual(externalControllers({}), {});
 });

@@ -10,7 +10,9 @@ propio (`scene/expr.mjs`, sin `eval`).
 En la app: **Herramientas → Editor de componentes…** (o el botón en
 *Dispositivos propios*). Ejemplo completo: `sdk/examples/hidroponia-nft`
 (módulo hidropónico NFT con reservorio, bombas, flotador, 4-20 mA y sensor
-pH/CE/temperatura por Modbus).
+pH/CE/temperatura por Modbus). Escena completa con componentes propios:
+`sdk/examples/invernadero-ventilado` (invernadero con hora del día, 2 PT100
+y un JWPLC Laundry que maneja 5 extractores en 2 grupos).
 
 ## El editor
 
@@ -47,7 +49,14 @@ node cli/jwsim-cli.mjs device component <carpeta> [--link] [--try escenario.json
 ```
 
 valida, regenera `symbol.svg`, el manifiesto y el README, y con `--try`
-corre un escenario en el banco. El escenario es una lista de pasos; las
+corre un escenario en el banco. Con `--link` el componente queda disponible
+también para `scene build`/`validate`/`describe` (borradores de escena por CLI).
+
+Una E/S `read` con `source` fijo exige que ese equipo exista en la escena,
+así que `--link` falla si el componente se valida solo. Para un componente
+reutilizable conviene `sourceParam` con un parámetro `string` vacío por
+defecto (por ejemplo `"src_m1"`), que se llena en cada escena con
+`"M1.running"`; vacío, la lectura no se enlaza. El escenario es una lista de pasos; las
 entradas se mantienen de un paso al siguiente:
 
 ```json

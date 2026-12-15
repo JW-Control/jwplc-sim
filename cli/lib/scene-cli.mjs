@@ -10,6 +10,7 @@ import { normalizeProject } from "./scene-normalize.mjs";
 import { previewSceneProject } from "./scene-oracle.mjs";
 import { describeCatalog, describeDevice } from "./scene-spec.mjs";
 import { validateSceneProject } from "./scene-validate.mjs";
+import { registryWithInstalled } from "./device.mjs";
 
 const STARTER_INO = `// Sketch generado por jwsim-cli scene build (no sobrescribe archivos existentes).
 void setup() {
@@ -63,11 +64,14 @@ function printValidationText(v) {
 }
 
 export async function runSceneCommand({ opts, CliError, EXIT, emit }) {
+  // Incluidos más los dispositivos instalados y enlazados (componentes propios),
+  // para que una escena pueda usarlos igual que en la app.
+  const registry = await registryWithInstalled({ onError: () => {} });
   const [sub, arg] = opts._;
 
   if (sub === "describe") {
     if (arg) {
-      const device = describeDevice(arg);
+      const device = describeDevice(arg, { registry });
       if (!device) throw new CliError(EXIT.USAGE, `dispositivo desconocido: ${arg}`);
       if (!opts.json) {
         console.log(`${device.type} — ${device.name} (${device.category})`);
@@ -77,7 +81,7 @@ export async function runSceneCommand({ opts, CliError, EXIT, emit }) {
       emit({ ok: true, subcommand: sub, device });
       return EXIT.OK;
     }
-    const catalog = describeCatalog();
+    const catalog = describeCatalog({ registry });
     if (!opts.json) {
       console.log(`Catálogo de dispositivos (${catalog.total} tipos):`);
       for (const c of catalog.categories) {
@@ -100,7 +104,7 @@ export async function runSceneCommand({ opts, CliError, EXIT, emit }) {
       ...(opts.sketch ? { program: { kind: "arduino", sketch: opts.sketch } } : {}),
       scene: tpl(),
     };
-    const project = normalizeProject(draft, { baseName });
+    const project = normalizeProject(draft, { baseName, registry });
     mkdirSync(dirname(outFile), { recursive: true });
     writeFileSync(outFile, JSON.stringify(project, null, 2) + "\n", "utf8");
     if (!opts.json) console.log(`[jwsim-cli] creado ${outFile}`);
@@ -112,7 +116,7 @@ export async function runSceneCommand({ opts, CliError, EXIT, emit }) {
     if (!arg) throw new CliError(EXIT.USAGE, "uso: scene normalize <entrada.json> [-o <salida.jwsim>] [--json]");
     const raw = readJsonFile(arg, CliError, EXIT);
     const baseName = raw.name ?? basename(opts.outFile ?? arg).replace(/\.(jwsim|json)$/i, "");
-    const project = normalizeProject(raw, { baseName });
+    const project = normalizeProject(raw, { baseName, registry });
     const serialized = JSON.stringify(project, null, 2) + "\n";
     if (opts.outFile) {
       const outFile = resolve(opts.outFile);
@@ -130,7 +134,7 @@ export async function runSceneCommand({ opts, CliError, EXIT, emit }) {
   if (sub === "validate") {
     if (!arg) throw new CliError(EXIT.USAGE, "uso: scene validate <archivo.jwsim> [--fast] [--strict] [--json]");
     const proj = readJsonFile(arg, CliError, EXIT);
-    const v = validateSceneProject(proj, { fast: !!opts.fast, strict: !!opts.strict });
+    const v = validateSceneProject(proj, { fast: !!opts.fast, strict: !!opts.strict, registry });
     if (!opts.json) printValidationText(v);
     emit({ ok: v.ok, subcommand: sub, file: resolve(arg), ...v }, v.ok ? EXIT.OK : EXIT.FAIL);
     return v.ok ? EXIT.OK : EXIT.FAIL;
@@ -147,11 +151,11 @@ export async function runSceneCommand({ opts, CliError, EXIT, emit }) {
     }
     const raw = readJsonFile(arg, CliError, EXIT);
     const rawName = raw.name ?? basename(arg).replace(/\.(jwsim|json)$/i, "");
-    const project = normalizeProject(raw, { baseName: rawName });
+    const project = normalizeProject(raw, { baseName: rawName, registry });
     if (inoSource && !(project.program?.kind === "arduino" && project.program.sketch)) {
       throw new CliError(EXIT.USAGE, "el proyecto no usa un sketch Arduino (.ino)");
     }
-    const validation = validateSceneProject(project, { strict: !!opts.strict });
+    const validation = validateSceneProject(project, { strict: !!opts.strict, registry });
     if (!validation.ok) {
       if (!opts.json) printValidationText(validation);
       emit({ ok: false, subcommand: sub, validation }, EXIT.FAIL);

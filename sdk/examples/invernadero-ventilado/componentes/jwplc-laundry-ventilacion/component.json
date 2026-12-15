@@ -1,0 +1,511 @@
+{
+  "format": "jwcomp/1",
+  "type": "jwcontrol/jwplc-laundry-ventilacion",
+  "version": "0.1.0",
+  "name": "JWPLC Laundry · ventilación (comportamiento)",
+  "category": "Controladores",
+  "author": "jwcontrol",
+  "license": "MIT",
+  "description": "Bosquejo de comportamiento del JWPLC Laundry 4DI/8DO + DI adicionales + 2 PT100, programado para la ventilación del invernadero. No corre el firmware real: reproduce la lógica acordada. Alimentación L-N 230 VAC. Entradas 24 VDC (cada una con su borne de retorno In-): I1…I5 = guardamotores QM1…QM5 en I (contacto 13-14). Lee la posición de los selectores SA1/SA2 de la escena (en el tablero real, un bloque NA extra en Auto a una DI). PT100 de 3 hilos en P1 y P2. Salidas a relé (contacto seco Qn.1-Qn.2): Q1 = contactor del grupo 1 (KM1), Q2 = grupo 2 (KM2, entra 5 s después), Q3 = piloto de alarma 230 VAC, Q4 = zumbador 24 VDC. Modo temperatura: grupo 1 enciende a 26 °C y apaga a 24 °C; grupo 2 a 30/28 °C, sobre la mayor de las dos sondas válidas. Modo tiempos: ambos grupos encienden «minutos ON» cada «periodo». Reposo mínimo de 3 min por grupo. Si fallan las dos sondas, ambos grupos encienden y suena la alarma; también hay alarma si cae un guardamotor.",
+  "stepMs": 1000,
+  "parameters": [
+    {
+      "id": "on1",
+      "label": "Grupo 1 enciende",
+      "type": "number",
+      "default": 26,
+      "unit": "°C",
+      "group": "Temperatura"
+    },
+    {
+      "id": "off1",
+      "label": "Grupo 1 apaga",
+      "type": "number",
+      "default": 24,
+      "unit": "°C",
+      "group": "Temperatura"
+    },
+    {
+      "id": "on2",
+      "label": "Grupo 2 enciende",
+      "type": "number",
+      "default": 30,
+      "unit": "°C",
+      "group": "Temperatura"
+    },
+    {
+      "id": "off2",
+      "label": "Grupo 2 apaga",
+      "type": "number",
+      "default": 28,
+      "unit": "°C",
+      "group": "Temperatura"
+    },
+    {
+      "id": "reposoS",
+      "label": "Reposo mínimo por grupo",
+      "type": "number",
+      "default": 180,
+      "unit": "s",
+      "group": "Protección"
+    },
+    {
+      "id": "desfaseMs",
+      "label": "Desfase grupo 2",
+      "type": "number",
+      "default": 5000,
+      "unit": "ms",
+      "group": "Protección"
+    },
+    {
+      "id": "periodoMin",
+      "label": "Periodo (modo tiempos)",
+      "type": "number",
+      "default": 120,
+      "unit": "min",
+      "group": "Tiempos"
+    },
+    {
+      "id": "encendidoMin",
+      "label": "Minutos ON (modo tiempos)",
+      "type": "number",
+      "default": 20,
+      "unit": "min",
+      "group": "Tiempos"
+    },
+    {
+      "id": "src_sa1",
+      "label": "Selector grupo 1 (equipo.salida)",
+      "type": "string",
+      "default": "",
+      "hint": "ej. SA1.position",
+      "group": "Enlaces"
+    },
+    {
+      "id": "src_sa2",
+      "label": "Selector grupo 2 (equipo.salida)",
+      "type": "string",
+      "default": "",
+      "hint": "ej. SA2.position",
+      "group": "Enlaces"
+    }
+  ],
+  "io": [
+    {
+      "kind": "power",
+      "a": "L",
+      "b": "N",
+      "rating": "230VAC",
+      "label": "Alimentación"
+    },
+    {
+      "kind": "digital-in",
+      "var": "qm1",
+      "a": "I1",
+      "b": "I1-",
+      "rating": "24VDC",
+      "label": "QM1 en I"
+    },
+    {
+      "kind": "digital-in",
+      "var": "qm2",
+      "a": "I2",
+      "b": "I2-",
+      "rating": "24VDC",
+      "label": "QM2 en I"
+    },
+    {
+      "kind": "digital-in",
+      "var": "qm3",
+      "a": "I3",
+      "b": "I3-",
+      "rating": "24VDC",
+      "label": "QM3 en I"
+    },
+    {
+      "kind": "digital-in",
+      "var": "qm4",
+      "a": "I4",
+      "b": "I4-",
+      "rating": "24VDC",
+      "label": "QM4 en I"
+    },
+    {
+      "kind": "digital-in",
+      "var": "qm5",
+      "a": "I5",
+      "b": "I5-",
+      "rating": "24VDC",
+      "label": "QM5 en I"
+    },
+    {
+      "kind": "read",
+      "var": "sa1",
+      "label": "Selector grupo 1",
+      "sourceParam": "src_sa1"
+    },
+    {
+      "kind": "read",
+      "var": "sa2",
+      "label": "Selector grupo 2",
+      "sourceParam": "src_sa2"
+    },
+    {
+      "kind": "analog-in",
+      "var": "tB1",
+      "signal": "pt100",
+      "terminals": [
+        "P1.1",
+        "P1.2",
+        "P1.3"
+      ],
+      "label": "PT100 B1"
+    },
+    {
+      "kind": "analog-in",
+      "var": "tB2",
+      "signal": "pt100",
+      "terminals": [
+        "P2.1",
+        "P2.2",
+        "P2.3"
+      ],
+      "label": "PT100 B2"
+    },
+    {
+      "kind": "control",
+      "var": "modo",
+      "control": "switch",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "label": "Modo (0 temperatura / 1 tiempos)"
+    },
+    {
+      "kind": "digital-out",
+      "var": "q1",
+      "a": "Q1.1",
+      "b": "Q1.2",
+      "label": "Q1 · KM1 grupo 1"
+    },
+    {
+      "kind": "digital-out",
+      "var": "q2",
+      "a": "Q2.1",
+      "b": "Q2.2",
+      "label": "Q2 · KM2 grupo 2"
+    },
+    {
+      "kind": "digital-out",
+      "var": "alarma",
+      "a": "Q3.1",
+      "b": "Q3.2",
+      "label": "Q3 · piloto de alarma"
+    },
+    {
+      "kind": "digital-out",
+      "var": "zumba",
+      "a": "Q4.1",
+      "b": "Q4.2",
+      "label": "Q4 · zumbador"
+    }
+  ],
+  "blocks": [
+    {
+      "block": "expr",
+      "out": "ok1",
+      "expr": "(tB1 > -40 && tB1 < 120) ? 1 : 0"
+    },
+    {
+      "block": "expr",
+      "out": "ok2",
+      "expr": "(tB2 > -40 && tB2 < 120) ? 1 : 0"
+    },
+    {
+      "block": "expr",
+      "out": "falla",
+      "expr": "(ok1 || ok2) ? 0 : 1"
+    },
+    {
+      "block": "expr",
+      "out": "tCtrl",
+      "expr": "ok1 && ok2 ? max(tB1, tB2) : (ok1 ? tB1 : (ok2 ? tB2 : 0))"
+    },
+    {
+      "block": "compare",
+      "in": "tCtrl",
+      "out": "dT1",
+      "high": "on1",
+      "low": "off1"
+    },
+    {
+      "block": "compare",
+      "in": "tCtrl",
+      "out": "dT2",
+      "high": "on2",
+      "low": "off2"
+    },
+    {
+      "block": "expr",
+      "out": "uno",
+      "expr": "1"
+    },
+    {
+      "block": "integrator",
+      "in": "uno",
+      "out": "reloj",
+      "min": 0,
+      "max": 1000000000,
+      "y0": 0
+    },
+    {
+      "block": "expr",
+      "out": "dTiempo",
+      "expr": "(reloj % (periodoMin * 60)) < encendidoMin * 60 ? 1 : 0"
+    },
+    {
+      "block": "expr",
+      "out": "dem1",
+      "expr": "falla ? 1 : (modo > 0.5 ? dTiempo : dT1)"
+    },
+    {
+      "block": "expr",
+      "out": "dem2",
+      "expr": "falla ? 1 : (modo > 0.5 ? dTiempo : dT2)"
+    },
+    {
+      "block": "expr",
+      "out": "dReposo1",
+      "expr": "q1 ? -1000000 : 1"
+    },
+    {
+      "block": "integrator",
+      "in": "dReposo1",
+      "out": "parado1",
+      "min": 0,
+      "max": 1000000,
+      "y0": 1000000
+    },
+    {
+      "block": "expr",
+      "out": "dReposo2",
+      "expr": "q2 ? -1000000 : 1"
+    },
+    {
+      "block": "integrator",
+      "in": "dReposo2",
+      "out": "parado2",
+      "min": 0,
+      "max": 1000000,
+      "y0": 1000000
+    },
+    {
+      "block": "expr",
+      "out": "q1",
+      "expr": "dem1 && (parado1 <= 0 || parado1 >= reposoS) ? 1 : 0"
+    },
+    {
+      "block": "expr",
+      "out": "pide2",
+      "expr": "dem2 && (parado2 <= 0 || parado2 >= reposoS) ? 1 : 0"
+    },
+    {
+      "block": "timer",
+      "in": "pide2",
+      "out": "q2",
+      "mode": "on",
+      "ms": "desfaseMs"
+    },
+    {
+      "block": "expr",
+      "out": "caido",
+      "expr": "(qm1 && qm2 && qm3 && qm4 && qm5) ? 0 : 1"
+    },
+    {
+      "block": "expr",
+      "out": "alarma",
+      "expr": "(falla || caido) ? 1 : 0"
+    },
+    {
+      "block": "expr",
+      "out": "zumba",
+      "expr": "alarma"
+    },
+    {
+      "block": "expr",
+      "out": "auto1",
+      "expr": "sa1 < -0.5 ? 1 : 0"
+    },
+    {
+      "block": "expr",
+      "out": "auto2",
+      "expr": "sa2 < -0.5 ? 1 : 0"
+    }
+  ],
+  "symbol": {
+    "width": 520,
+    "height": 320,
+    "widgets": [
+      {
+        "kind": "value",
+        "var": "tB1",
+        "x": 150,
+        "y": 110,
+        "decimals": 1,
+        "unit": "°C",
+        "label": "B1"
+      },
+      {
+        "kind": "value",
+        "var": "tB2",
+        "x": 260,
+        "y": 110,
+        "decimals": 1,
+        "unit": "°C",
+        "label": "B2"
+      },
+      {
+        "kind": "lamp",
+        "var": "q1",
+        "x": 130,
+        "y": 190,
+        "color": "#37d67a"
+      },
+      {
+        "kind": "lamp",
+        "var": "q2",
+        "x": 190,
+        "y": 190,
+        "color": "#37d67a"
+      },
+      {
+        "kind": "lamp",
+        "var": "alarma",
+        "x": 250,
+        "y": 190,
+        "color": "#e0453a"
+      },
+      {
+        "kind": "lamp",
+        "var": "auto1",
+        "x": 310,
+        "y": 190,
+        "color": "#3b8ee0"
+      },
+      {
+        "kind": "lamp",
+        "var": "auto2",
+        "x": 370,
+        "y": 190,
+        "color": "#3b8ee0"
+      }
+    ],
+    "art": "art.svg",
+    "pins": {
+      "L": {
+        "side": "t",
+        "x": 20
+      },
+      "N": {
+        "side": "t",
+        "x": 40
+      },
+      "I1": {
+        "side": "t",
+        "x": 60
+      },
+      "I1-": {
+        "side": "t",
+        "x": 80
+      },
+      "I2": {
+        "side": "t",
+        "x": 100
+      },
+      "I2-": {
+        "side": "t",
+        "x": 120
+      },
+      "I3": {
+        "side": "t",
+        "x": 140
+      },
+      "I3-": {
+        "side": "t",
+        "x": 160
+      },
+      "I4": {
+        "side": "t",
+        "x": 180
+      },
+      "I4-": {
+        "side": "t",
+        "x": 200
+      },
+      "I5": {
+        "side": "t",
+        "x": 220
+      },
+      "I5-": {
+        "side": "t",
+        "x": 240
+      },
+      "P1.1": {
+        "side": "t",
+        "x": 260
+      },
+      "P1.2": {
+        "side": "t",
+        "x": 280
+      },
+      "P1.3": {
+        "side": "t",
+        "x": 300
+      },
+      "P2.1": {
+        "side": "t",
+        "x": 320
+      },
+      "P2.2": {
+        "side": "t",
+        "x": 340
+      },
+      "P2.3": {
+        "side": "t",
+        "x": 360
+      },
+      "Q1.1": {
+        "side": "b",
+        "x": 20
+      },
+      "Q1.2": {
+        "side": "b",
+        "x": 40
+      },
+      "Q2.1": {
+        "side": "b",
+        "x": 60
+      },
+      "Q2.2": {
+        "side": "b",
+        "x": 80
+      },
+      "Q3.1": {
+        "side": "b",
+        "x": 100
+      },
+      "Q3.2": {
+        "side": "b",
+        "x": 120
+      },
+      "Q4.1": {
+        "side": "b",
+        "x": 140
+      },
+      "Q4.2": {
+        "side": "b",
+        "x": 160
+      }
+    }
+  }
+}

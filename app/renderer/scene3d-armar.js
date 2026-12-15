@@ -72,6 +72,9 @@ export const PIECES = {
   piso: { name: "Piso epóxico", params: { ancho: 2, largo: 2 } },
   caja: { name: "Caja de cartón", params: {} },
   pallet: { name: "Pallet", params: {} },
+  // Modelo 3D importado (.glb): params.src es el archivo en data URL, enlaces
+  // une cada parte con un equipo de la escena (Extractor_1 → M1).
+  modelo: { name: "Modelo 3D importado", params: { escala: 1 } },
 };
 
 /**
@@ -87,7 +90,7 @@ export const CATALOG = [
   { cat: "Instrumentos", items: [{ name: "Presostato", type: "jwsim/pressure-switch" }, { name: "Termostato", type: "jwsim/thermostat" }, { name: "Transmisor de presión RS-485", type: "jwsim/pressure-rs485" }, { name: "Transmisor PT100 RS-485", type: "jwsim/pt100-rs485" }, { name: "Transmisor de pH RS-485", type: "jwsim/ph-rs485" }, { name: "Analizador de cloro RS-485", type: "jwsim/chlorine-rs485" }, { name: "Interruptor de flotador", type: "jwsim/float-switch" }, { name: "Electrodos de nivel", type: "jwsim/level-electrodes" }] },
   { cat: "Red y PC", items: [{ name: "PC con JW Modbus Tool", type: "jwsim/pc-modbus-tcp" }, { name: "PC por USB (monitor serie)", type: "jwsim/usb-pc" }] },
   { cat: "Estructura", items: ["plataforma", "escalera", "baranda", "cerco", "poste"].map((k) => ({ name: PIECES[k].name, piece: k })) },
-  { cat: "Ambiente", items: ["piso", "franja", "paso", "caja", "pallet"].map((k) => ({ name: PIECES[k].name, piece: k })) },
+  { cat: "Ambiente", items: ["piso", "franja", "paso", "caja", "pallet"].map((k) => ({ name: PIECES[k].name, piece: k })).concat([{ name: "Importar modelo 3D (.glb)", piece: "modelo" }]) },
 ];
 
 /** Dónde se ancla cada sensor del catálogo. */
@@ -99,7 +102,10 @@ const SENSOR_HOSTS = {
 };
 
 /** Nombres de las medidas en el panel de propiedades. */
-const DIMS = { ancho: "Ancho (m)", largo: "Largo (m)", alto: "Alto (m)" };
+const DIMS = { ancho: "Ancho (m)", largo: "Largo (m)", alto: "Alto (m)", escala: "Escala" };
+
+/** Roles que el Sim reconoce en las partes de un modelo importado (extras.jwsim.rol). */
+export const ROLES = { extractor: "Extractor / ventilador", rotor: "Rotor (gira con su motor)", sensor: "Sensor", cubierta: "Cubierta / malla", estructura: "Estructura", muro: "Muro", puerta: "Puerta", ventana: "Ventana", piso: "Piso" };
 
 /**
  * Dibuja una pieza de ambiente. Origen: esquina de la pieza sobre el piso
@@ -393,7 +399,14 @@ export function setupArmar(ctx) {
         push("Tablero", { kind, id, type: "panel", label: "Tablero eléctrico", coords, locked: false });
       } else if (kind === "piece") {
         const pc = (spec.plant3d?.pieces ?? []).find((x) => x.id === id);
-        push("Piezas 3D", { kind, id, type: pc?.kind ?? "piece", label: PIECES[pc?.kind]?.name ?? id, coords, locked: !!pc?.locked });
+        if (pc?.kind === "modelo") {
+          // Sus extractores son los motores de la escena: van debajo del modelo, no sueltos.
+          const kids = (V.modelParts?.get(id) ?? []).filter((pt) => pt.linkable && pt.device).map((pt) => {
+            const d = spec.devices.find((x) => x.id === pt.device);
+            return d ? { id: d.id, type: d.type, label: pt.name.replace(/_/g, " ") } : null;
+          }).filter(Boolean);
+          push("Modelo 3D importado", { kind, id, type: "modelo", label: pc.params?.nombre ?? "Modelo 3D", coords, locked: !!pc.locked, kids });
+        } else push("Piezas 3D", { kind, id, type: pc?.kind ?? "piece", label: PIECES[pc?.kind]?.name ?? id, coords, locked: !!pc?.locked });
       } else if (ids?.length > 1) {
         const d0 = spec.devices.find((x) => x.id === id);
         const info = Sc()?.deviceInfo?.(d0?.type) ?? { category: "Actuadores" };
@@ -508,10 +521,59 @@ export function setupArmar(ctx) {
       const pc = (spec.plant3d?.pieces ?? []).find((q) => q.id === s.id);
       const p = { ...(PIECES[pc?.kind]?.params ?? {}), ...(pc?.params ?? {}) };
       for (const k of Object.keys(PIECES[pc?.kind]?.params ?? {}))
-        html += `<label class="vb-dim">${DIMS[k]} <input type="number" step="${grid()}" min="0.1" data-dim="${k}" value="${p[k]}" ${isLocked ? "disabled" : ""}></label>`;
+        html += `<label class="vb-dim">${DIMS[k]} <input type="number" step="${k === "escala" ? 0.01 : grid()}" min="${k === "escala" ? 0.001 : 0.1}" data-dim="${k}" value="${p[k]}" ${isLocked ? "disabled" : ""}></label>`;
+      if (pc?.kind === "modelo") html += modelPartsHtml(pc, spec, isLocked);
     }
     html += `<div class="vb-actions"><button type="button" data-act="rot-ccw" ${isLocked ? "disabled" : ""}>↺ −90°</button><button type="button" data-act="rot" ${isLocked ? "disabled" : ""}>↻ +90° (R)</button>${s.kind === "panel" && !V.panel?.bench ? `<button type="button" data-act="open-board">Editar tablero…</button>` : ""}${pn ? `<button type="button" data-act="open-pneu">Editar banco…</button>` : ""}</div>`;
     box.innerHTML = html;
+  }
+
+  // ---- modelo 3D importado
+  /** Pide un .glb al usuario y lo deja listo para ubicarlo (A.importing). */
+  function pickModel() {
+    return new Promise((resolve) => {
+      const inp = document.createElement("input");
+      inp.type = "file";
+      inp.accept = ".glb,model/gltf-binary";
+      inp.onchange = () => {
+        const f = inp.files?.[0];
+        if (!f) return resolve(false);
+        if (f.size > 25 * 1024 * 1024) {
+          A.msg = "El modelo pesa más de 25 MB: simplifíquelo antes de importarlo.";
+          paintProps();
+          return resolve(false);
+        }
+        const rd = new FileReader();
+        rd.onload = () => {
+          A.importing = { src: String(rd.result).replace(/^data:[^;]*;/, "data:model/gltf-binary;"), name: f.name.replace(/\.glb$/i, "") };
+          A.msg = `${f.name}: haga clic en el piso para ubicarlo.`;
+          paintProps();
+          resolve(true);
+        };
+        rd.onerror = () => resolve(false);
+        rd.readAsDataURL(f);
+      };
+      inp.click();
+    });
+  }
+  /** Lista de partes reconocidas del modelo, con su enlace a un equipo de la escena. */
+  function modelPartsHtml(pc, spec, isLocked) {
+    const parts = V.modelParts?.get(pc.id);
+    if (!parts) return `<div class="vb-hint">Cargando el modelo…</div>`;
+    if (!parts.length) return `<div class="vb-hint">El modelo no trae partes marcadas (extras.jwsim.rol). Se muestra tal cual.</div>`;
+    const devs = spec.devices.filter((d) => /^jwsim\/(motor|motor-1ph|motor-3ph|motor-2v)$/.test(d.type)).map((d) => d.id);
+    const fixed = parts.filter((x) => x.rol !== "rotor" && !x.linkable);
+    const live = parts.filter((x) => x.linkable);
+    let h = `<div class="vb-hint"><b>Motores del modelo</b><br><small>Cada extractor gira con el motor que elija.</small></div><div class="vb-parts">`;
+    for (const pt of live) {
+      const link = pt.linkable
+        ? `<select data-link-part="${esc(pt.name)}" ${isLocked ? "disabled" : ""}><option value="">(sin enlazar)</option>${devs.map((id) => `<option value="${esc(id)}"${pt.device === id ? " selected" : ""}>${esc(id)}</option>`).join("")}</select>`
+        : "";
+      h += `<label class="vb-dim" title="${esc(pt.name)}">${esc(pt.name.replace(/_/g, " "))}${link}</label>`;
+    }
+    h += `</div>`;
+    if (fixed.length) h += `<div class="vb-hint"><small>Además trae ${fixed.length} partes fijas (sin E/S): ${esc(fixed.map((x) => x.name.replace(/_/g, " ").toLowerCase()).join(", "))}.</small></div>`;
+    return h;
   }
 
   // ---- tablero armado a mano
@@ -521,7 +583,7 @@ export function setupArmar(ctx) {
   const doorOf = () => V.panel?.group?.userData?.door ?? null;
   const DOOR_GRID = 0.025;
   /** Equipos que van en el riel DIN (se pegan al vecino de la misma fila). */
-  const DIN = /\/(rcd|breaker|motor-protector|contactor|relay|timer-relay|ssr|overload-relay|level-relay|feedthrough|power-24vdc|ammeter|voltmeter|energy-meter|signal-source|potentiometer|usb-rs485)$/;
+  const DIN = /\/(rcd|breaker|motor-protector|contactor|relay|timer-relay|timer-cyclic|ssr|overload-relay|level-relay|feedthrough|power-24vdc|ammeter|voltmeter|energy-meter|signal-source|potentiometer|usb-rs485)$/;
   const typeOf = (id) => Sc()?.specForView?.()?.devices?.find((d) => d.id === id)?.type ?? "";
   const fmt = (v) => String(+v.toFixed(3)).replace(".", ",");
 
@@ -538,6 +600,16 @@ export function setupArmar(ctx) {
       x: A.boardDoor ? q.position.x : plate ? q.position.x - sz[0] / 2 - plate.left : 0,
       y: A.boardDoor ? q.position.y : plate ? q.position.y - sz[1] / 2 - plate.bottom : 0,
     };
+  }
+
+  // Medidas comerciales de gabinete mural (alto × ancho × fondo, mm); la misma
+  // lista está en scene/bom.mjs para la lista de materiales.
+  const CABINETS = [[300, 250, 150], [400, 300, 200], [500, 400, 200], [600, 400, 200], [600, 500, 250], [700, 500, 250], [800, 600, 250], [800, 600, 300], [1000, 800, 300], [1200, 800, 300]];
+  window.JwsimCabinets = CABINETS; // también la usa la hoja «Distribución del tablero»
+  function cabinetKey(P) {
+    const mm = (v) => Math.round(v * 1000);
+    const hit = CABINETS.find(([h, w, d]) => mm(P.H) === h && mm(P.W) === w && mm(P.D) === d);
+    return hit ? hit.join("x") : "";
   }
 
   function paintBoard(box) {
@@ -559,10 +631,18 @@ export function setupArmar(ctx) {
     }
     if (!A.doorTab) {
       if (P) {
-        html += `<div class="vb-pos-grid two">` +
-          `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="0.4" max="2.4" data-board="w" value="${+P.W.toFixed(3)}"></label>` +
-          `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.4" max="2.2" data-board="h" value="${+P.H.toFixed(3)}"></label>` +
-          `</div>`;
+        // Gabinete: una medida comercial (alto × ancho × fondo) o una a medida.
+        const cur = cabinetKey(P);
+        html += `<label class="vb-dim">Gabinete (alto × ancho × fondo, mm) <select data-board="size">` +
+          CABINETS.map(([h, w, d]) => `<option value="${h}x${w}x${d}" ${cur === `${h}x${w}x${d}` ? "selected" : ""}>${h} × ${w} × ${d}</option>`).join("") +
+          `<option value="custom" ${cur ? "" : "selected"}>Personalizado (no comercial)</option></select></label>`;
+        if (!cur)
+          html += `<div class="vb-pos-grid two">` +
+            `<label class="vb-dim">Ancho (m) <input type="number" step="0.05" min="0.25" max="2.4" data-board="w" value="${+P.W.toFixed(3)}"></label>` +
+            `<label class="vb-dim">Alto (m) <input type="number" step="0.05" min="0.3" max="2.2" data-board="h" value="${+P.H.toFixed(3)}"></label>` +
+            `</div><div class="vb-hint">Medida a pedido: no es de stock en tiendas.</div>`;
+        const over = window.Jwsim3D?.panelLayoutLive?.()?.overflow ?? [];
+        if (over.length) html += `<div class="vb-hint vb-warn">No entra: ${esc(over.slice(0, 4).join("; "))}${over.length > 4 ? "…" : ""}</div>`;
       }
       html += `<label class="vb-dim">Malla interior <select data-board="grid"><option value="0.05" ${g === 0.05 ? "selected" : ""}>5 cm</option><option value="0.025" ${g === 0.025 ? "selected" : ""}>2,5 cm</option></select></label>`;
     } else {
@@ -1274,7 +1354,12 @@ export function setupArmar(ctx) {
       let n = 1;
       while (used.has(`A${n}`)) n++;
       const id = `A${n}`;
-      Sc().editPlant3d((pl) => ({ ...pl, pieces: [...(pl.pieces ?? []), { id, kind: what, ...p }] }));
+      const extra = what === "modelo" && A.importing ? { params: { escala: 1, src: A.importing.src, nombre: A.importing.name } } : {};
+      if (what === "modelo") {
+        if (!A.importing) return;
+        A.importing = null;
+      }
+      Sc().editPlant3d((pl) => ({ ...pl, pieces: [...(pl.pieces ?? []), { id, kind: what, ...p, ...extra }] }));
       A.pending = { kind: "piece", id };
     }
     ctx.refresh();
@@ -1334,6 +1419,16 @@ export function setupArmar(ctx) {
     const add = e.target.closest(".vb-add[data-key]");
     if (add) {
       if (running()) return;
+      // Importar: primero se elige el archivo; luego un clic en el piso lo ubica.
+      if (add.dataset.key === "piece:modelo" && A.armed !== "piece:modelo") {
+        pickModel().then((ok) => {
+          if (!ok) return;
+          A.armed = "piece:modelo";
+          host.classList.add("poniendo");
+          paintList();
+        });
+        return;
+      }
       A.armed = A.armed === add.dataset.key ? null : add.dataset.key;
       host.classList.toggle("poniendo", !!A.armed);
       paintList();
@@ -1395,10 +1490,25 @@ export function setupArmar(ctx) {
     if (a === "rot-ccw") rotate(-1);
   });
   $("vb-props").addEventListener("change", (e) => {
+    const lp = e.target.dataset?.linkPart;
+    if (lp != null && A.sel?.kind === "piece") {
+      const id = A.sel.id;
+      const v = e.target.value;
+      return void Sc().editPlant3d((pl) => ({ ...pl, pieces: (pl.pieces ?? []).map((q) => (q.id === id ? { ...q, enlaces: { ...(q.enlaces ?? {}), [lp]: v } } : q)) }));
+    }
     const b = e.target.dataset?.board;
     if (b && (A.board || A.sel?.kind === "panel") && V.panel) {
       const v = Number(e.target.value);
       if (b === "grid") return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), grid: v === 0.05 ? undefined : v } }));
+      if (b === "size") {
+        const layout = { ...boardLayout(), ...(boardOf().layout ?? {}) };
+        if (e.target.value === "custom") {
+          // A medida: se queda la medida de ahora y se editan ancho y alto.
+          return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), size: [+V.panel.W.toFixed(3) + 0.05, +V.panel.H.toFixed(3)], layout } }));
+        }
+        const [h, w, d] = e.target.value.split("x").map(Number);
+        return void Sc().editPlant3d((pl) => ({ ...pl, panel: { ...(pl.panel ?? {}), size: [w / 1000, h / 1000, d / 1000], layout } }));
+      }
       if (!(v > 0)) return;
       const q = (x) => +(Math.round(x / 0.05) * 0.05).toFixed(3);
       const size = [b === "w" ? q(v) : +V.panel.W.toFixed(3), b === "h" ? q(v) : +V.panel.H.toFixed(3)];

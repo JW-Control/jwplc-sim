@@ -38,6 +38,7 @@ import { Registry, builtinDevices } from "../scene/devices/index.mjs";
 import { packagePath } from "../scene/devices/dwin.mjs";
 import { Scene } from "../scene/scene.mjs";
 import { iecModel } from "../scene/iec.mjs";
+import { FORMAT as PRICE_FORMAT, listPath, readList, searchStore, setListPath, writeItem } from "./lib/price-list.mjs";
 import { buildComponent, checkComponent, componentTerminals, componentVars, BLOCK_KINDS, IO_KINDS, SIGNALS } from "../scene/component.mjs";
 import { symbolSvg } from "../scene/component-symbol.mjs";
 import { MODELS as LTI_MODELS } from "../scene/lti.mjs";
@@ -48,7 +49,7 @@ import { createLadderEditor } from "./lib/ladder-edit.mjs";
 import { PlcDebugLink, debugMapFor } from "./lib/plc-debug.mjs";
 import { LiveRunner, LiveSession } from "./lib/plc-live.mjs";
 import { abrirEspejo } from "./lib/kuka-espejo.mjs";
-import { externalBoardFor } from "./lib/placas-externas.mjs";
+import { externalBoardFor, externalControllers } from "./lib/placas-externas.mjs";
 
 // Portable (scripts/dist.mjs): la app empaquetada sin el desinstalador al
 // lado guarda sus datos (compilaciones, estado y dispositivos instalados) en
@@ -212,6 +213,9 @@ function readSketch(dir) {
     .sort((a, b) => (a === `${name}.ino` ? -1 : b === `${name}.ino` ? 1 : a.localeCompare(b)))
     .map((f) => ({ name: f, path: join(dir, f), content: readFileSync(join(dir, f), "utf8") }));
   if (!files.some((f) => f.name === `${name}.ino`)) throw new Error(`la carpeta ${dir} no contiene ${name}.ino`);
+  // Modo desarrollador: si el sketch es de una placa externa, su tarjeta y su
+  // dibujo se ven desde que se abre, no recién al compilar.
+  applyExternalBoard(externalBoardFor(dir));
   return { dir, name, files };
 }
 
@@ -926,6 +930,7 @@ ipcMain.handle("project:open", async () => {
 
 function openProject(file) {
   const { project, migratedFrom, links, missing } = loadProject(file);
+  syncController(project.scene);
   if (missing.some((m) => m.link === "sketch")) throw new Error(`el sketch vinculado no existe: ${links.sketch}`);
   if (project.program?.kind === "openplc") {
     if (!links.plcProject || missing.some((m) => m.link === "plcProject")) throw new Error(`el proyecto OpenPLC vinculado no existe: ${links.plcProject}`);
@@ -1194,14 +1199,7 @@ ipcMain.handle("sketch:build", async (_e, dir) => {
   // Modo desarrollador: placa que no es del Sim (JWSIM_PLACAS_EXTERNAS).
   const ext = externalBoardFor(dir);
   if (ext) forward("build:log", `[build] placa externa (modo desarrollador): ${ext.nombre}`);
-  // Su dibujo para Escena y 3D (si trae uno): las vistas lo recargan al cambiar.
-  if ((ext?.dibujo ?? null) !== dibujoExterno.escena || (ext?.tarjeta ?? null) !== dibujoExterno.placa || (ext?.buzzer ?? null) !== dibujoExterno.buzzer) {
-    dibujoExterno.escena = ext?.dibujo ?? null;
-    dibujoExterno.placa = ext?.tarjeta ?? null;
-    dibujoExterno.buzzer = ext?.buzzer ?? null;
-    // buzzer: GPIO que suena en la interfaz (null = el del JWPLC Basic).
-    forward("scene:boardChanged", { buzzer: dibujoExterno.buzzer });
-  }
+  applyExternalBoard(ext);
   const r = await buildInWorker(dir, outDir, ext ? { options: ext.options } : {});
   const ms = Date.now() - t0;
   if (r.ok && ms > AV_SLOW_MS && !readPref("antivirusAviso")) setTimeout(() => offerAvExclusion(true), 1500);
@@ -1331,6 +1329,7 @@ ipcMain.handle("sim:start", async (_e, { exe, stim, projectFile, rtc, scene }) =
   dwinBaseDir = projectFile ? dirname(projectFile) : null;
   if (scene?.devices?.length && !stim) {
     try {
+      syncController(scene);
       sceneObj = new Scene(scene, { registry: await registry(), baseDir: projectFile ? dirname(projectFile) : undefined });
     } catch (err) {
       return { error: `escena: ${err.message}` };
@@ -1509,10 +1508,12 @@ function updateHostLinks(scene) {
 function registry() {
   // Un dispositivo instalado roto no deja a la app sin la biblioteca incluida.
   // Un dispositivo enlazado que no carga (error en su código) se avisa y se salta.
-  registryPromise ??= registryWithInstalled({ onError: (d, err) => forward("sim:stderr", `[jwsim] dispositivo ${d.type ?? d.dir}: ${err.message}\n`) }).catch((err) => {
-    forward("sim:stderr", `[jwsim] dispositivos instalados: ${err.message}\n`);
-    return new Registry();
-  });
+  registryPromise ??= registryWithInstalled({ onError: (d, err) => forward("sim:stderr", `[jwsim] dispositivo ${d.type ?? d.dir}: ${err.message}\n`) })
+    .catch((err) => {
+      forward("sim:stderr", `[jwsim] dispositivos instalados: ${err.message}\n`);
+      return new Registry();
+    })
+;
   return registryPromise;
 }
 
@@ -1679,16 +1680,51 @@ ipcMain.handle("scene:symbols", () => {
 // Dibujo de la placa. uso "escena" (Escena y 3D) o "placa" (pestaña Placa):
 // con una placa externa que trae su propio dibujo (modo desarrollador,
 // placa.json "dibujo" y "tarjeta"), ese; si no, el JWPLC Basic.
-const dibujoExterno = { escena: null, placa: null, buzzer: null };
+let dibujoExterno = { escena: null, placa: null, buzzer: null };
+// Placa externa del sketch abierto y variante de controlador de la escena
+// (parámetro «Controlador» del jwplc-basic; placa.json "controladores").
+let placaActual = null;
+let controladorActual = null;
+// Pone el dibujo de una placa externa (o el del JWPLC Basic con null); las
+// vistas lo recargan al cambiar. Se llama al abrir el sketch y al compilar.
+function applyExternalBoard(ext) {
+  placaActual = ext;
+  const v = controladorActual ? externalControllers()[controladorActual] : null;
+  const next = { escena: v?.dibujo ?? ext?.dibujo ?? null, placa: v?.tarjeta ?? ext?.tarjeta ?? null, buzzer: ext?.buzzer ?? null };
+  if (next.escena === dibujoExterno.escena && next.placa === dibujoExterno.placa && next.buzzer === dibujoExterno.buzzer) return;
+  dibujoExterno = next;
+  // buzzer: GPIO que suena en la interfaz (null = el del JWPLC Basic).
+  forward("scene:boardChanged", { buzzer: dibujoExterno.buzzer });
+}
+// La escena cambió (abrir, editar, simular): si usa otra variante de
+// controlador, las vistas cambian de dibujo.
+function syncController(spec) {
+  const plc = (spec?.devices ?? []).find((d) => d.type === "jwsim/jwplc-basic");
+  const f = plc?.params?.frente;
+  const next = f && externalControllers()[f] ? f : null;
+  if (next === controladorActual) return;
+  controladorActual = next;
+  applyExternalBoard(placaActual);
+}
 ipcMain.handle("scene:boardSvg", (_e, uso) => {
   const propio = uso === "escena" || uso === "placa" ? dibujoExterno[uso] : null;
   if (propio && existsSync(propio)) return readFileSync(propio, "utf8");
   return readFileSync(join(import.meta.dirname, "renderer", "assets", "jwplc-basic.svg"), "utf8");
 });
 
+// Frente privado de una variante de controlador para la tapa del tablero en la
+// Planta 3D (modo desarrollador: placa.json "controladores" … "tapa"), como
+// data URL; null si no hay.
+ipcMain.handle("scene:frenteLocal", (_e, nombre) => {
+  const f = typeof nombre === "string" ? externalControllers()[nombre]?.tapa : null;
+  if (!f || !existsSync(f)) return null;
+  return `data:image/png;base64,${readFileSync(f).toString("base64")}`;
+});
+
 // Análisis de la escena sin simular (al editar): estado en t = 0, avisos del
 // cableado y fallas inmediatas (p. ej. un cortocircuito directo).
 ipcMain.handle("scene:analyze", async (_e, spec) => {
+  syncController(spec);
   try {
     return { snapshot: wireSnapshot(new Scene(spec, { registry: await registry() }).snapshot()) };
   } catch (err) {
@@ -1698,11 +1734,41 @@ ipcMain.handle("scene:analyze", async (_e, spec) => {
 
 // Esquema normalizado (IEC 60617) generado del circuito: hojas con la
 // geometría y el borne de referencia de cada tramo (scene/iec.mjs).
-ipcMain.handle("scene:iec", async (_e, { spec, title }) => {
+ipcMain.handle("scene:iec", async (_e, { spec, title, layout }) => {
   try {
-    return iecModel(new Scene(spec, { registry: await registry() }), { title });
+    const prices = readList(listPath(themeCfgFile())).items;
+    return iecModel(new Scene(spec, { registry: await registry() }), { title, layout: layout ?? null, prices, bom: true });
   } catch (err) {
     return { error: err.message, sheets: [] };
+  }
+});
+
+// Lista de precios (app/lib/price-list.mjs): ruta elegida, lectura, guardar un
+// precio y búsqueda en una tienda en línea.
+ipcMain.handle("bom:list", () => readList(listPath(themeCfgFile())));
+ipcMain.handle("bom:save", (_e, { key, entry }) => {
+  try {
+    return { items: writeItem(listPath(themeCfgFile()), key, entry) };
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+ipcMain.handle("bom:choose", async (_e, create) => {
+  const cur = listPath(themeCfgFile());
+  const r = create
+    ? await dialog.showSaveDialog(win, { title: "Nueva lista de precios", defaultPath: cur || join(app.getPath("documents"), "lista-precios.json"), filters: [{ name: "Lista de precios", extensions: ["json"] }] })
+    : await dialog.showOpenDialog(win, { title: "Elegir la lista de precios", defaultPath: cur || app.getPath("documents"), filters: [{ name: "Lista de precios", extensions: ["json"] }], properties: ["openFile"] });
+  const file = create ? r.filePath : r.filePaths?.[0];
+  if (r.canceled || !file) return null;
+  if (create && !existsSync(file)) writeFileSync(file, `${JSON.stringify({ format: PRICE_FORMAT, moneda: "PEN", igvIncluido: true, items: {} }, null, 2)}\n`);
+  setListPath(themeCfgFile(), file);
+  return readList(file);
+});
+ipcMain.handle("bom:search", async (_e, { q, store }) => {
+  try {
+    return { results: await searchStore(String(q ?? ""), store) };
+  } catch (err) {
+    return { error: err.message, results: [] };
   }
 });
 
@@ -2029,6 +2095,7 @@ ipcMain.handle("live:start", async (_e, { exe, port, scene }) => {
   let sceneObj = null;
   if (scene?.devices?.length) {
     try {
+      syncController(scene);
       sceneObj = new Scene(scene, { registry: await registry() });
     } catch (err) {
       return { ok: false, message: `escena: ${err.message}` };

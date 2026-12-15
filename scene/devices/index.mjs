@@ -21,7 +21,7 @@ import { vfdEl } from "./vfd-el.mjs";
 import { potentiometer, signalSource } from "./analog.mjs";
 import { bin, conveyor, door, feeder, tank } from "./plant.mjs";
 import { conveyorPhysics } from "./conveyor-physics.mjs";
-import { breaker, earthBar, fuse, feedthrough, motorProtector, rcd, ssr, stackLight, timerRelay } from "./panel.mjs";
+import { breaker, earthBar, fuse, feedthrough, motorProtector, rcd, ssr, stackLight, timerCyclic, timerRelay } from "./panel.mjs";
 import { energyMeter, remoteIo, tempController } from "./fieldbus.mjs";
 import { usbPc, usbRs485 } from "./comms.mjs";
 import { dwinHmi } from "./dwin.mjs";
@@ -63,6 +63,7 @@ export const builtinDevices = [
   relay,
   relay4,
   timerRelay,
+  timerCyclic,
   contactor,
   ssr,
   levelRelay,
@@ -156,5 +157,13 @@ export class Registry {
 
   list() {
     return [...this.#byType.values()].map((l) => l[0]);
+  }
+
+  /** Reemplaza una definición ya registrada (mismo tipo y versión). */
+  replace(def) {
+    const list = this.#byType.get(def.type) ?? [];
+    const i = list.findIndex((d) => d.version === def.version);
+    if (i < 0) throw new Error(`${def.type}@${def.version} no está registrado`);
+    list[i] = def;
   }
 }

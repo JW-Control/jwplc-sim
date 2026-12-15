@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **79** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **80** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -26,7 +26,7 @@ Total de tipos integrados: **79** · Grilla obligatoria: **20 px**.
 
 | Tipo | Prefijo | Tamaño | Bornes | Variantes / Enlaces | Descripción corta |
 |---|---|---|---|---|---|
-| `jwsim/power-24vdc` | `PS` | 160×360 | `+V1`, `+V2`, `-V1`, `-V2`, `DCOK1`, `DCOK2`, `L`, `N`, `PE` | var: por defecto, model=HDR-60, model=NDR-120<br>salidas: on | Fuente de riel DIN de 24 VDC (modelos MDR-60, HDR-60 o NDR-120) con protección contra cortocircuito (dispara y se rearma desde la escena)... |
+| `jwsim/power-24vdc` | `PS` | 160×360 | `+V1`, `+V2`, `-V1`, `-V2`, `DCOK1`, `DCOK2`, `L`, `N`, `PE` | var: por defecto, model=MDR-20, model=HDR-60, model=NDR-120<br>salidas: on | Fuente de riel DIN de 24 VDC (modelos MDR-60, MDR-20 de 1 A y 22,5 mm, HDR-60 o NDR-120) con protección contra cortocircuito (dispara y s... |
 | `jwsim/power-230vac` | `L` | 160×360 | `L`, `N` | salidas: on | Alimentación monofásica de 230 VAC (fase L y neutro N) con interruptor automático. |
 | `jwsim/power-3ph` | `Q` | 240×360 | `L1`, `L2`, `L3` | salidas: on | Red trifásica de 220 V entre fases, 60 Hz (L1, L2, L3), con interruptor automático tripolar. Dos fases unidas son un cortocircuito y la p... |
 | `jwsim/transformer` | `TR` | 200×260 | `H1`, `H2`, `PE`, `X1`, `X2` | salidas: on, primario, tripped, vsec, secTxt, corriente… | Transformador monofásico de mando: primario H1-H2 de 220 VAC (entre L y N, o entre dos fases de la red trifásica) y secundario X1-X2 aisl... |
@@ -71,7 +71,7 @@ Total de tipos integrados: **79** · Grilla obligatoria: **20 px**.
 |---|---|---|---|---|---|
 | `jwsim/lamp` | `H` | 160×240 | `X1`, `X2` | var: por defecto, model=AD16<br>salidas: lit | Piloto luminoso de 22 mm (X1-X2): metálico XB2 o monobloque AD16. Se enciende con su tensión nominal; con más tensión se quema. |
 | `jwsim/stack-light` | `H` | 120×360 | `COM`, `R`, `A`, `V`, `Z` | salidas: red, amber, green, buzzer | Torre de señalización LED de 3 niveles con zumbador (tipo LTA-205-3, Ø50 mm): rojo (falla), ámbar (aviso) y verde (en marcha), cada uno e... |
-| `jwsim/buzzer` | `HA` | 160×200 | `+`, `-` | salidas: sounding | Zumbador de 24 VDC polarizado (+/-). |
+| `jwsim/buzzer` | `HA` | 160×200 | `+`, `-` | salidas: sounding | Zumbador de 22 mm: 24 VDC polarizado (+/-) o 230 VAC (AD22, sin polaridad; + = fase, - = neutro). |
 
 ## Maniobra
 
@@ -80,7 +80,8 @@ Total de tipos integrados: **79** · Grilla obligatoria: **20 px**.
 | `jwsim/relay` | `K` | 120×140 | `11`, `12`, `14`, `21`, `22`, `24`, `A1`, `A2` | salidas: energized, closed | Relé enchufable con dos contactos conmutados (11-12-14 y 21-22-24), con tiempos de atraque y caída. |
 | `jwsim/relay-4` | `K` | 160×120 | `11`, `12`, `14`, `21`, `22`, `24`, `31`, `32`, `34`, `41`, `42`, `44`, `A1`, `A2` | salidas: energized, closed | Relé enchufable con cuatro contactos conmutados (11-12-14, 21-22-24, 31-32-34 y 41-42-44), con tiempos de atraque y caída. |
 | `jwsim/timer-relay` | `KT` | 120×360 | `15`, `16`, `18`, `25`, `26`, `28`, `A1`, `A2` | salidas: energized, closed, closed1, closed2, timing, progress… | Relé temporizador multifunción de riel DIN, bobina A1-A2 y dos contactos conmutados 15-16-18 y 25-26-28. Modos: retardo a la conexión (ci... |
-| `jwsim/contactor` | `KM` | 240×360 | `1`, `2`, `3`, `4`, `5`, `6`, `13`, `14`, `A1`, `A2` | var: por defecto, aux=01<br>salidas: energized, closed | Contactor de 3 polos (1-2, 3-4, 5-6) con un contacto auxiliar incorporado: 13-14 NA (aux 10) o 21-22 NC (aux 01). |
+| `jwsim/timer-cyclic` | `KT` | 120×360 | `15`, `16`, `18`, `25`, `26`, `28`, `A1`, `S`, `A2` | salidas: energized, closed, closed1, closed2, timing, phase… | Relé temporizador cíclico asimétrico de riel DIN, 1 módulo (24–240 VAC/DC, contactos 8 A): con A1-A2 alimentado repite T1 con el relé cer... |
+| `jwsim/contactor` | `KM` | 240×360 | `1`, `2`, `3`, `4`, `5`, `6`, `13`, `14`, `A1`, `A2` | var: por defecto, aux=01<br>salidas: energized, closed, manual | Contactor de 3 polos (1-2, 3-4, 5-6) con un contacto auxiliar incorporado: 13-14 NA (aux 10) o 21-22 NC (aux 01). |
 | `jwsim/ssr` | `K` | 160×240 | `1`, `2`, `3`, `4` | salidas: on, input | Relé de estado sólido Fotek SSR-40DA: entrada 3-32 VDC en 3 (+) y 4 (−), salida 24-380 VAC 40 A en 1-2, sin contactos móviles (conmuta en... |
 | `jwsim/level-relay` | `KL` | 120×360 | `11`, `12`, `14`, `A1`, `E1`, `E2`, `A2`, `E3` | salidas: energized, closed, nivel | Relé de control de nivel para líquidos conductores: alimentación A1-A2, electrodos E1 (alto), E2 (bajo) y E3 (referencia) y un conmutado ... |
 

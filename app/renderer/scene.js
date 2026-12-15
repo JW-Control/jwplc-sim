@@ -334,6 +334,14 @@
       const id = /^Q0_/.test(sig) ? `${sig}.${g.dataset.pos}` : sig;
       const x = (Number(u.getAttribute("x")) - vx) * k;
       terms[id] = [x, (Number(u.getAttribute("y")) - vy) * k];
+      // data-entrada-x: bornera de un costado (p. ej. las PT100 del Laundry):
+      // el cable entra de frente por la derecha o la izquierda del tornillo.
+      if (g.dataset.entradaX !== undefined) {
+        entries[id] = [(Number(g.dataset.entradaX) - vx) * k, terms[id][1]];
+        sides[id] = entries[id][0] > x ? "r" : "l";
+        titles[id] = g.querySelector("title")?.textContent ?? "";
+        continue;
+      }
       entries[id] = [x, (Number(g.dataset.entrada) - vy) * k];
       // El cable llega desde el lado de la entrada: arriba o abajo del tornillo
       // (abajo: relés, RS-485 y el USB-C).
@@ -471,6 +479,7 @@
       sx: x0 + sym.screws[id][0],
       sy: y0 + sym.screws[id][1],
       up: sym.sides[id] === "t",
+      side: sym.sides[id] ?? "b",
       board: !!sym.board,
       box: { x1: x0, y1: y0, x2: x0 + sym.w, y2: y0 + sym.h },
     };
@@ -756,7 +765,10 @@
   const dirOf = (p, q) => (q.x > p.x ? 0 : q.x < p.x ? 1 : q.y > p.y ? 2 : 3);
 
   // Primer punto de la grilla hacia afuera de la entrada (a 10 px o más).
-  const stubOf = (a) => ({ x: a.x, y: a.up ? Math.floor((a.y - 10) / GRID) * GRID : Math.ceil((a.y + 10) / GRID) * GRID });
+  const stubOf = (a) =>
+    a.side === "r" ? { x: Math.ceil((a.x + 10) / GRID) * GRID, y: a.y }
+    : a.side === "l" ? { x: Math.floor((a.x - 10) / GRID) * GRID, y: a.y }
+    : { x: a.x, y: a.up ? Math.floor((a.y - 10) / GRID) * GRID : Math.ceil((a.y + 10) / GRID) * GRID };
 
   function route(w, ctx) {
     if (!plainWire(w)) return null; // en un cable multipolar o como referencia
@@ -1004,12 +1016,15 @@
       if (!r) return;
       const da = offset(w.from, i);
       const db = offset(w.to, i);
+      // Varios hilos en un borne: se abren en x (entrada arriba/abajo) o en y
+      // (entrada de costado).
+      const sh = (p, e, d) => (e.side === "r" || e.side === "l" ? { x: p.x, y: p.y + d } : { x: p.x + d, y: p.y });
       const pts = [
-        { x: r.a.x + da, y: r.a.y },
-        { x: r.s1.x + da, y: r.s1.y },
+        sh(r.a, r.a, da),
+        sh(r.s1, r.a, da),
         ...r.mid,
-        { x: r.s2.x + db, y: r.s2.y },
-        { x: r.b.x + db, y: r.b.y },
+        sh(r.s2, r.b, db),
+        sh(r.b, r.b, db),
       ].filter((p, k, all) => !k || p.x !== all[k - 1].x || p.y !== all[k - 1].y);
       const d = roundedPath(pts);
       const sel = S.sel?.kind === "wire" && S.sel.id === i;
@@ -1229,6 +1244,14 @@
       }
       const wd = 6 + 5 * list.length;
       const len = 11;
+      if (p.side === "r" || p.side === "l") {
+        const w0 = S.spec.wiring[list[0]];
+        const c = S.busWires?.has(w0) ? busColor(w0) : WIRE_COLORS[wireColorName(w0)] ?? WIRE_COLORS.negro;
+        const x = p.side === "l" ? p.x - len : p.x;
+        html += `<rect class="ferrule" x="${x}" y="${p.y - wd / 2}" width="${len}" height="${wd}" rx="2" fill="${shade(c, 0.8)}"/>`;
+        html += `<rect class="ferrule-tip" x="${p.side === "l" ? p.x - 3 : p.x}" y="${p.y - wd / 2 + 1}" width="3" height="${wd - 2}" fill="#c9ced5"/>`;
+        continue;
+      }
       const y = p.up ? p.y - len : p.y;
       const w0 = S.spec.wiring[list[0]];
       const c = S.busWires?.has(w0) ? busColor(w0) : WIRE_COLORS[wireColorName(w0)] ?? WIRE_COLORS.negro;
@@ -1910,7 +1933,7 @@
   }
 
   function nextId(type) {
-    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "pushbutton-latch": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", fuse: "F", buzzer: "HA", relay: "K", "relay-4": "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", ssr: "K", breaker: "Q", rcd: "Q", "earth-bar": "XE", transformer: "TR", igniter: "EI", "kuka-kr60": "R", feedthrough: "X", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD", "dwin-hmi": "HMI" }[type.split("/")[1]] ?? "D";
+    const prefix = { "pushbutton-no": "S", "pushbutton-nc": "S", "pushbutton-latch": "S", "selector-2": "SA", "selector-3": "SA", "limit-switch": "B", "sensor-inductive": "B", "sensor-photoelectric": "B", "sensor-cylinder": "B", lamp: "H", fuse: "F", buzzer: "HA", relay: "K", "relay-4": "K", contactor: "KM", "solenoid-valve": "Y", "solenoid-valve-2": "Y", compressor: "CP", "service-unit": "FR", motor: "M", "motor-1ph": "M", "motor-3ph": "M", "motor-2v": "M", "overload-relay": "F", "vfd-el": "VF", potentiometer: "RP", "signal-source": "CAL", "power-24vdc": "PS", "power-230vac": "L", "power-3ph": "Q", "emergency-stop": "S", "pushbutton-lit": "S", "selector-key": "SA", "sensor-capacitive": "B", "stack-light": "H", "timer-relay": "KT", "timer-cyclic": "KT", ssr: "K", breaker: "Q", rcd: "Q", "earth-bar": "XE", transformer: "TR", igniter: "EI", "kuka-kr60": "R", feedthrough: "X", "motor-protector": "QM", "float-switch": "BL", "level-electrodes": "BL", "level-relay": "KL", "pressure-switch": "BP", thermostat: "BT", voltmeter: "PV", ammeter: "PA", "remote-io": "KF", "remote-io-tcp": "KF", "pc-modbus-tcp": "PC", "energy-meter": "PM", "temp-controller": "TC", tank: "T", conveyor: "C", feeder: "AL", bin: "CJ", door: "P", "pt100-rs485": "TT", "ph-rs485": "AT", "chlorine-rs485": "AT", "pressure-rs485": "PT", fermentador: "FER", "usb-rs485": "TF", "usb-pc": "XD", "dwin-hmi": "HMI" }[type.split("/")[1]] ?? "D";
     for (let n = 1; ; n++) if (!devById(`${prefix}${n}`)) return `${prefix}${n}`;
   }
 
@@ -2409,6 +2432,8 @@
       // Planta 3D armada a mano: piezas de ambiente y lugar del tablero (la
       // posición 3D de cada equipo va en su p3).
       ...(plant3dOf() ? { plant3d: plant3dOf() } : {}),
+      // Lista de materiales: precios escritos para este proyecto (plano IEC).
+      ...(S.spec.bom?.prices && Object.keys(S.spec.bom.prices).length ? { bom: { prices: S.spec.bom.prices } } : {}),
     };
   }
   function plant3dOf() {
@@ -3869,7 +3894,7 @@
     lab: () => (S.spec.plant3d?.lab ? { ...S.spec.plant3d.lab } : null),
     // Escena del proyecto (campo "scene" del .jwsim).
     load(sc, { preserveView = false } = {}) {
-      S.spec = { devices: structuredClone(sc?.devices ?? []), wiring: structuredClone(sc?.wiring ?? []), cables: structuredClone(sc?.cables ?? []), ...(sc?.plant3d ? { plant3d: structuredClone(sc.plant3d) } : {}) };
+      S.spec = { devices: structuredClone(sc?.devices ?? []), wiring: structuredClone(sc?.wiring ?? []), cables: structuredClone(sc?.cables ?? []), ...(sc?.plant3d ? { plant3d: structuredClone(sc.plant3d) } : {}), ...(sc?.bom ? { bom: structuredClone(sc.bom) } : {}) };
       normalizeCables();
       S.dirty = false;
       S.undoStack = [];
@@ -3990,6 +4015,8 @@
       return dev ? (S.defs.get(dev.type)?.actions ?? []) : [];
     },
     actionState: (id, action) => out(id).actions?.[action],
+    // Estado de un equipo en la simulación (salidas, contactos y acciones), para pruebas y la vista 3D.
+    stateOf: (id) => ({ outputs: { ...out(id).outputs }, contacts: { ...out(id).contacts }, actions: { ...out(id).actions } }),
     act: (id, action, value) => act(id, action, value),
     // Para la vista 3D: el frente del equipo (su símbolo con el estado de la
     // simulación), para mostrarlo flotando junto a la planta.
@@ -4058,6 +4085,20 @@
       pushHistory();
       S.spec.plant3d = fn(structuredClone(S.spec.plant3d ?? {})) ?? {};
       changed();
+      return true;
+    },
+    // Precio de una fila de la lista de materiales (clave de scene/bom.mjs),
+    // guardado en el proyecto; entry = null lo quita. Se puede en marcha:
+    // no cambia el circuito. Ctrl+Z deshace.
+    setBomPrice(key, entry) {
+      pushHistory();
+      const prices = { ...(S.spec.bom?.prices ?? {}) };
+      if (entry) prices[key] = entry;
+      else delete prices[key];
+      S.spec.bom = { ...(S.spec.bom ?? {}), prices };
+      S.dirty = true;
+      window.JwsimIec?.refresh?.();
+      render();
       return true;
     },
     // «Acomodo automático»: equipos y tablero vuelven a su lugar calculado
