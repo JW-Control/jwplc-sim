@@ -3079,6 +3079,18 @@ function buildImported(pc, spec) {
   model.traverse((n) => {
     const j = n.userData?.jwsim;
     if (n.isMesh) n.castShadow = n.receiveShadow = !n.material?.transparent;
+    // Mallas y láminas transparentes: sin escribir profundidad (dos mallas
+    // superpuestas no se tapan a parches) y con filtrado anisótropo para que
+    // la cuadrícula no haga moiré al verse de lejos o rasante.
+    if (n.isMesh && n.material?.transparent && !n.material.userData.jwMalla) {
+      const m = n.material;
+      m.userData.jwMalla = true;
+      m.depthWrite = false;
+      if (m.map) {
+        m.map.anisotropy = V.renderer?.capabilities.getMaxAnisotropy?.() ?? 8;
+        m.map.needsUpdate = true;
+      }
+    }
     if (!j?.rol) return;
     const linkable = j.rol === "extractor";
     const device = linkable ? (pc.enlaces?.[n.name] ?? j.motor ?? "") : "";
