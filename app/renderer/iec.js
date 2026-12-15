@@ -453,7 +453,12 @@
     s += `<rect class="iec-titleblock" x="${bx}" y="${by}" width="${bw}" height="${bh}"/>`;
     s += L(bx + 110, by, bx + 110, by + bh, "iec-thin") + L(bx + 110, by + bh / 2, bx + bw, by + bh / 2, "iec-thin") + L(bx + bw - 70, by, bx + bw - 70, by + bh, "iec-thin");
     s += T(bx + 55, by + bh / 2, "JW Control", "iec-brand") + T(bx + 55, by + bh / 2 + 16, "JWPLC Sim", "iec-tiny");
-    s += T(bx + 118, by + bh / 2 - 10, S.model.title || "Proyecto sin título", "iec-tb", "start") + T(bx + 118, by + bh - 12, sh.title, "iec-tb iec-tb-strong", "start");
+    // Si el título no cabe en su casilla (hasta la de «Hoja»), se comprime
+    // a lo ancho de la casilla en lugar de montarse sobre ella.
+    const tbW = bw - 70 - 118 - 8;
+    const fit = (txt, px) => (String(txt).length * px > tbW ? ` textLength="${tbW}" lengthAdjust="spacingAndGlyphs"` : "");
+    const pTitle = S.model.title || "Proyecto sin título";
+    s += T(bx + 118, by + bh / 2 - 10, pTitle, "iec-tb", "start", fit(pTitle, 6)) + T(bx + 118, by + bh - 12, sh.title, "iec-tb iec-tb-strong", "start", fit(sh.title, 7.5));
     s += T(bx + bw - 35, by + bh / 2 - 10, "Hoja", "iec-tiny") + T(bx + bw - 35, by + bh - 12, `${sh.n} / ${N}`, "iec-tb iec-tb-strong");
     s += T(20, by + 18, "Generado del circuito de la escena · símbolos IEC 60617 · designaciones IEC 81346", "iec-tiny", "start");
     if (S.colors !== "mono") {
