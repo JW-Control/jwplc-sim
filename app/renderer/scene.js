@@ -3986,6 +3986,8 @@
       return dev ? (S.defs.get(dev.type)?.actions ?? []) : [];
     },
     actionState: (id, action) => out(id).actions?.[action],
+    // Estado de un equipo en la simulación (salidas, contactos y acciones), para pruebas y la vista 3D.
+    stateOf: (id) => ({ outputs: { ...out(id).outputs }, contacts: { ...out(id).contacts }, actions: { ...out(id).actions } }),
     act: (id, action, value) => act(id, action, value),
     // Para la vista 3D: el frente del equipo (su símbolo con el estado de la
     // simulación), para mostrarlo flotando junto a la planta.

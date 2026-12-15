@@ -148,6 +148,8 @@ export const contactor = {
     { id: "dropOutMs", label: "Caída", type: "number", default: 10, unit: "ms" },
   ],
   terminals: ["A1", "A2", "1", "2", "3", "4", "5", "6", "13", "14", "21", "22"].map((id) => ({ id })),
+  // Empujador de prueba del frente: cierra los contactos a mano mientras se aprieta (sin bobina).
+  actions: [{ id: "push", label: "Empujador manual", kind: "momentary", mando: false }],
   electrical: (p) => ({
     loads: [{ id: "coil", a: "A1", b: "A2", rating: String(p.coil), coil: true }],
     contacts: { "1-2": ["1", "2"], "3-4": ["3", "4"], "5-6": ["5", "6"], ...(p.aux === "01" ? { "21-22": ["21", "22"] } : { "13-14": ["13", "14"] }) },
@@ -157,10 +159,11 @@ export const contactor = {
     const nc = ctx.params.aux === "01";
     return {
       update(t, inp) {
-        const on = k.step(t, inp.loads.coil.on);
+        const manual = !!inp.actions?.push;
+        const on = k.step(t, inp.loads.coil.on) || manual;
         return {
           contacts: { "1-2": on, "3-4": on, "5-6": on, ...(nc ? { "21-22": !on } : { "13-14": on }) },
-          outputs: { energized: inp.loads.coil.on, closed: on },
+          outputs: { energized: inp.loads.coil.on, closed: on, manual },
           nextEventNs: earliest(k.next),
         };
       },

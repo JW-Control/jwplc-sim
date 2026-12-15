@@ -202,6 +202,13 @@ export const timerCyclic = {
     { id: "t2", label: "Ajuste T2", type: "number", default: 1, unit: "× rango", hint: "0,1 a 1" },
     { id: "start", label: "Arranque (sin puente A1-S)", type: "enum", options: ["con pulso", "con pausa"], default: "con pulso" },
   ],
+  // Las cuatro perillas del frente se giran con la simulación en marcha (cada clic, un paso).
+  actions: [
+    { id: "r1", label: "Rango T1", kind: "select", param: "r1", options: CYCLIC_RANGES.map((_, i) => i), labels: CYCLIC_RANGES, mando: false },
+    { id: "t1", label: "Ajuste T1", kind: "select", param: "t1", options: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], mando: false },
+    { id: "r2", label: "Rango T2", kind: "select", param: "r2", options: CYCLIC_RANGES.map((_, i) => i), labels: CYCLIC_RANGES, mando: false },
+    { id: "t2", label: "Ajuste T2", kind: "select", param: "t2", options: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], mando: false },
+  ],
   terminals: [
     { id: "A1" }, { id: "S", label: "S (puente a A1: arranca con pausa)" }, { id: "A2" },
     { id: "15", label: "15 (común 1)" }, { id: "16", label: "16 (NC 1)" }, { id: "18", label: "18 (NA 1)" },
@@ -216,15 +223,21 @@ export const timerCyclic = {
   }),
   create(ctx) {
     const p = ctx.params;
-    const T1 = ms(cyclicSeconds(p.r1, p.t1) * 1000);
-    const T2 = ms(cyclicSeconds(p.r2, p.t2) * 1000);
     const pauseParam = String(p.start) === "con pausa";
     let pauseFirst = pauseParam;
-    const txt = `${cyclicText(cyclicSeconds(p.r1, p.t1))} / ${cyclicText(cyclicSeconds(p.r2, p.t2))}`;
     /** @type {bigint | null} */
     let onSince = null;
     return {
       update(t, inp) {
+        // Perillas: lo girado a mano en la simulación manda sobre lo configurado.
+        const a = inp.actions ?? {};
+        const r1 = a.r1 != null ? CYCLIC_RANGES[Number(a.r1)] : p.r1;
+        const r2 = a.r2 != null ? CYCLIC_RANGES[Number(a.r2)] : p.r2;
+        const t1 = a.t1 != null ? Number(a.t1) : p.t1;
+        const t2 = a.t2 != null ? Number(a.t2) : p.t2;
+        const T1 = ms(cyclicSeconds(r1, t1) * 1000);
+        const T2 = ms(cyclicSeconds(r2, t2) * 1000);
+        const txt = `${cyclicText(cyclicSeconds(r1, t1))} / ${cyclicText(cyclicSeconds(r2, t2))}`;
         const on = inp.loads.coil.on;
         // El puente A1-S se lee al energizar: con S alimentado arranca con la pausa.
         if (on && onSince === null) {
@@ -262,6 +275,10 @@ export const timerCyclic = {
             progress: Math.round(progress * 1000) / 1000,
             remaining: Math.round(remaining * 10) / 10,
             timeTxt: txt,
+            r1,
+            t1: Number(t1),
+            r2,
+            t2: Number(t2),
             remainTxt: on ? `${phase} ${cyclicText(remaining)}` : "",
           },
           nextEventNs: earliest(next),

@@ -27,7 +27,7 @@ const GRAVITY = 12.0; // m/s² caída al soltar el vuelo
 const DIST_MAX = 2.4; // m máximos de alejamiento con la rueda (3 pasos de ~0,8 m)
 const STEP_UP = 0.45; // desnivel máximo de un paso a otro
 const REACH = 2.6; // distancia para accionar un mando
-const ACT = { lever: "palanca", knob: "perilla", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
+const ACT = { lever: "palanca", knob: "perilla", push: "empujador manual", r1: "perilla rango T1", t1: "perilla ajuste T1", r2: "perilla rango T2", t2: "perilla ajuste T2", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
 
 export function setupCaminar({ V, host, canvas }) {
   const st = {
@@ -617,7 +617,7 @@ export function setupCaminar({ V, host, canvas }) {
     },
     /** Para pruebas: se para frente a un mando de la azotea y lo pone en la mira. Devuelve lo que queda en la mira. */
     apuntar(id, act) {
-      const model = building();
+      const model = activeTarget();
       const h = V.hits?.find((x) => x.id === id && (!act || x.act === act));
       if (!model || !h) return null;
       if (!st.active) start();
@@ -625,10 +625,11 @@ export function setupCaminar({ V, host, canvas }) {
       g.updateMatrixWorld(true);
       const p = g.worldToLocal(h.mesh.getWorldPosition(new THREE.Vector3()));
       // Probar alrededor del mando un lugar pisable a ~1,2 m desde donde se vea.
-      for (let k = 0; k < 16; k++) {
-        const a = (k / 16) * Math.PI * 2;
-        const x = p.x + Math.sin(a) * 1.1;
-        const z = p.z + Math.cos(a) * 1.1;
+      for (let k = 0; k < 48; k++) {
+        const a = ((k % 16) / 16) * Math.PI * 2;
+        const rr = [1.1, 0.8, 1.5][Math.floor(k / 16)];
+        const x = p.x + Math.sin(a) * rr;
+        const z = p.z + Math.cos(a) * rr;
         const y = groundAt(model.walk, x, z, model.walk.roofY);
         if (y === null) continue;
         Object.assign(st, { x, z, y, fly: false, vy: 0, dist: 0 });

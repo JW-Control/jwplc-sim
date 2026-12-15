@@ -1658,7 +1658,7 @@ function setupPicking(canvas) {
   tip.className = "view3d-tip";
   tip.hidden = true;
   canvas.parentElement?.appendChild(tip);
-  const ACT3D = { lever: "palanca", knob: "perilla", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
+  const ACT3D = { lever: "palanca", knob: "perilla", push: "empujador manual", r1: "perilla rango T1", t1: "perilla ajuste T1", r2: "perilla rango T2", t2: "perilla ajuste T2", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
   const showTip = (e, msg, warn = false) => {
     const r = canvas.parentElement.getBoundingClientRect();
     tip.textContent = msg;
@@ -2194,7 +2194,10 @@ function setupPicking(canvas) {
       }
       if (a.kind === "toggle") Sc.act(h.id, a.id, !cur);
       else if (a.options) {
-        const i = a.options.map(Number).indexOf(Number(cur ?? a.options[0]));
+        // Sin girar aún: parte de lo configurado en el equipo (p. ej. las perillas del temporizador).
+        const pv = cur ?? (a.param ? Sc.specForView?.()?.devices?.find((d) => d.id === h.id)?.params?.[a.param] : undefined);
+        const li = a.labels && pv != null ? a.labels.map(String).indexOf(String(pv)) : -1;
+        const i = li >= 0 && typeof pv === "string" ? li : a.options.map(Number).indexOf(Number(pv ?? a.options[0]));
         Sc.act(h.id, a.id, Number(a.options[(i + 1) % a.options.length]));
       }
       const up = () => {
@@ -3922,6 +3925,8 @@ function dinContactor(overload, coilTxt = "24VDC") {
   coil.position.set(0, -0.018, 0.1005);
   g.add(body, face, win, sign.plane, slider, coil);
   const ind = { win, sign, slider, z0: 0.086, on: null };
+  // Empujador de prueba: el frente blanco y el portacontactos se aprietan con clic.
+  const keys = [[face, "push"], [slider, "push"]];
   const xs = [-0.032, 0, 0.032];
   screwRow(g, xs, 0.062, 0.081);
   screwRow(g, xs, -0.062, 0.081);
@@ -3942,7 +3947,7 @@ function dinContactor(overload, coilTxt = "24VDC") {
     h = 0.25;
   }
   // Con térmico, el contactor sigue sobre el riel y el térmico cuelga debajo.
-  return { group: g, w, h, top: xs, bottom: xs, up: 0.075, down: overload ? 0.175 : 0.075, ind };
+  return { group: g, w, h, top: xs, bottom: xs, up: 0.075, down: overload ? 0.175 : 0.075, ind, keys };
 }
 function dinPsu() {
   const g = new THREE.Group();
@@ -4452,8 +4457,16 @@ function dinTimerCyclic(p = {}) {
   const ledR = statusLed(0.0016, 0xff3b30);
   ledR.position.set(0.0055, 0.012, 0.0695);
   g.add(ledU, ledR);
-  const knob = (y, frac) => {
+  const pivots = {};
+  const keys = [];
+  // Zona de clic de cada perilla (más grande que la perilla, invisible).
+  const hitM = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const knob = (y, frac, id) => {
     const k = cyl(0.0034, 0.004, mat(0xf28a1e), 16);
+    const zone = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.0105, 0.01), hitM);
+    zone.position.set(-0.001, y, 0.072);
+    g.add(zone);
+    keys.push([zone, id]);
     k.rotation.x = Math.PI / 2;
     k.position.set(-0.002, y, 0.07);
     const pivot = new THREE.Group();
@@ -4462,14 +4475,16 @@ function dinTimerCyclic(p = {}) {
     mark.position.set(0, 0.0015, 0);
     pivot.add(mark);
     pivot.rotation.z = -(-135 + 270 * Math.max(0, Math.min(1, frac))) * (Math.PI / 180);
+    pivots[id] = pivot;
     g.add(k, pivot);
   };
   const rf = (r) => Math.max(0, CYC_RANGES.indexOf(String(r))) / (CYC_RANGES.length - 1);
   const af = (v) => (Math.max(0.1, Math.min(1, Number(v) || 0.1)) - 0.1) / 0.9;
-  knob(0.016, rf(p.r1 ?? "10 min"));
-  knob(0.005, af(p.t1 ?? 0.5));
-  knob(-0.006, rf(p.r2 ?? "1 h"));
-  knob(-0.017, af(p.t2 ?? 1));
+  knob(0.016, rf(p.r1 ?? "10 min"), "r1");
+  knob(0.005, af(p.t1 ?? 0.5), "t1");
+  knob(-0.006, rf(p.r2 ?? "1 h"), "r2");
+  knob(-0.017, af(p.t2 ?? 1), "t2");
+  const turn = (id, frac) => (pivots[id].rotation.z = -(-135 + 270 * Math.max(0, Math.min(1, frac))) * (Math.PI / 180));
   const xs = [-0.0055, 0, 0.0055];
   screwRow(g, xs, 0.039, 0.065, 0.0018);
   // Dos filas abajo: la de 28 25 26 un escalón más adentro que la de 18 15 16.
@@ -4481,10 +4496,16 @@ function dinTimerCyclic(p = {}) {
     h,
     top: xs,
     bottom: xs,
-    live: [ledU, ledR],
+    live: [ledU, ledR, ...Object.values(pivots), ...keys.map(([m]) => m)],
+    keys,
     update(o) {
       setLed(ledU, !!o.energized);
       setLed(ledR, !!o.closed);
+      // Perillas giradas a mano en la simulación.
+      if (o.r1 != null) turn("r1", rf(o.r1));
+      if (o.t1 != null) turn("t1", af(o.t1));
+      if (o.r2 != null) turn("r2", rf(o.r2));
+      if (o.t2 != null) turn("t2", af(o.t2));
     },
   };
 }
@@ -5631,11 +5652,13 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if (t === "contactor") {
       const m = dinContactor(mounted.has(d.id), String(d.params?.coil ?? "24VDC"));
       contactors.push({ id: d.id, ...m.ind });
+      keysOf(m, d.id);
       return m;
     }
     if (t === "timer-cyclic") {
       const m = dinTimerCyclic(d.params ?? {});
       mods.push({ id: d.id, update: m.update, live: m.live });
+      keysOf(m, d.id);
       return m;
     }
     return dinRelay();
@@ -5932,8 +5955,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     g.userData.ductsY = ducts;
     for (const r of rows) {
       if (r.items.every((a) => a.strip)) continue; // su riel lo pone la bornera
-      const x1 = Math.min(...r.items.map((a) => a.cx - a.m.w / 2)) - 0.03;
-      const x2 = Math.max(...r.items.map((a) => a.cx + a.m.w / 2)) + 0.03;
+      // El riel se corta dentro de la placa (y a la derecha de la canaleta vertical del gabinete mural).
+      const x1 = Math.max(Math.min(...r.items.map((a) => a.cx - a.m.w / 2)) - 0.03, COMPACT ? hx1 + 0.003 : PLATE.left + 0.01);
+      const x2 = Math.min(Math.max(...r.items.map((a) => a.cx + a.m.w / 2)) + 0.03, PLATE.left + PLATE.w - 0.01);
       railRuns.push({ x1, x2, y: r.y });
       const rail = box(x2 - x1, 0.035, 0.008, railM);
       rail.position.set((x1 + x2) / 2, r.y, zf + 0.004);
@@ -6171,6 +6195,45 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       dg.add(tag);
     }
   });
+  // Gabinete mural: el porta-planos va en la franja libre más baja de la cara
+  // interior, sin pisar los cuerpos de los mandos (medidos de su geometría).
+  if (COMPACT && !bench) {
+    hinge.updateMatrixWorld(true);
+    const inv = hinge.matrixWorld.clone().invert();
+    // Solo lo que queda detrás de la hoja (cuerpos y contactos), no los rótulos del frente.
+    const boxes = doorGroups
+      .map((dg) => {
+        const b = new THREE.Box3();
+        dg.traverse((o) => {
+          if (!o.isMesh) return;
+          const mb = new THREE.Box3().setFromObject(o).applyMatrix4(inv);
+          if (mb.min.z < -0.012) b.union(mb);
+        });
+        return { id: dg.userData.doorDev, b };
+      })
+      .filter((o) => !o.b.isEmpty());
+    // Para revisar que, con la puerta cerrada, los mandos no choquen con la placa.
+    g.userData.doorBoxes = boxes.map(({ id, b }) => ({ id, x1: b.min.x, x2: b.max.x, y1: b.min.y, y2: b.max.y, depth: -b.min.z }));
+    const busy = boxes.map(({ b }) => [b.min.y - 0.012, b.max.y + 0.012]);
+    const free = (y1, y2) => y1 >= 0.03 && y2 <= H - 0.03 && busy.every(([b1, b2]) => y2 <= b1 || y1 >= b2);
+    const sx = Math.min(1, (W - 0.12) / (W * 0.52));
+    let spot = null;
+    for (const k of [0.5, 0.42, 0.35, 0.3, 0.25]) {
+      for (let yc = 0.03 + 0.1 * k; !spot && yc + 0.2275 * k <= H - 0.03; yc += 0.005) if (free(yc - 0.1 * k, yc + 0.2275 * k)) spot = { yc, k };
+      if (spot) break;
+    }
+    if (spot) {
+      const { yc, k } = spot;
+      pocket.scale.set(sx, k, 1);
+      pocket.position.y = yc;
+      for (const d of folioDocs) {
+        d.y0 = yc + (d.y0 - 0.24) * k;
+        d.dy *= k;
+        d.mesh.scale.set(sx, k, 1);
+        d.mesh.position.set(W / 2 + (d.mesh.position.x - W / 2) * sx, d.y0, d.mesh.position.z);
+      }
+    } else g.userData.overflow = [...(g.userData.overflow ?? []), "el porta-planos no tiene una franja libre en la puerta"];
+  }
   const brand = COMPACT ? plate(0.12, 0.025, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" }) : plate(0.24, 0.05, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" });
   brand.position.set(W / 2, H - (COMPACT ? 0.03 : 0.08), 0.012);
   if (!bench) hinge.add(brand);
@@ -6472,7 +6535,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       return wireM.get(hex);
     };
     const R = 0.0032;
-    const zIn = zf + 0.045; // los cables entran a la canaleta por su ranura
+    const zIn = zf + Math.min(0.045, DS * 0.6); // los cables entran a la canaleta por su ranura
     // Bornes donde se apoyan las puntas del multímetro (modo Diagnóstico).
     const mark = (end, parent, x, y, z) => {
       if (!termPts.has(end)) termPts.set(end, { parent, pos: [x, y, z] });
@@ -6488,7 +6551,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const m = a.m;
       if (m.terms?.[tid]) {
         const [lx, ly, lz, up] = m.terms[tid];
-        return { x: a.cx + lx, y: a.y + ly, z: zf + lz, toY: up ? a.upY - 0.03 : a.downY + 0.03 };
+        return { x: a.cx + lx, y: a.y + ly, z: zf + lz, toY: up ? a.upY - DS / 2 + 0.008 : a.downY + DS / 2 - 0.008 };
       }
       const t = API?.terminalOf?.(end);
       if (!t) return null;
@@ -6496,7 +6559,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // Térmico acoplado: sus bornes de entrada van por dentro del contactor.
       if (guest && t.side === "t") return { hidden: true };
       const up = guest ? false : t.side === "t";
-      return { x, y: up ? a.y + (m.up ?? m.h / 2) : a.y - (m.down ?? m.h / 2), z: zf + 0.075, toY: up ? a.upY - 0.03 : a.downY + 0.03 };
+      return { x, y: up ? a.y + (m.up ?? m.h / 2) : a.y - (m.down ?? m.h / 2), z: zf + 0.075, toY: up ? a.upY - DS / 2 + 0.008 : a.downY + DS / 2 - 0.008 };
     };
     const stub = (p, hex) => {
       const k = nth(`${p.x.toFixed(3)},${p.y.toFixed(3)}`);
@@ -6641,16 +6704,18 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const hex = tb.hexes[0];
       // La borna de salida lleva el borne del equipo de campo que alimenta.
       mark(tb.end, g, x, tbY + 0.02, zf + 0.064);
-      g.add(run([[x, tbY + 0.022, zf + 0.05], [x, yTbDuct - DS / 2, zIn]], R, wm(hex)));
+      g.add(run([[x, tbY + 0.022, zf + 0.05], [x, yTbDuct - DS / 2 + 0.008, zIn]], R, wm(hex)));
       g.add(run([[x, tbY - 0.022, zf + 0.05], [x, y0 + 0.012, zf + 0.05]], R * 1.3, wm(hex)));
     });
     const endStop = box(0.006, COMPACT ? 0.05 : 0.08, 0.065, mat(0x2b2f35));
     endStop.position.set(tbX0 - pitch, tbY, zf + 0.032);
     const endStop2 = endStop.clone();
     endStop2.position.x = tbX0 + tbs.length * pitch;
-    const tbRail = box(Math.max(0.05, tbs.length * pitch + 0.04), 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
-    tbRail.position.set(tbX0 + (tbs.length * pitch) / 2 - pitch / 2, tbY, zf + 0.004);
-    if (COMPACT && tbs.length) railRuns.push({ x1: tbX0 - pitch - 0.01, x2: tbX0 + tbs.length * pitch + 0.01, y: tbY, terms: tbs.length });
+    const tr1 = COMPACT ? Math.max(hx1 + 0.003, tbX0 - pitch - 0.02) : tbX0 - pitch / 2 - 0.02;
+    const tr2 = COMPACT ? Math.min(PLATE.left + PLATE.w - 0.01, tbX0 + tbs.length * pitch + 0.02) : tbX0 + tbs.length * pitch - pitch / 2 + 0.02;
+    const tbRail = box(Math.max(0.05, tr2 - tr1), 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
+    tbRail.position.set((tr1 + tr2) / 2, tbY, zf + 0.004);
+    if (COMPACT && tbs.length) railRuns.push({ x1: tr1, x2: tr2, y: tbY, terms: tbs.length });
     if (tbs.length || !bench) g.add(endStop, endStop2, tbRail);
     // Mazo de la puerta: manguera en espiral desde el borde de la bisagra
     // hasta la canaleta vertical.
@@ -6864,6 +6929,17 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const dr = [...doorAt].map(([id, c]) => ({ id, x1: c.cx - (c.w ?? 0.04) / 2, x2: c.cx + (c.w ?? 0.04) / 2, y1: c.cy - (c.h ?? 0.04) / 2, y2: c.cy + (c.h ?? 0.04) / 2 }));
     for (const r of dr) if (r.x1 < 0.02 || r.x2 > W - 0.02 || r.y1 < 0.02 || r.y2 > H - 0.02) overflow.push(`${r.id} sale de la puerta`);
     for (let i = 0; i < dr.length; i++) for (let j = i + 1; j < dr.length; j++) if (hit(dr[i], dr[j])) overflow.push(`${dr[i].id} y ${dr[j].id} se pisan en la puerta`);
+    // Puerta cerrada: fondo de cada mando contra el frente de lo que tiene detrás en la placa.
+    for (const db of g.userData.doorBoxes ?? []) {
+      const r = { x1: db.x1 - W / 2, x2: db.x2 - W / 2, y1: db.y1 + y0, y2: db.y2 + y0 };
+      const back = D / 2 - db.depth; // z del fondo del mando
+      for (const [id, a] of at) {
+        if (a.strip) continue;
+        const pr = { x1: a.cx - a.m.w / 2, x2: a.cx + a.m.w / 2, y1: a.y - a.m.h / 2, y2: a.y + a.m.h / 2 };
+        if (hit(r, pr) && back < zf + 0.085 + 0.005) overflow.push(`${db.id} choca con ${id} al cerrar la puerta`);
+      }
+      if (ductRects.some((d) => hit(r, d)) && back < zf + DS + 0.015) overflow.push(`${db.id} choca con una canaleta al cerrar la puerta`);
+    }
   }
   g.userData.layout = {
     W,
@@ -8380,6 +8456,13 @@ window.Jwsim3D = {
     return [...V.objects.values()].flatMap((o) => o.model.pumps ?? []).map((pm) => (pm.rotor.getWorldPosition(v), [v.x, v.y, v.z]));
   },
   /** Para pruebas: posición del tablero en la escena (centro de su base). */
+  /** Para pruebas: pasa un punto del tablero (m, sistema del gabinete) al mundo. */
+  panelToWorld(x, y, z) {
+    const g = V.panel?.group;
+    if (!g) return null;
+    g.updateMatrixWorld(true);
+    return g.localToWorld(new THREE.Vector3(x, y, z)).toArray();
+  },
   panelAt() {
     const g = V.panel?.group;
     if (!g) return null;
