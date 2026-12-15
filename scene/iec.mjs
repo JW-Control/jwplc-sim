@@ -117,7 +117,7 @@ function actuatorOf(type, cid) {
 /** Clase de carga (dibujo). */
 function loadKind(type, l) {
   if (/jwplc-basic|remote-io/.test(type)) return l.id === "power" || l.id === "supply" ? "plcpower" : "plcin";
-  if (l.id === "supply" || l.id === "input" && /vfd/.test(type)) return "supply";
+  if (l.id === "supply" || l.id === "input" && /vfd/.test(type) || /^jwsim\/power-\d+vdc$/.test(type)) return "supply";
   if (/lamp|stack-light|pushbutton-lit/.test(type)) return "lamp";
   if (/buzzer/.test(type)) return "buzzer";
   if (/^jwsim\/motor/.test(type) || /winding|main|aux|bomba/.test(l.id)) return "motor1";
@@ -227,6 +227,23 @@ export function iecModel(scene, opts = {}) {
     two.push(...feeders);
   }
 
+  // ---------- Alimentación: protección general de 2 polos (L y N) a la
+  // salida de la fuente (termomagnético, diferencial) en hoja propia, con
+  // sus dos polos: la fase y el neutro pasan por ellos. Las demás hojas de
+  // esa fuente empiezan después (barras L y N de distribución).
+  for (const src of two.filter((x) => x.kind !== "DC")) {
+    const head = headOf(src, adj, net);
+    if (!head.length) continue;
+    sheets.push(supplySheet(src, head, rep, spec));
+    const last = head[head.length - 1];
+    src.pos = `${last.dev}.${last.l.bot}`;
+    src.neg = `${last.dev}.${last.n.bot}`;
+    // Los caminos del mando ya no recorren los polos de la cabecera (fase y
+    // neutro): misma profundidad útil que antes de separarla.
+    src.depth = MAX_DEPTH - 2 * head.length;
+    src.via = head.map((h) => desig(h.dev)).join(" ");
+  }
+
   // ---------- Potencia monofásica: motores de 230 VAC con guardamotor
   for (const src of two.filter((x) => x.kind !== "DC")) {
     // Un guardamotor ya dibujado (hoja trifásica u otra fuente) no se repite.
@@ -252,7 +269,7 @@ export function iecModel(scene, opts = {}) {
         if (path.some((s) => s.e.kind === "load")) paths.push([...path]);
         return;
       }
-      if (path.length >= MAX_DEPTH || (otherRails.has(n) && path.length)) return;
+      if (path.length >= (src.depth ?? MAX_DEPTH) || (otherRails.has(n) && path.length)) return;
       for (const e of adj.get(n) ?? []) {
         if (used.has(e.key) || usedPower.has(e.key)) continue;
         const fwd = net(e.ta) === n;
@@ -326,6 +343,12 @@ export function iecModel(scene, opts = {}) {
     s.n = i + 1;
     s.id = `h${i + 1}`;
   });
+  for (const s of sheets) {
+    if (!s.supply) continue;
+    const to = sheets.filter((x) => x !== s && x.src === s.src && !x.supply).map((x) => x.n);
+    const out = s.bus?.find((b) => b.out);
+    if (out && to.length) out.note = `a hoja${to.length > 1 ? "s" : ""} ${to.join(", ")}`;
+  }
   // Lista de E/S y bornes (hoja final) y formato: todas las hojas del mismo
   // tamaño A4 apaisado con la misma rejilla (columnas 1–10, filas A–F).
   const io = ioRows(sheets, devs, spec);
@@ -810,6 +833,7 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
     });
     const tx = funcText(spec, e.dev);
     if (tx) el.text = tx;
+    if (/timer/.test(e.type)) el.mode = String(spec.devices?.find((d) => d.id === e.dev)?.params?.mode ?? "");
     if (e.kind === "contact") {
       el.nc = e.nc;
       el.act = e.act;
@@ -929,11 +953,107 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
     colW: COLW,
     x0: X0,
     rails: {
-      top: { y: RAIL_TOP, label: dc ? `+${src.volts} V` : "L", rep: posRep, desig: `${desig(src.dev.id)} ${vt}` },
+      top: { y: RAIL_TOP, label: dc ? `+${src.volts} V` : "L", rep: posRep, desig: `${desig(src.dev.id)} ${vt}${src.via ? ` (por ${src.via})` : ""}` },
       bot: { y: railBot, label: dc ? "0 V" : "N", rep: negRep },
     },
     elems,
     blocks: [],
+    wires,
+    dots,
+    notes: [],
+  });
+}
+
+/**
+ * Protección general a la salida de una fuente de 2 polos: equipos en serie
+ * (termomagnético, diferencial) con un polo en la fase y otro en el neutro,
+ * sin nada más colgado entre uno y otro. Devuelve sus polos en orden.
+ */
+function headOf(src, adj, net) {
+  const head = [];
+  const used = new Set();
+  let p = net(src.pos);
+  let n = net(src.neg);
+  for (let k = 0; k < 6; k++) {
+    const ep = (adj.get(p) ?? []).filter((e) => !used.has(e.key));
+    const en = (adj.get(n) ?? []).filter((e) => !used.has(e.key));
+    if (ep.length !== 1 || en.length !== 1) break;
+    const [a, b] = [ep[0], en[0]];
+    if (a.kind !== "contact" || b.kind !== "contact" || a.dev !== b.dev || !/\/(breaker|rcd)$/.test(a.type)) break;
+    const side = (e, at) => (net(e.ta) === at ? { cid: e.cid, top: e.a, bot: e.b } : { cid: e.cid, top: e.b, bot: e.a });
+    const l = side(a, p);
+    const nn = side(b, n);
+    head.push({ dev: a.dev, type: a.type, l, n: nn });
+    used.add(a.key).add(b.key);
+    p = net(`${a.dev}.${l.bot}`);
+    n = net(`${b.dev}.${nn.bot}`);
+  }
+  return head;
+}
+
+/**
+ * Hoja de alimentación: barras L y N de la fuente, la protección general con
+ * sus dos polos uno al lado del otro (la fase y el neutro la atraviesan) y
+ * las barras de distribución que siguen en las hojas de potencia y mando.
+ */
+function supplySheet(src, head, rep, spec) {
+  const PH = 26;
+  const BH = 64;
+  const TRACK = 16;
+  const X = X0 + 20;
+  const xL = X + 70;
+  const xN = xL + PH;
+  const yBus = 70;
+  const yB = (i) => yBus + TRACK + 40 + i * (BH + 34);
+  /** @type {Block[]} */
+  const blocks = [];
+  /** @type {Wire[]} */
+  const wires = [];
+  /** @type {Dot[]} */
+  const dots = [];
+  let prevL = [yBus, rep(src.pos)];
+  let prevN = [yBus + TRACK, rep(src.neg)];
+  dots.push({ x: xL, y: yBus, rep: prevL[1] }, { x: xN, y: yBus + TRACK, rep: prevN[1] });
+  head.forEach((h, i) => {
+    const y = yB(i);
+    const pole = (x, q) => ({ x, cid: q.cid, top: rep(`${h.dev}.${q.top}`), bot: rep(`${h.dev}.${q.bot}`), tTop: q.top, tBot: q.bot });
+    const blk = /** @type {Block} */ ({ kind: /rcd/.test(h.type) ? "rcd2" : "breaker3", dev: h.dev, type: h.type, label: desig(h.dev), x: xL, y, w: PH, h: BH, poles: [pole(xL, h.l), pole(xN, h.n)] });
+    const tx = funcText(spec, h.dev);
+    if (tx) blk.text = tx;
+    blocks.push(blk);
+    wires.push({ pts: [[xL, prevL[0]], [xL, y]], rep: prevL[1] }, { pts: [[xN, prevN[0]], [xN, y]], rep: prevN[1] });
+    prevL = [y + BH, rep(`${h.dev}.${h.l.bot}`)];
+    prevN = [y + BH, rep(`${h.dev}.${h.n.bot}`)];
+  });
+  const yOut = yB(head.length) - 4;
+  const w = 760;
+  const x2 = w - 60;
+  wires.push({ pts: [[xL, prevL[0]], [xL, yOut]], rep: prevL[1] }, { pts: [[xN, prevN[0]], [xN, yOut + TRACK]], rep: prevN[1] });
+  dots.push({ x: xL, y: yOut, rep: prevL[1] }, { x: xN, y: yOut + TRACK, rep: prevN[1] });
+  const xIn = xN + 50;
+  const bus = [
+    { y: yBus, label: "L", rep: rep(src.pos), x1: X - 20, x2: xIn, desig: `${desig(src.dev.id)} 1~ ${src.volts} V` },
+    { y: yBus + TRACK, label: "N", rep: rep(src.neg), x1: X - 20, x2: xIn },
+    { y: yOut, label: "L", rep: prevL[1], x1: xL, x2, out: true },
+    { y: yOut + TRACK, label: "N", rep: prevN[1], x1: xN, x2, out: true },
+  ];
+  for (const b of bus) wires.push({ pts: [[b.x1, b.y], [b.x2, b.y]], rep: b.rep });
+  return /** @type {Sheet} */ ({
+    n: 0,
+    id: "",
+    kind: "power",
+    supply: true,
+    title: `Alimentación ${src.volts} VAC`,
+    src: src.id,
+    srcKind: "AC1",
+    w,
+    h: yOut + TRACK + 140,
+    cols: 4,
+    colW: COLW,
+    x0: X - 20,
+    bus,
+    elems: [],
+    blocks,
     wires,
     dots,
     notes: [],
@@ -1085,7 +1205,7 @@ function motor1Sheet(src, devs, wires0, rep, spec, drawn) {
         const y = yLv(k);
         wires.push({ pts: [[x, yPrev], [x, y]], rep: repPrev });
         blocks.push(/** @type {Block} */ ({
-          kind: /breaker|rcd/.test(h.d.def.type) ? "breaker3" : "poles3",
+          kind: /rcd/.test(h.d.def.type) ? "rcd2" : /breaker/.test(h.d.def.type) ? "breaker3" : "poles3",
           dev: h.d.id,
           type: h.d.def.type,
           label: desig(h.d.id),
@@ -1229,7 +1349,7 @@ function powerSheet(src, devs, net, rep, isWired, spec, feeders = null) {
     row.forEach((b, i) => {
       b.poles.sort((p, q) => natural(p.tTop, q.tTop));
       const bx = X + 40 + i * BW;
-      const kind = b.motor ? "motor3" : /motor-protector/.test(b.dev.def.type) ? "qm3" : /overload/.test(b.dev.def.type) ? "thermal3" : /breaker|rcd/.test(b.dev.def.type) ? "breaker3" : /vfd/.test(b.dev.def.type) ? "vfd" : "poles3";
+      const kind = b.motor ? "motor3" : /motor-protector/.test(b.dev.def.type) ? "qm3" : /overload/.test(b.dev.def.type) ? "thermal3" : /rcd/.test(b.dev.def.type) ? "rcd2" : /breaker/.test(b.dev.def.type) ? "breaker3" : /vfd/.test(b.dev.def.type) ? "vfd" : "poles3";
       const blk = /** @type {Block} */ ({
         kind,
         dev: b.dev.id,

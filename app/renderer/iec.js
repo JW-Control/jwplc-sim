@@ -93,6 +93,23 @@
     return s;
   }
 
+  // Polo de interruptor termomagnético como en QElectroTech (disjonct-m):
+  // borne, × del interruptor con su tope, cuchilla en reposo, disparo
+  // térmico (escalón) y magnético (semicírculo), en la rejilla de 50 de
+  // alto del elemento (de -30 a 20) entre y0 y y1.
+  function mcbPole(x, y0, y1, onTop, onBot) {
+    const k = (y1 - y0) / 50;
+    const kx = Math.max(1.4 * k, 1.2);
+    const Y = (v) => y0 + (v + 30) * k;
+    const t = onTop ? "on" : "";
+    const b = onBot ? "on" : "";
+    let s = L(x, y0, x, Y(-20), t);
+    s += L(x - 2 * kx, Y(-26), x + 2 * kx, Y(-22)) + L(x - 2 * kx, Y(-22), x + 2 * kx, Y(-26)) + L(x - 2 * kx, Y(-20), x + 2 * kx, Y(-20));
+    s += L(x - 5 * kx, Y(-20), x, Y(0), `iec-blade ${b}`);
+    s += `<path class="iec-l iec-nofill ${b}" d="M${x} ${Y(0)}V${Y(3)}h${5 * kx}V${Y(8)}h${-5 * kx}V${Y(10.5)}a${4 * kx} ${2.5 * k} 0 0 1 0 ${5 * k}V${y1}"/>`;
+    return { s, yMech: Y(-10), xMech: x - 2.5 * kx };
+  }
+
   function contact(e, on) {
     const { x, y } = e;
     const c = closed(e);
@@ -103,6 +120,8 @@
       const s = L(x, y - SYM, x, y - 4, on ? "on" : "") + L(x, y + 4, x, y + SYM, on ? "on" : "") + `<circle class="iec-l iec-body" cx="${x}" cy="${y}" r="4"/>`;
       return { s, cls };
     }
+    // Termomagnético de 1 polo en el mando: su símbolo completo, sin varilla.
+    if (e.act === "breaker" && /breaker/.test(e.type ?? "")) return { s: mcbPole(x, y - SYM, y + SYM, on, c && on).s, cls };
     let s = L(x, y - SYM, x, y - 10, on ? "on" : "") + L(x, y + 10, x, y + SYM, c && on ? "on" : "");
     // Como en QElectroTech (IEC 60617): el contacto se dibuja siempre en
     // reposo, con la lengüeta inclinada fija (NA a la izquierda del borne;
@@ -111,9 +130,22 @@
     if (e.nc) s += L(x, y - 9, x + 8, y - 9);
     s += L(x, y + 10, e.nc ? x + 7 : x - 7, y - 10, `iec-blade ${c && on ? "on" : ""}`);
     // Polo principal de contactor: semicírculo en el contacto fijo.
-    if (e.act === "breaker") s += L(x - 3, y - 13, x + 3, y - 7) + L(x - 3, y - 7, x + 3, y - 13);
     if (!e.nc && /contactor/.test(e.type ?? "") && /^[135]-[246]$/.test(e.cid)) s += `<path class="iec-l iec-nofill" d="M${x} ${y - 15}a3.5 3.5 0 0 0 0 7"/>`;
-    s += actuator(e.act, x, y);
+    // Contactos de temporizador (QElectroTech con_simple_tmp_t / _tmp_r):
+    // doble varilla con el semicírculo del retardo, abierto hacia afuera a
+    // la conexión y hacia el contacto a la desconexión. En intermitente o
+    // impulso el contacto es uno común del relé (la función va en la bobina).
+    if (e.act === "timer") {
+      const xb = e.nc ? x + 3.5 : x - 3.5;
+      const dir = e.nc ? 1 : -1;
+      if (/desconexi/.test(e.mode ?? "")) {
+        s += L(xb, y - 1.5, xb + dir * 10, y - 1.5) + L(xb, y + 1.5, xb + dir * 10, y + 1.5);
+        s += `<path class="iec-l iec-nofill" d="M${xb + dir * 15} ${y - 5}a5 5 0 0 ${dir < 0 ? 1 : 0} 0 10"/>`;
+      } else if (/conexi/.test(e.mode ?? "")) {
+        s += L(xb, y - 1.5, xb + dir * 12, y - 1.5) + L(xb, y + 1.5, xb + dir * 12, y + 1.5);
+        s += `<path class="iec-l iec-nofill" d="M${xb + dir * 8} ${y - 5}a5 5 0 0 ${dir < 0 ? 0 : 1} 0 10"/>`;
+      }
+    } else if (e.act !== "breaker") s += actuator(e.act, x, y);
     if (e.act === "plc") s += `<rect class="iec-l iec-nofill iec-plcbox" x="${x - 16}" y="${y - SYM - 2}" width="32" height="${2 * SYM + 4}" rx="2"/>`;
     return { s, cls };
   }
@@ -126,14 +158,29 @@
       case "coiltimer":
       case "valve":
         s += `<rect class="iec-l iec-body" x="${x - 15}" y="${y - 10}" width="30" height="20"/>`;
-        if (e.kind === "coiltimer") s += `<rect class="iec-l iec-fill" x="${x - 15}" y="${y - 10}" width="7" height="20"/>`;
+        if (e.kind === "coiltimer") {
+          // QElectroTech: a la conexión, casilla con aspa a la derecha; a la
+          // desconexión, casilla llena; intermitente, casilla con onda
+          // cuadrada a la izquierda (relais_clignoteur).
+          if (/desconexi/.test(e.mode ?? "")) s += `<rect class="iec-l iec-fill" x="${x + 10}" y="${y - 10}" width="5" height="20"/>`;
+          else if (/conexi/.test(e.mode ?? "")) s += `<rect class="iec-l iec-nofill" x="${x + 10}" y="${y - 10}" width="5" height="20"/>` + L(x + 10, y - 10, x + 15, y + 10) + L(x + 10, y + 10, x + 15, y - 10);
+          else if (/intermit/.test(e.mode ?? "")) s += `<rect class="iec-l iec-nofill" x="${x + 15}" y="${y - 10}" width="7" height="20"/><path class="iec-l iec-nofill" d="M${x + 17} ${y + 5}V${y + 2}h3V${y - 2}h-3V${y - 5}"/>`;
+          else s += `<rect class="iec-l iec-fill" x="${x - 15}" y="${y - 10}" width="7" height="20"/>`;
+        }
         if (e.kind === "valve") s += L(x - 15, y + 10, x + 15, y - 10);
         break;
       case "lamp":
         s += `<circle class="iec-l iec-body" cx="${x}" cy="${y}" r="10"/>` + L(x - 7, y - 7, x + 7, y + 7) + L(x - 7, y + 7, x + 7, y - 7);
         break;
       case "buzzer":
-        s += `<path class="iec-l iec-body" d="M${x - 12} ${y - 4}a12 12 0 0 1 24 0z"/>` + L(x - 12, y - 4, x - 12, y + 10) + L(x + 12, y - 4, x + 12, y + 10) + L(x - 12, y + 10, x + 12, y + 10);
+        // QElectroTech (buzzer): el circuito entra por dos varillas a un
+        // semicírculo cerrado por su diámetro, a la derecha del conductor.
+        s = L(x, y - SYM, x, y - 5) + L(x, y + 5, x, y + SYM) + L(x, y - 5, x + 21, y - 5) + L(x, y + 5, x + 21, y + 5);
+        s += `<path class="iec-l iec-body" d="M${x + 30} ${y - 10}a10 10 0 0 0 0 20z"/>`;
+        break;
+      case "supply":
+        // Fuente AC/DC (QElectroTech): rectángulo con su diagonal, ~ y =.
+        s += `<rect class="iec-l iec-body" x="${x - 15}" y="${y - 10}" width="30" height="20"/>` + L(x + 15, y - 10, x - 15, y + 10) + T(x - 8, y - 1, "~", "iec-tiny") + T(x + 8, y + 8, "=", "iec-tiny");
         break;
       case "motor1":
         s += `<circle class="iec-l iec-body" cx="${x}" cy="${y}" r="13"/>` + T(x, y - 1, "M", "iec-sym-t") + T(x, y + 9, "1~", "iec-tiny");
@@ -288,18 +335,40 @@
           // contacto fijo (semicírculo de contactor o × de interruptor) y
           // lengüeta en reposo, inclinada siempre igual; conduce = color.
           const kk = pon && c ? "on" : "";
-          s += L(p.x, y, p.x, ym - 10, pon ? "on" : "") + L(p.x, ym + 10, p.x, y + b.h, kk);
-          s += L(p.x - 7, ym - 10, p.x, ym + 10, `iec-blade ${kk}`);
-          if (b.kind === "poles3") s += `<path class="iec-l iec-nofill" d="M${p.x} ${ym - 15}a3.5 3.5 0 0 0 0 7"/>`;
-          if (b.kind === "breaker3") s += L(p.x - 3, ym - 13, p.x + 3, ym - 7) + L(p.x - 3, ym - 7, p.x + 3, ym - 13);
+          if (b.kind === "breaker3") s += mcbPole(p.x, y, y + b.h, pon, pon && c).s;
+          else if (b.kind === "rcd2") {
+            // Diferencial (QElectroTech int_diff): cuchilla en reposo y el
+            // toroide que abraza a todos los polos (abajo, con el relé IΔ).
+            s += L(p.x, y, p.x, ym - 14, pon ? "on" : "") + L(p.x, ym + 14, p.x, y + b.h, kk);
+            s += L(p.x - 7, ym - 14, p.x, ym + 14, `iec-blade ${kk}`);
+          } else {
+            s += L(p.x, y, p.x, ym - 10, pon ? "on" : "") + L(p.x, ym + 10, p.x, y + b.h, kk);
+            s += L(p.x - 7, ym - 10, p.x, ym + 10, `iec-blade ${kk}`);
+            if (b.kind === "poles3") s += `<path class="iec-l iec-nofill" d="M${p.x} ${ym - 15}a3.5 3.5 0 0 0 0 7"/>`;
+          }
         }
         s += T(p.x + 4, y + 9, p.tTop, "iec-term", "start") + (p.tBot ? T(p.x + 4, y + b.h - 2, p.tBot, "iec-term", "start") : "");
       }
       if (b.kind === "thermal3") s += `<rect class="iec-l iec-nofill iec-dash" x="${x0 - 12}" y="${y + b.h / 2 - 15}" width="${x1 - x0 + 24}" height="30"/>`;
+      else if (b.kind === "breaker3") {
+        if (b.poles.length > 1) {
+          const m = mcbPole(x0, y, y + b.h, false, false);
+          s += L(m.xMech, m.yMech, x1 - (x0 - m.xMech), m.yMech, "iec-mech");
+        }
+      } else if (b.kind === "rcd2") {
+        const ym = y + b.h / 2;
+        const cx = (x0 + x1) / 2;
+        const rx = (x1 - x0) / 2 + 10;
+        const yt = ym + 19;
+        const xr = x0 - rx + (cx - x0) - 22; // relé IΔ a la izquierda
+        s += `<ellipse class="iec-l iec-nofill" cx="${cx}" cy="${yt}" rx="${rx}" ry="3.5"/>`;
+        s += L(cx - rx, yt, xr + 9, yt) + `<rect class="iec-l iec-nofill" x="${xr - 9}" y="${yt - 7}" width="18" height="14"/>` + T(xr, yt + 4, "IΔ", "iec-tiny");
+        s += L(xr, yt - 7, xr, ym, "iec-mech") + L(xr, ym, x1 - 3.5, ym, "iec-mech");
+      }
       // Unión mecánica a trazos por el medio de las lengüetas (solo con 2+ polos).
       else if (b.poles.length > 1) s += L(x0 - 3.5, y + b.h / 2, x1 - 3.5, y + b.h / 2, "iec-mech");
     }
-    const lx = b.kind === "qm3" ? x0 - 34 : x0 - 16;
+    const lx = b.kind === "qm3" ? x0 - 34 : b.kind === "rcd2" ? x0 - 36 : x0 - 16;
     let lab = T(lx, y + b.h / 2 - 2, b.label, "iec-desig", "end");
     if (b.ref) lab += T(lx, y + b.h / 2 + 11, `/${b.ref}`, "iec-ref", "end", goA(b.ref, b.refPt));
     const flash = isFlashing(b.dev) ? " flash" : "";
@@ -536,9 +605,12 @@
       s += T(xr, top.y - 6, top.desig ?? "", "iec-tiny", "end");
     }
     for (const b of sh.bus ?? []) {
-      s += T(sh.x0 - 4, b.y + 4, b.label, "iec-railt", "end");
+      // Barras de salida (hoja de alimentación): rótulo al final, a la
+      // derecha, con la hoja a la que siguen.
+      if (b.out) s += T(b.x2 + 4, b.y + 4, b.label, "iec-railt", "start") + (b.note ? T(b.x2, b.y - 5, b.note, "iec-tiny", "end") : "");
+      else s += T((b.x1 ?? sh.x0) - 4, b.y + 4, b.label, "iec-railt", "end");
     }
-    if (sh.bus?.length) s += T(sh.w - 40, sh.bus[0].y - 8, sh.bus[0].desig ?? "", "iec-tiny", "end");
+    if (sh.bus?.length) s += T(sh.bus[0].x2 ?? sh.w - 40, sh.bus[0].y - 8, sh.bus[0].desig ?? "", "iec-tiny", "end");
     // Sombreado suave sobre la línea de destino al seguir una referencia cruzada.
     for (const w of hi.wires) s += `<polyline class="iec-wire-hi" points="${w.pts.map((p) => p.join(",")).join(" ")}"/>`;
     for (const pts of hi.leads) s += `<polyline class="iec-wire-hi" points="${pts.map((p) => p.join(",")).join(" ")}"/>`;
