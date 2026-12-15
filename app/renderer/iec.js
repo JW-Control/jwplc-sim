@@ -225,7 +225,7 @@
     const x1 = b.poles[b.poles.length - 1].x;
     const y = b.y;
     const snapC = devSnap(b.dev)?.contacts ?? {};
-    if (b.kind === "motor3") {
+    if (b.kind === "motor3" || b.kind === "motor1") {
       const cx = (x0 + x1) / 2;
       const r = 26;
       const cy = y + 14 + r;
@@ -234,8 +234,29 @@
         s += L(p.x, y, p.x, yy, live(sh, p.top) ? "on" : "") + T(p.x + 3, y + 10, p.tTop, "iec-term", "start");
       }
       const spd = Number(devSnap(b.dev)?.outputs?.speed ?? 0);
-      s += `<circle class="iec-l iec-body${spd > 0.01 ? " iec-run" : ""}" cx="${cx}" cy="${cy}" r="${r}"/>` + T(cx, cy + 1, "M", "iec-sym-t iec-big") + T(cx, cy + 14, "3~", "iec-tiny");
+      s += `<circle class="iec-l iec-body${spd > 0.01 ? " iec-run" : ""}" cx="${cx}" cy="${cy}" r="${r}"/>` + T(cx, cy + 1, "M", "iec-sym-t iec-big") + T(cx, cy + 14, b.kind === "motor1" ? "1~" : "3~", "iec-tiny");
       s += pe(cx + r * 0.7, cy + r * 0.7, cx + r + 10, cy + r + 4) + T(cx + r + 12, cy + r + 8, "PE", "iec-term", "start");
+    } else if (b.kind === "qm3") {
+      // Guardamotor (IEC 60617): contactos de interruptor (×), disparo
+      // térmico y magnético (I>) por polo y mando giratorio unido a ellos.
+      const yc = y + 30; // contacto
+      const yt = y + 50; // térmico
+      const ym = y + 66; // magnético
+      for (const p of b.poles) {
+        const pon = live(sh, p.top);
+        const c = p.cid in snapC ? !!snapC[p.cid] : false;
+        const k = pon && c ? "on" : "";
+        s += L(p.x, y, p.x, yc - 10, pon ? "on" : "") + L(p.x - 3, yc - 13, p.x + 3, yc - 7) + L(p.x - 3, yc - 7, p.x + 3, yc - 13);
+        s += L(p.x, yc + 10, c ? p.x - 1 : p.x - 10, yc - 11, `iec-blade ${k}`);
+        s += L(p.x, yc + 10, p.x, yt - 6, k) + `<path class="iec-l iec-nofill ${k}" d="M${p.x} ${yt - 6}h-5v6h10v6h-5"/>`;
+        s += `<rect class="iec-l iec-nofill" x="${p.x - 8}" y="${ym - 6}" width="16" height="12"/>` + T(p.x, ym + 3, "I>", "iec-tiny");
+        s += L(p.x, yt + 6, p.x, ym - 6, k) + L(p.x, ym + 6, p.x, y + b.h, k);
+        s += T(p.x + 4, y + 9, p.tTop, "iec-term", "start") + (p.tBot ? T(p.x + 4, y + b.h - 2, p.tBot, "iec-term", "start") : "");
+      }
+      // Enlace mecánico: polos, disparos y mando giratorio a la izquierda.
+      const xh = x0 - 26;
+      s += L(xh + 6, yc, x1 - 4, yc, "iec-mech") + L(xh, yc + 6, xh, ym, "iec-mech") + L(xh, ym, x0 - 8, ym, "iec-mech") + L(xh, yt, x0 - 5, yt, "iec-mech");
+      s += `<rect class="iec-l iec-nofill" x="${xh - 6}" y="${yc - 6}" width="12" height="12"/>` + L(xh - 6, yc, xh + 6, yc) + L(xh, yc - 6, xh, yc + 6);
     } else {
       for (const p of b.poles) {
         const pon = live(sh, p.top);
@@ -254,7 +275,7 @@
       if (b.kind === "thermal3") s += `<rect class="iec-l iec-nofill iec-dash" x="${x0 - 12}" y="${y + b.h / 2 - 15}" width="${x1 - x0 + 24}" height="30"/>`;
       else s += L(x0 - 6, y + b.h / 2, x1 - 4, y + b.h / 2, "iec-mech");
     }
-    const lx = x0 - 16;
+    const lx = b.kind === "qm3" ? x0 - 38 : x0 - 16;
     let lab = T(lx, y + b.h / 2 - 2, b.label, "iec-desig", "end");
     if (b.ref) lab += T(lx, y + b.h / 2 + 11, `/${b.ref}`, "iec-ref", "end", goA(b.ref, b.refPt));
     const flash = isFlashing(b.dev) ? " flash" : "";
@@ -908,7 +929,7 @@
     for (const b of sh.blocks ?? []) {
       for (const p of b.poles ?? []) {
         if (p.tTop) add(`${b.dev}.${p.tTop}`, p.x, b.y);
-        if (p.tBot && b.kind !== "motor3") add(`${b.dev}.${p.tBot}`, p.x, b.y + b.h);
+        if (p.tBot && !/^motor/.test(b.kind)) add(`${b.dev}.${p.tBot}`, p.x, b.y + b.h);
       }
     }
     if (sh.rails) for (const r of [sh.rails.top, sh.rails.bot]) add(r.rep, sh.x0 - 10, r.y);

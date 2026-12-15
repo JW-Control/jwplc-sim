@@ -282,3 +282,18 @@ test("guardamotor: la falta de fase dispara después del tiempo", () => {
   s.advanceTo(ms(3000));
   assert.equal(s.output("Q", "tripped"), true);
 });
+
+test("guardamotor en monofásico: fase por 1-2 y retorno por 3-4-5-6, sin falta de fase y con su corriente", () => {
+  const qm = { id: "Q", type: "jwsim/motor-protector", params: { range: "1-1.6 A", ajuste: 1.3, start: "cerrado (I)" } };
+  const devs = (n) => ["L:power-230vac", ...Array.from({ length: n }, (_, i) => [{ ...qm, id: `Q${i}` }, { id: `M${i}`, type: "jwsim/motor-1ph", params: { In: 1.3, carga: 75 } }]).flat()];
+  // Varios circuitos en las mismas barras L y N: cada guardamotor lee solo su motor.
+  const wires = (n) => Array.from({ length: n }, (_, i) => [`L.L - Q${i}.1`, `Q${i}.2 - M${i}.U1`, `M${i}.U2 - Q${i}.3`, `Q${i}.4 - Q${i}.5`, `Q${i}.6 - L.N`]).flat();
+  const s = scene(devs(3), wires(3));
+  s.advanceTo(ms(30_000));
+  for (let i = 0; i < 3; i++) {
+    assert.equal(s.output(`Q${i}`, "tripped"), false, `Q${i} no dispara`);
+    assert.equal(s.output(`Q${i}`, "faltaFase"), false);
+    assert.equal(s.output(`M${i}`, "running"), true);
+    assert.ok(Math.abs(s.output(`Q${i}`, "corriente") - s.output(`M${i}`, "corriente")) < 0.01, "lee la corriente de su motor");
+  }
+});

@@ -3823,6 +3823,67 @@ function dinBreaker(poles, label, { test = false } = {}) {
   update({ on: true });
   return { group: g, w, h, top: xs, bottom: xs, levers, parts: [body, front, ...levers], keys, update, live: [...levers, ...g.children.filter((c) => c.material === winM)] };
 }
+/**
+ * Guardamotor de riel (tipo GV2 / NS2-25 / 3RV): 45 mm de ancho, cuerpo
+ * gris oscuro con frente escalonado, perilla giratoria negra (I vertical,
+ * O a 90°, TRIP a 45°), dial de ajuste con su escala debajo, botón TEST y
+ * tres bornes arriba (1-3-5) y abajo (2-4-6).
+ */
+/** Posición relativa del dial (0…1) dentro del rango del guardamotor. */
+function qmAjuste(p = {}) {
+  const [lo, hi] = String(p.range ?? "2.5-4 A").replace(" A", "").split("-").map(Number);
+  const a = Number(p.ajuste ?? lo);
+  return hi > lo ? Math.min(1, Math.max(0, (a - lo) / (hi - lo))) : 0.5;
+}
+function dinMotorProtector(label = "QM", ajuste = 0.5) {
+  const g = new THREE.Group();
+  const w = 0.045;
+  const h = 0.1;
+  const body = box(w, h, 0.07, mat(0x3c4147, { roughness: 0.6 }));
+  body.position.z = 0.035;
+  const front = box(w - 0.006, 0.056, 0.014, mat(0x51575e, { roughness: 0.55 }));
+  front.position.set(0, -0.002, 0.077);
+  g.add(body, front);
+  // Perilla: disco negro con su barra y una marca blanca que apunta a I/O.
+  const knob = new THREE.Group();
+  const disk = cyl(0.0145, 0.008, PM.black, 28);
+  disk.rotation.x = Math.PI / 2;
+  const grip = box(0.007, 0.03, 0.009, PM.black);
+  grip.position.z = 0.006;
+  const mark = box(0.002, 0.01, 0.001, PM.white);
+  mark.position.set(0, 0.009, 0.011);
+  knob.add(disk, grip, mark);
+  knob.position.set(0, 0.008, 0.088);
+  g.add(knob);
+  const io = plate(0.03, 0.007, "O        I", { bg: "#51575e", fg: "#f2f4f6", font: "bold 60px sans-serif" });
+  io.position.set(-0.002, 0.03, 0.0845);
+  g.add(io);
+  // Dial de ajuste (destornillador) con su escala y botón TEST rojo.
+  const dial = cyl(0.0045, 0.003, PM.white, 20);
+  dial.rotation.x = Math.PI / 2;
+  dial.position.set(-0.008, -0.019, 0.085);
+  const ptr = box(0.0011, 0.0065, 0.001, mat(0xe07a1f, { roughness: 0.5 }));
+  ptr.position.set(-0.008, -0.019, 0.087);
+  ptr.rotation.z = (0.5 - ajuste) * 2.2;
+  const tb = box(0.006, 0.006, 0.004, mat(0xd8282d, { roughness: 0.5 }));
+  tb.position.set(0.011, -0.019, 0.085);
+  g.add(dial, ptr, tb);
+  const lb = plate(0.032, 0.008, label, { bg: "#eef0f2", fg: "#1e2226", font: "bold 64px sans-serif" });
+  lb.position.set(0, -0.034, 0.0845);
+  g.add(lb);
+  const xs = [-0.0135, 0, 0.0135];
+  screwRow(g, xs, 0.041, 0.071, 0.0045);
+  screwRow(g, xs, -0.041, 0.071, 0.0045);
+  let state = null;
+  const update = (o) => {
+    const k = o?.on !== false ? "I" : o?.tripped ? "T" : "O";
+    if (k === state) return;
+    state = k;
+    knob.rotation.z = k === "I" ? 0 : k === "T" ? Math.PI / 4 : Math.PI / 2;
+  };
+  update({ on: true });
+  return { group: g, w, h, top: xs, bottom: xs, levers: [knob], parts: [body, front, disk, grip], keys: [[tb, "test"]], update, live: [disk, grip, mark] };
+}
 function dinContactor(overload, coilTxt = "24VDC") {
   const g = new THREE.Group();
   const w = 0.1;
@@ -5438,7 +5499,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if (t === "power-3ph" || t === "breaker" || t === "power-230vac" || t === "motor-protector" || t === "rcd") {
       const poles = t === "power-230vac" || t === "rcd" ? 2 : t === "breaker" ? Number(String(d.params?.poles ?? "1").replace(/\D/g, "") || 1) : 3;
       const label = t === "power-3ph" ? "3×380" : t === "power-230vac" ? "230 V" : t === "motor-protector" ? "QM" : t === "rcd" ? `ID ${d.params?.idn ?? 30}mA` : `${d.params?.curve ?? "C"}${d.params?.In ?? 6}`;
-      const m = dinBreaker(poles, label, { test: t === "rcd" });
+      const m = t === "motor-protector" ? dinMotorProtector(label, qmAjuste(d.params)) : dinBreaker(poles, label, { test: t === "rcd" });
       keysOf(m, d.id);
       // La palanca sigue al estado (baja si dispara) y se acciona con clic:
       // red 230 VAC y trifásica (interruptor general), termomagnético y guardamotor.

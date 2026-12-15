@@ -476,7 +476,10 @@ export const motorProtector = {
         const theta = heat.update(t, I / ajuste);
         const terms = inp.phases?.line?.terms ?? {};
         const n = new Set(["1", "3", "5"].map((k) => terms[k]?.phase).filter(Boolean)).size;
-        const loss = on && (n === 1 || n === 2);
+        // Monofásico con los 3 polos en serie (L por 1-2, retorno por 3-4 y 5-6):
+        // los tres bimetales llevan la misma corriente y no hay falta de fase.
+        const balanced = amps.length === 3 && Math.min(...amps) > 0.5 * Math.max(...amps) && Math.max(...amps) > 0;
+        const loss = on && (n === 1 || n === 2) && !balanced;
         if (loss) lossSince ??= t;
         else lossSince = null;
         const due = lossSince === null ? undefined : lossSince + ms(p.tripMs);
