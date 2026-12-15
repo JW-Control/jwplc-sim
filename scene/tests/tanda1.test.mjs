@@ -336,3 +336,14 @@ test("temporizador cíclico asimétrico: arranque con la pausa y rangos largos",
   l.act("S", "position", 1, ms(0));
   assert.equal(l.output("KT", "timeTxt"), "100 d / 6 min");
 });
+
+test("temporizador cíclico asimétrico: el puente A1-S hace arrancar con la pausa", () => {
+  const s = scene(
+    ["PS:power-24vdc", "S:selector-2", { id: "KT", type: "jwsim/timer-cyclic", params: { coil: "24VDC", r1: "1 s", t1: 1, r2: "10 s", t2: 0.3 } }, "H1:lamp"],
+    ["PS.+V1 - S.13", "S.14 - KT.A1", "KT.A1 - KT.S", "KT.A2 - PS.-V1", "PS.+V2 - KT.15", "KT.18 - H1.X1", "H1.X2 - PS.-V2"],
+  );
+  s.act("S", "position", 1, ms(1000));
+  assert.equal(s.output("H1", "lit"), false);
+  s.advanceTo(ms(4000));
+  assert.equal(s.output("H1", "lit"), true);
+});

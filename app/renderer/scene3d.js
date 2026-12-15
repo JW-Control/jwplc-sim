@@ -4432,53 +4432,55 @@ function dinRelay() {
 }
 
 /**
- * Temporizador cíclico asimétrico (22,5 mm): bornes A1 S A2 15 25 arriba y
- * 16 18 26 28 abajo, LED U y R, perillas de rango y ajuste de T1 y T2.
- * Las perillas giran según los parámetros del equipo.
+ * Temporizador cíclico asimétrico de 1 módulo (18 mm): A1 S A2 arriba; abajo
+ * dos filas, 28 25 26 y 18 15 16. Perillas naranjas en columna (rango T1,
+ * ajuste T1, rango T2, ajuste T2), giradas según los parámetros; LED verde
+ * (alimentado) y rojo (relé).
  */
 const CYC_RANGES = ["1 s", "10 s", "1 min", "10 min", "1 h", "10 h", "1 d", "10 d", "30 d", "100 d"];
 function dinTimerCyclic(p = {}) {
   const g = new THREE.Group();
-  const w = 0.0225;
+  const w = 0.018;
   const h = 0.09;
-  const body = box(w, h, 0.065, PM.white);
-  body.position.z = 0.0325;
-  const face = box(w - 0.003, 0.05, 0.003, mat(0x2b2f35));
-  face.position.set(0, -0.002, 0.066);
-  g.add(body, face);
-  const ledU = statusLed(0.0022, 0x2fd05a);
-  ledU.position.set(-0.005, 0.019, 0.068);
-  const ledR = statusLed(0.0022, 0xffae00);
-  ledR.position.set(0.005, 0.019, 0.068);
+  const body = box(w, h, 0.064, mat(0xe4e6e9));
+  body.position.z = 0.032;
+  const front = box(w - 0.002, 0.046, 0.006, mat(0xd2d5d9));
+  front.position.set(0, 0.002, 0.066);
+  g.add(body, front);
+  const ledU = statusLed(0.0016, 0x2fd05a);
+  ledU.position.set(0.0055, 0.02, 0.0695);
+  const ledR = statusLed(0.0016, 0xff3b30);
+  ledR.position.set(0.0055, 0.012, 0.0695);
   g.add(ledU, ledR);
-  const knob = (x, y, frac, color) => {
-    const k = cyl(0.0042, 0.006, mat(color), 16);
+  const knob = (y, frac) => {
+    const k = cyl(0.0034, 0.004, mat(0xf28a1e), 16);
     k.rotation.x = Math.PI / 2;
-    k.position.set(x, y, 0.069);
-    const mark = box(0.0009, 0.0034, 0.001, mat(0x111111));
-    mark.position.set(0, 0.0019, 0);
+    k.position.set(-0.002, y, 0.07);
     const pivot = new THREE.Group();
-    pivot.position.set(x, y, 0.0722);
+    pivot.position.set(-0.002, y, 0.0722);
+    const mark = box(0.0007, 0.0028, 0.0008, mat(0x111111));
+    mark.position.set(0, 0.0015, 0);
     pivot.add(mark);
     pivot.rotation.z = -(-135 + 270 * Math.max(0, Math.min(1, frac))) * (Math.PI / 180);
     g.add(k, pivot);
   };
   const rf = (r) => Math.max(0, CYC_RANGES.indexOf(String(r))) / (CYC_RANGES.length - 1);
   const af = (v) => (Math.max(0.1, Math.min(1, Number(v) || 0.1)) - 0.1) / 0.9;
-  knob(-0.005, 0.006, rf(p.r1 ?? "10 min"), 0x2f62d6);
-  knob(0.005, 0.006, af(p.t1 ?? 0.5), 0xe9ecef);
-  knob(-0.005, -0.012, rf(p.r2 ?? "1 h"), 0x2f62d6);
-  knob(0.005, -0.012, af(p.t2 ?? 1), 0xe9ecef);
-  const top = [-0.008, -0.004, 0, 0.004, 0.008];
-  const bottom = [-0.008, -0.004, 0.004, 0.008];
-  screwRow(g, top, 0.038, 0.066, 0.0018);
-  screwRow(g, bottom, -0.038, 0.066, 0.0018);
+  knob(0.016, rf(p.r1 ?? "10 min"));
+  knob(0.005, af(p.t1 ?? 0.5));
+  knob(-0.006, rf(p.r2 ?? "1 h"));
+  knob(-0.017, af(p.t2 ?? 1));
+  const xs = [-0.0055, 0, 0.0055];
+  screwRow(g, xs, 0.039, 0.065, 0.0018);
+  // Dos filas abajo: la de 28 25 26 un escalón más adentro que la de 18 15 16.
+  screwRow(g, xs, -0.031, 0.06, 0.0018);
+  screwRow(g, xs, -0.04, 0.065, 0.0018);
   return {
     group: g,
     w,
     h,
-    top,
-    bottom,
+    top: xs,
+    bottom: xs,
     live: [ledU, ledR],
     update(o) {
       setLed(ledU, !!o.energized);
