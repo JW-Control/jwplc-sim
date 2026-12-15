@@ -137,6 +137,11 @@ try {
   const malP = Object.entries(puerta).filter(([id, pz]) => usadas[id] !== pz).map(([id]) => `${id}: ${usadas[id] ?? "genérico"}`);
   if (lib.tablero?.gabinete !== "gabinete-600x400x200") malP.push(`gabinete ${lib.tablero?.gabinete ?? "genérico"}`);
   criteria.PUERTA_Y_GABINETE = { pass: malP.length === 0, detail: malP.join("; ") || `piloto, zumbador y bornes del selector de sus fichas; ${lib.tablero.gabinete}` };
+  // Selector y temporizador: modelo de la ficha con sus partes móviles (v0.6.1+).
+  const solo = Object.fromEntries((lib.tablero?.piezas ?? []).filter((q) => q.soloBornes).map((q) => [q.id, true]));
+  const moviles = ["S1", "KT1"].filter((id) => usadas[id] && ficha(usadas[id]).partes_moviles?.length);
+  const malM = moviles.filter((id) => solo[id]);
+  criteria.MOVILES = { pass: malM.length === 0, detail: malM.length ? `solo bornes: ${malM.join(", ")}` : `modelo de ficha con partes móviles: ${moviles.join(", ") || "ninguno (biblioteca sin partes móviles)"}` };
   criteria.SIN_FICHA = { pass: !("K1" in usadas) && !!(await t(() => window.Jwsim3D.boardDev("K1"))), detail: "K1 (relé) con su modelo genérico" };
 
   // Bornes: el punto donde llega cada cable frente al borne de la ficha.
@@ -215,6 +220,21 @@ try {
     await t(([p, q]) => window.Jwsim3D.camera(p, q), [[x + 0.05, y + b + 0.12, z + 0.45], [x + 0.05, y + b + 0.1, z - 0.05]]);
     await sleep(900);
     await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "bornera.png") });
+    // De cerca: perillas del temporizador y manija del selector (en I).
+    const kt = await t(() => window.Jwsim3D.puntoDe("KT1"));
+    if (kt) {
+      await t(([p, q]) => window.Jwsim3D.camera(p, q), [[kt[0] + 0.06, kt[1] + 0.03, kt[2] + 0.2], [kt[0], kt[1], kt[2] + 0.04]]);
+      await sleep(900);
+      await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "temporizador.png") });
+    }
+    await t(() => window.JwsimScene.act?.("S1", "position", -1));
+    await sleep(600);
+    const s1 = await t(() => window.Jwsim3D.puntoDe("S1"));
+    if (s1) {
+      await t(([p, q]) => window.Jwsim3D.camera(p, q), [[s1[0] - 0.12, s1[1] + 0.05, s1[2] + 0.22], [s1[0], s1[1], s1[2]]]);
+      await sleep(900);
+      await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "selector.png") });
+    }
   }
   criteria.SIN_ERRORES = { pass: errores.length === 0, detail: errores.join("; ") || "sin errores en la página" };
 } catch (e) {

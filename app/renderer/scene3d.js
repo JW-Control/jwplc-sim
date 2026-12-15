@@ -4664,6 +4664,62 @@ function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
     },
   };
 }
+/**
+ * Temporizador cíclico con el modelo de la ficha: sus perillas (nodos
+ * «perilla_r1», «perilla_t1»…) giran con los valores de la escena, igual que
+ * las del modelo genérico, y llevan zona de clic. Los testigos U y R del Sim
+ * van sobre los del modelo. null si la ficha no trae las cuatro perillas.
+ */
+function libTimerCyclic(d, ficha, tids, p = {}) {
+  const ids = ["r1", "t1", "r2", "t2"];
+  const pms = new Map((ficha.partes_moviles ?? []).filter((q) => q.rol === "perilla").map((q) => [q.nodo, q]));
+  if (!ids.every((k) => pms.has(`perilla_${k}`))) return null;
+  const m = libModel(d, ficha, tids);
+  if (!m) return null;
+  const inner = m.group.children[0];
+  const nodos = {};
+  inner.traverse((o) => {
+    const k = /^perilla_(r1|t1|r2|t2)$/.exec(o.name ?? "")?.[1];
+    if (k && o.userData?.jwsim?.rol === "perilla") nodos[k] = o;
+  });
+  if (!ids.every((k) => nodos[k])) return null;
+  const at = (q) => new THREE.Vector3(q.pivote_mm[0] / 1000, q.pivote_mm[1] / 1000, q.pivote_mm[2] / 1000).add(inner.position);
+  // Mismo recorrido que el genérico: de −135° a +135° visto de frente.
+  const turn = (k, frac) => (nodos[k].rotation.z = -(-135 + 270 * Math.max(0, Math.min(1, frac))) * (Math.PI / 180));
+  const rf = (r) => Math.max(0, CYC_RANGES.indexOf(String(r))) / (CYC_RANGES.length - 1);
+  const af = (v) => (Math.max(0.1, Math.min(1, Number(v) || 0.1)) - 0.1) / 0.9;
+  const hitM = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const keys = [];
+  for (const k of ids) {
+    const c = at(pms.get(`perilla_${k}`));
+    const zone = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.0095, 0.008), hitM);
+    zone.position.set(c.x, c.y, c.z + 0.003);
+    m.group.add(zone);
+    keys.push([zone, k]);
+  }
+  turn("r1", rf(p.r1 ?? "10 min"));
+  turn("t1", af(p.t1 ?? 0.5));
+  turn("r2", rf(p.r2 ?? "1 h"));
+  turn("t2", af(p.t2 ?? 1));
+  // Testigos del Sim sobre los del modelo (verde = alimentado, rojo = relé).
+  const zF = (Number(ficha.medidas_mm?.fondo_frente) || 60) / 1000 + inner.position.z;
+  const ledU = statusLed(0.0011, 0x2fd05a);
+  ledU.position.set(0.006 + inner.position.x, 0.016 + inner.position.y, zF + 0.0016);
+  const ledR = statusLed(0.0011, 0xff3b30);
+  ledR.position.set(0.006 + inner.position.x, 0.01 + inner.position.y, zF + 0.0016);
+  m.group.add(ledU, ledR);
+  m.keys = keys;
+  m.live = [...m.live, ledU, ledR, ...keys.map(([z]) => z)];
+  m.update = (o) => {
+    setLed(ledU, !!o.energized);
+    setLed(ledR, !!o.closed);
+    if (o.r1 != null) turn("r1", rf(o.r1));
+    if (o.t1 != null) turn("t1", af(o.t1));
+    if (o.r2 != null) turn("r2", rf(o.r2));
+    if (o.t2 != null) turn("t2", af(o.t2));
+  };
+  return m;
+}
 /** Bornes de la ficha en los ejes del modelo del tablero: { tid: [x, y, z, sale hacia arriba] }. */
 function libTerms(d, ficha, tids, c = cajaDe(ficha), AP = libApoyo()) {
   const terms = {};
@@ -5860,13 +5916,15 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       return m;
     }
     if (t === "timer-cyclic") {
-      const m = dinTimerCyclic(d.params ?? {});
-      // Con biblioteca: el cuerpo (con sus perillas) es el del Sim y los bornes, los de la ficha.
+      // Con biblioteca: modelo de la ficha si trae las perillas como nodos
+      // móviles; si no, el cuerpo del Sim con los bornes de la ficha.
       const ficha = COMPACT0 && LIB.ready ? piezaPara(d, LIB.piezas) : null;
+      const ml = ficha ? libTimerCyclic(d, ficha, tidsOf(d.id), d.params ?? {}) : null;
+      const m = ml ?? dinTimerCyclic(d.params ?? {});
       if (ficha) {
-        m.terms = libTerms(d, ficha, tidsOf(d.id));
+        if (!ml) m.terms = libTerms(d, ficha, tidsOf(d.id));
         m.lib = ficha.id;
-        libUsed.push({ id: d.id, pieza: ficha.id, pendientes: pendientesDe(ficha), soloBornes: true });
+        libUsed.push({ id: d.id, pieza: ficha.id, pendientes: pendientesDe(ficha), ...(ml ? {} : { soloBornes: true }) });
       }
       mods.push({ id: d.id, update: m.update, live: m.live });
       keysOf(m, d.id);
@@ -6471,7 +6529,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // es el centro del agujero en la cara exterior de la chapa.
     const DOOR_OUT = 0.011;
     const fd = COMPACT0 && LIB.ready && !bench ? piezaPara(d, LIB.piezas) : null;
-    const sd = fd && (t === "lamp" || t === "buzzer") ? LIB.escenas.get(fd.modelo?.glb) : null;
+    // El selector usa el modelo solo si trae la manija como nodo móvil.
+    const conManeta = (f) => (f.partes_moviles ?? []).some((q) => q.rol === "maneta");
+    const sd = fd && (t === "lamp" || t === "buzzer" || (t.startsWith("selector") && conManeta(fd))) ? LIB.escenas.get(fd.modelo?.glb) : null;
     if (fd) {
       const terms = {};
       for (const [tid, b] of Object.entries(bornesPara(d, fd, tidsOf(d.id)))) terms[tid] = [b.pos[0], b.pos[1], b.pos[2] + DOOR_OUT];
@@ -6497,6 +6557,30 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           lens.material.vertexColors = false;
           lens.material.color.setHex(dimHex(hex));
           lamps.push({ id: d.id, lens, hex });
+        }
+      }
+      if (t.startsWith("selector")) {
+        // La manija (nodo «maneta» de la ficha) gira con la posición del selector.
+        let man = null;
+        inner.traverse((o) => {
+          if (!man && o.userData?.jwsim?.rol === "maneta") man = o;
+        });
+        if (man) {
+          man.traverse((o) => {
+            if (o.isMesh) hits.push({ mesh: o, id: d.id });
+          });
+          const three = t === "selector-3";
+          const nm = posNames(three, d.params?.label);
+          const marks = three ? [[nm[0], 45], [nm[1], 0], [nm[2], -45]] : [[nm[0], 45], [nm[1], -45]];
+          for (const [txt, deg] of marks) {
+            const m = plate(0.009, 0.007, txt, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 90px sans-serif", px: 96 });
+            m.scale.setScalar(1 / cs);
+            m.position.set((-Math.sign(deg) * 0.021) / cs, (deg ? 0.017 : 0.024) / cs, (DOOR_OUT + 0.0005) / cs);
+            dg.add(m);
+          }
+          const ctl = { id: d.id, action: "position", kind: "rot", mesh: man, three };
+          controls.push(ctl);
+          paintRot(ctl, 0);
         }
       }
       const tag = plate(0.075, 0.02, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
@@ -9338,6 +9422,16 @@ window.Jwsim3D = {
     const t = g?.userData.termPts?.get(end);
     if (!pl || !t || t.parent !== g) return null;
     return [t.pos[0] - pl.left, t.pos[1] - pl.bottom, t.pos[2] - 0.006 - pl.z];
+  },
+  /** Para pruebas: centro de un equipo del tablero o de la puerta en coordenadas del mundo (m). */
+  puntoDe(id) {
+    let q = null;
+    V.panel?.group.traverse((o) => {
+      if (!q && (o.userData?.panelDev === id || o.userData?.doorDev === id)) q = o;
+    });
+    if (!q) return null;
+    q.updateMatrixWorld(true);
+    return q.getWorldPosition(new THREE.Vector3()).toArray().map((v) => +v.toFixed(4));
   },
   /** Para pruebas: lugar de un equipo en la placa del tablero (m, esquina inferior izquierda) y su punto de pantalla. */
   boardDev(id) {
