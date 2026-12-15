@@ -1515,7 +1515,8 @@ function init() {
   sun.shadow.normalBias = 0.02;
   sun.shadow.radius = 3;
   V.sun = sun;
-  const floorMat = new THREE.MeshStandardMaterial({ map: slabTexture(c0), roughness: 0.92, metalness: 0 });
+  const floorMat = new THREE.MeshStandardMaterial({ map: slabTexture(c0), roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
+  // El piso de la escena cede ante cualquier losa importada a ras de 0 (sin parpadeo entre los dos).
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
@@ -4253,53 +4254,84 @@ function igniterModel(p = {}) {
 }
 
 /**
+ * Un borne de paso para riel DIN visto de frente (perfil tipo UT 2,5 / UK 2,5):
+ * cuerpo delgado con dos hombros (tornillo arriba y abajo, entrada del cable
+ * en cada extremo) y la cresta del medio con el canal del puente y el
+ * marcador. Lo usan los bloques de bornes de paso y la bornera de salida.
+ */
+function passBorne(g, x, pitch, h, col, opts = {}) {
+  const bodyM = mat(col, { roughness: 0.55 });
+  const t = pitch * 0.9; // entre borne y borne queda una ranura (se ve cada uno)
+  const base = box(t, h, 0.024, bodyM);
+  base.position.set(x, 0, 0.012);
+  g.add(base);
+  // Hombros con el tornillo: arriba y abajo, un poco más bajos que la cresta.
+  const ys = h * 0.3;
+  for (const sy of [ys, -ys]) {
+    const sh = box(t, h * 0.34, 0.01, bodyM);
+    sh.position.set(x, sy, 0.029);
+    const hole = cyl(pitch * 0.36, 0.004, PM.dark, 14);
+    hole.rotation.x = Math.PI / 2;
+    hole.position.set(x, sy, 0.0335);
+    // Boca del cable en el extremo (cuadradito oscuro en la cara de arriba/abajo).
+    const mouth = box(t * 0.6, 0.002, 0.007, PM.dark);
+    mouth.position.set(x, Math.sign(sy) * (h / 2 + 0.0008), 0.014);
+    g.add(sh, hole, mouth);
+  }
+  screwRow(g, [x], ys, 0.032, pitch * 0.3);
+  screwRow(g, [x], -ys, 0.032, pitch * 0.3);
+  // Cresta del medio: canal del puente (ranura oscura) y lugar del marcador.
+  const ridge = box(t, h * 0.2, 0.016, bodyM);
+  ridge.position.set(x, 0, 0.032);
+  const slot = box(t * 0.5, h * 0.06, 0.002, PM.dark);
+  slot.position.set(x, -h * 0.05, 0.0405);
+  g.add(ridge, slot);
+  if (opts.pe) {
+    const st = box(pitch * 0.92, h * 0.12, 0.0405, mat(0xf2cf1d));
+    st.position.set(x, h * 0.05, 0.02);
+    g.add(st);
+  }
+}
+
+/**
  * Bloque de 4 bornes de paso (6,2 mm cada uno: 2,5 cm el bloque), con su tapa
  * final, marcador blanco numerado y el puente enchufable rojo si lo lleva.
  */
 function feedthroughModel(p = {}) {
   const g = new THREE.Group();
-  const pitch = 0.006;
-  const w = pitch * 4 + 0.001; // 2,5 cm exactos
+  const pitch = 0.0062;
+  const w = pitch * 4 + 0.0012; // 2,5 cm con la tapa final
   const h = 0.05;
   const col = { azul: 0x2f6fd0, "verde-amarillo": 0x3fae49 }[p.color] ?? 0x9aa3ad;
-  const bodyM = mat(col, { roughness: 0.55 });
   const xs = [0, 1, 2, 3].map((i) => -w / 2 + pitch / 2 + i * pitch);
-  for (const x of xs) {
-    const b = box(pitch * 0.94, h, 0.036, bodyM);
-    b.position.set(x, 0, 0.018);
-    // Escalón del medio (donde va el marcador) un poco más alto.
-    const mid = box(pitch * 0.94, 0.018, 0.006, bodyM);
-    mid.position.set(x, 0, 0.039);
-    g.add(b, mid);
-    if (p.color === "verde-amarillo") {
-      const st = box(pitch * 0.95, 0.006, 0.0365, mat(0xf2cf1d));
-      st.position.set(x, 0.012, 0.018);
-      g.add(st);
-    }
-  }
-  const cap = box(0.0012, h, 0.036, mat(0x7c848d));
-  cap.position.set(w / 2 - 0.0006, 0, 0.018);
+  for (const x of xs) passBorne(g, x, pitch, h, col, { pe: p.color === "verde-amarillo" });
+  const cap = box(0.0012, h * 0.95, 0.034, mat(0x7c848d));
+  cap.position.set(w / 2 - 0.0006, 0, 0.017);
   g.add(cap);
   xs.forEach((x, i) => {
-    const mk = plate(pitch * 0.85, 0.012, String(i + 1), { bg: "#ffffff", fg: "#1a1d21", font: "bold 150px sans-serif" });
-    mk.position.set(x, 0, 0.0425);
+    const mk = plate(pitch * 0.8, 0.007, String(i + 1), { bg: "#ffffff", fg: "#1a1d21", font: "bold 150px sans-serif" });
+    mk.position.set(x, h * 0.06, 0.0405);
     g.add(mk);
   });
-  screwRow(g, xs, 0.02, 0.037, 0.0024);
-  screwRow(g, xs, -0.02, 0.037, 0.0024);
-  // Puente: barra roja enchufada en el canal central de los bornes unidos.
+  // Puente: peine rojo enchufado en el canal de la cresta de los bornes unidos.
   const groups = p.puente && p.puente !== "sin puente" ? String(p.puente).split(" y ").map((q) => q.split("-").map(Number)) : [];
   for (const gr of groups) {
     const a = xs[gr[0] - 1];
     const z = xs[gr.at(-1) - 1];
-    const br = box(z - a + pitch * 0.7, 0.005, 0.004, mat(0xd8282d, { roughness: 0.4 }));
-    br.position.set((a + z) / 2, 0.009, 0.043);
+    const br = box(z - a + pitch * 0.6, 0.004, 0.003, mat(0xd8282d, { roughness: 0.4 }));
+    br.position.set((a + z) / 2, -h * 0.05, 0.0425);
     g.add(br);
+    for (const n of gr) {
+      const tooth = box(pitch * 0.3, 0.003, 0.003, mat(0xd8282d, { roughness: 0.4 }));
+      tooth.position.set(xs[n - 1], -h * 0.05, 0.0405);
+      g.add(tooth);
+    }
   }
   const terms = {};
   xs.forEach((x, i) => {
-    terms[`${i + 1}A`] = [x, 0.02, 0.04, true];
-    terms[`${i + 1}B`] = [x, -0.02, 0.04, false];
+    // El cable entra por la boca del extremo (no tapa los tornillos del frente).
+    terms[`${i + 1}A`] = [x, h / 2, 0.014, true];
+    terms[`${i + 1}B`] = [x, -h / 2, 0.014, false];
   });
   return { group: g, w, h, terms };
 }
@@ -6357,14 +6389,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     tbs.forEach((tb, i) => {
       const x = hx1 + 0.02 + i * pitch;
       const pe = /\.(PE|GND|SH|SHIELD)$/.test(tb.end);
-      const b = box(pitch * 0.9, 0.07, 0.06, mat(pe ? 0x3fae49 : 0x9aa3ad));
-      b.position.set(x, yTb, zf + 0.03);
+      const b = new THREE.Group();
+      passBorne(b, 0, pitch, 0.07, pe ? 0x3fae49 : 0x9aa3ad, { pe });
+      b.scale.z = 1.4; // un poco más profunda que los bornes de 2,5 mm²
+      b.position.set(x, yTb, zf);
       g.add(b);
-      if (pe) {
-        const st = box(pitch * 0.92, 0.015, 0.0605, mat(0xf2cf1d));
-        st.position.copy(b.position);
-        g.add(st);
-      }
       const hex = tb.hexes[0];
       // La borna de salida lleva el borne del equipo de campo que alimenta.
       mark(tb.end, g, x, yTb + 0.02, zf + 0.064);
