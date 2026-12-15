@@ -97,12 +97,22 @@
     const { x, y } = e;
     const c = closed(e);
     const cls = on ? "on" : "";
+    // Borne de paso (bloque X): no es un contacto; el conductor pasa de
+    // largo por el borne (círculo), como el símbolo de borne de QElectroTech.
+    if (/feedthrough/.test(e.type ?? "")) {
+      const s = L(x, y - SYM, x, y - 4, on ? "on" : "") + L(x, y + 4, x, y + SYM, on ? "on" : "") + `<circle class="iec-l iec-body" cx="${x}" cy="${y}" r="4"/>`;
+      return { s, cls };
+    }
     let s = L(x, y - SYM, x, y - 10, on ? "on" : "") + L(x, y + 10, x, y + SYM, c && on ? "on" : "");
-    // Lengüeta: cerrada llega al borne de arriba; abierta queda girada.
-    const bx = c ? (e.nc ? x + 2 : x - 1) : e.nc ? x - 10 : x - 10;
-    const by = c ? y - 10 : y - 11;
-    if (e.nc) s += L(x, y - 10, x + 7, y - 10);
-    s += L(x, y + 10, e.nc && c ? x + 8 : bx, e.nc && c ? y - 12 : by, `iec-blade ${c && on ? "on" : ""}`);
+    // Como en QElectroTech (IEC 60617): el contacto se dibuja siempre en
+    // reposo, con la lengüeta inclinada fija (NA a la izquierda del borne;
+    // NC a la derecha, cruzando el tope del contacto fijo). Si conduce se
+    // ve por el color, no girando la lengüeta.
+    if (e.nc) s += L(x, y - 9, x + 8, y - 9);
+    s += L(x, y + 10, e.nc ? x + 7 : x - 7, y - 10, `iec-blade ${c && on ? "on" : ""}`);
+    // Polo principal de contactor: semicírculo en el contacto fijo.
+    if (e.act === "breaker") s += L(x - 3, y - 13, x + 3, y - 7) + L(x - 3, y - 7, x + 3, y - 13);
+    if (!e.nc && /contactor/.test(e.type ?? "") && /^[135]-[246]$/.test(e.cid)) s += `<path class="iec-l iec-nofill" d="M${x} ${y - 15}a3.5 3.5 0 0 0 0 7"/>`;
     s += actuator(e.act, x, y);
     if (e.act === "plc") s += `<rect class="iec-l iec-nofill iec-plcbox" x="${x - 16}" y="${y - SYM - 2}" width="32" height="${2 * SYM + 4}" rx="2"/>`;
     return { s, cls };
@@ -274,15 +284,20 @@
         if (b.kind === "thermal3") {
           s += L(p.x, y, p.x, ym - 10, pon ? "on" : "") + `<path class="iec-l ${pon ? "on" : ""}" d="M${p.x} ${ym - 10}h-5v6h10v6h-5v8"/>` + L(p.x, ym + 10, p.x, y + b.h, pon ? "on" : "");
         } else {
-          s += L(p.x, y, p.x, ym - 10, pon ? "on" : "") + L(p.x, ym + 10, p.x, y + b.h, pon && c ? "on" : "");
-          s += L(p.x, ym + 10, c ? p.x - 1 : p.x - 10, ym - 11, `iec-blade ${pon && c ? "on" : ""}`);
-          if (b.kind === "poles3") s += `<path class="iec-l iec-nofill" d="M${p.x} ${ym - 10}a3.5 3.5 0 0 1 7 0"/>`;
+          // Polo de potencia como en QElectroTech (com_puiss): borne,
+          // contacto fijo (semicírculo de contactor o × de interruptor) y
+          // lengüeta en reposo, inclinada siempre igual; conduce = color.
+          const kk = pon && c ? "on" : "";
+          s += L(p.x, y, p.x, ym - 10, pon ? "on" : "") + L(p.x, ym + 10, p.x, y + b.h, kk);
+          s += L(p.x - 7, ym - 10, p.x, ym + 10, `iec-blade ${kk}`);
+          if (b.kind === "poles3") s += `<path class="iec-l iec-nofill" d="M${p.x} ${ym - 15}a3.5 3.5 0 0 0 0 7"/>`;
           if (b.kind === "breaker3") s += L(p.x - 3, ym - 13, p.x + 3, ym - 7) + L(p.x - 3, ym - 7, p.x + 3, ym - 13);
         }
         s += T(p.x + 4, y + 9, p.tTop, "iec-term", "start") + (p.tBot ? T(p.x + 4, y + b.h - 2, p.tBot, "iec-term", "start") : "");
       }
       if (b.kind === "thermal3") s += `<rect class="iec-l iec-nofill iec-dash" x="${x0 - 12}" y="${y + b.h / 2 - 15}" width="${x1 - x0 + 24}" height="30"/>`;
-      else s += L(x0 - 6, y + b.h / 2, x1 - 4, y + b.h / 2, "iec-mech");
+      // Unión mecánica a trazos por el medio de las lengüetas (solo con 2+ polos).
+      else if (b.poles.length > 1) s += L(x0 - 3.5, y + b.h / 2, x1 - 3.5, y + b.h / 2, "iec-mech");
     }
     const lx = b.kind === "qm3" ? x0 - 34 : x0 - 16;
     let lab = T(lx, y + b.h / 2 - 2, b.label, "iec-desig", "end");
