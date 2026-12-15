@@ -16,8 +16,8 @@ test("catalogo.json al día (node scripts/gen-catalogo.mjs)", () => {
 test("curso, retos y arquitecturas con sus archivos", () => {
   const c = buildCatalog();
   assert.ok(c.curso.length >= 2 && c.curso[0].lecciones.length >= 5);
-  assert.equal(c.retos.length, 10);
-  assert.equal(c.arquitecturas.length, 3);
+  assert.equal(c.retos.length, 11);
+  assert.equal(c.arquitecturas.length, 6);
   for (const l of c.curso.flatMap((u) => u.lecciones)) {
     assert.ok(l.titulo && l.aprende.length, l.id);
     assert.ok(existsSync(join(APRENDE, l.ruta)), l.ruta);

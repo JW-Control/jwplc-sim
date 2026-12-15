@@ -691,7 +691,9 @@ sesión con transmisores se reproduce con la escena, no sin ella.
   del proyecto: `DeviceContext.baseDir`; en el inspector, «Elegir…» abre el
   explorador y guarda la ruta relativa si el archivo está dentro de esa
   carpeta); el paquete no se copia al proyecto
-  ni a este repositorio. Id y velocidad salen del paquete salvo que se fijen
+  ni a este repositorio. Ejemplo completo con dos páginas, teclas, entrada de
+  dato, ajuste −/+ y falla: Arquitectura 06 (`JWPLC_Aprende/extras/arquitecturas/06-tablero-dwin`,
+  pantalla generada con `scripts/dwin-tablero-package.mjs`). Id y velocidad salen del paquete salvo que se fijen
   a mano. Salidas: `encendida`, `pagina`, `toques`, `aviso`, `problema` y
   `pantalla` (lista con un texto JSON de la vista de la página: así no entra
   al registro de eventos). Los toques llegan por la acción `toque`

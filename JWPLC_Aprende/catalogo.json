@@ -5817,6 +5817,13 @@
       "ruta": "extras/arquitecturas/05-celda-robot-kuka",
       "imagen": "extras/imagenes/arq-05-celda-robot-kuka.jpg",
       "resumen": "El JWPLC Basic dirige un robot industrial KUKA KR 60-3 (controlador KR C4) por Ethernet con KUKAVARPROXY (TCP 7000 en 192.168.250.30). El robot guarda sus trayectorias (programa JW_CELDA); el JWPLC elige qué hacer y cuándo: JW_PROG + JW_START, y lee JW_OCUPADO, JW_FIN y JW_FALLA. Medidas, rangos y velocidades de los ejes según la ficha del KR 60-3 (alcance 2033 mm). Línea como en planta: cargador por gravedad con empujador neumático Y1 (B3/B4 reed de adentro y afuera), fotocelda B1 en la entrada, cinta con física hasta un tope y fotocelda B2 en la toma."
+    },
+    {
+      "id": "06-tablero-dwin",
+      "titulo": "Tablero de bomba con pantalla DWIN",
+      "ruta": "extras/arquitecturas/06-tablero-dwin",
+      "imagen": "extras/imagenes/arq-06-tablero-dwin.jpg",
+      "resumen": "El JWPLC Basic manda una bomba por tiempo (contactor KM1 con confirmación por su auxiliar) y una pantalla táctil DWIN de 7\" en la puerta del tablero (Modbus RTU por RS-485, librería JW_DWIN) muestra el estado, el tiempo restante y los arranques, y permite operar la bomba y ajustar el tiempo de marcha."
     }
   ]
 }

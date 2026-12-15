@@ -1,0 +1,55 @@
+{
+  "$schema": "../../../../schema/jwsim-test-1.json",
+  "$comment": "Tablero de bomba con pantalla DWIN: MARCHA y PARO desde la pantalla, cambio del tiempo de marcha en Ajustes (entrada de dato y −/+), arranque con S1 que para solo al cumplir el tiempo, MARCHA desactivada mientras la bomba gira, falla de KM1 (auxiliar cortado) y reposición con S0.",
+  "sketch": "sketch/tablero_dwin",
+  "scene": "06-tablero-dwin.jwsim",
+  "until_ms": 13000,
+  "actions": [
+    { "at_ms": 1000, "device": "HMI1", "action": "toque", "value": "1:16:0" },
+    { "at_ms": 2000, "device": "HMI1", "action": "toque", "value": "2:16:1" },
+    { "at_ms": 2500, "device": "HMI1", "action": "toque", "value": "3:16:2" },
+    { "at_ms": 3000, "device": "HMI1", "action": "toque", "value": "4:17:0:10" },
+    { "at_ms": 3300, "device": "HMI1", "action": "toque", "value": "5:17:1" },
+    { "at_ms": 3600, "device": "HMI1", "action": "toque", "value": "6:17:3" },
+    { "at_ms": 4000, "device": "S1", "action": "press", "value": true },
+    { "at_ms": 4100, "device": "S1", "action": "press", "value": false },
+    { "at_ms": 5000, "device": "HMI1", "action": "toque", "value": "7:16:0" },
+    { "at_ms": 5000, "device": "HMI1", "action": "toque", "value": "8:16:2" },
+    { "at_ms": 10000, "inject": { "kind": "open", "wire": "PS1.+V2 KM1.13" } },
+    { "at_ms": 10500, "device": "HMI1", "action": "toque", "value": "9:16:0" },
+    { "at_ms": 12000, "device": "S0", "action": "press", "value": true },
+    { "at_ms": 12100, "device": "S0", "action": "press", "value": false }
+  ],
+  "expect": {
+    "console": [
+      "pantalla en linea",
+      "marcha \\(pantalla\\), arranque 1",
+      "paro \\(pantalla\\)",
+      "tiempo de marcha 5 s",
+      "marcha \\(S1\\), arranque 2",
+      "paro \\(fin de tiempo\\)",
+      "marcha \\(pantalla\\), arranque 3",
+      "FALLA KM1 sin confirmacion",
+      "paro \\(S0\\)"
+    ],
+    "signals": [
+      { "at_ms": 1500, "Q0_0": 1, "Q0_1": 1 },
+      { "at_ms": 2400, "Q0_0": 0 },
+      { "at_ms": 7000, "Q0_0": 1, "Q0_2": 0 },
+      { "at_ms": 9500, "Q0_0": 0 },
+      { "at_ms": 11500, "Q0_0": 0, "Q0_2": 1 },
+      { "at_ms": 12800, "Q0_2": 0 }
+    ],
+    "scene": {
+      "state": [
+        { "at_ms": 1500, "KM1.closed": true, "H1.lit": true, "HMI1.pagina": 16 },
+        { "at_ms": 2900, "HMI1.pagina": 17 },
+        { "at_ms": 3900, "HMI1.pagina": 16 },
+        { "at_ms": 5500, "KM1.closed": true, "HMI1.pagina": 16 },
+        { "at_ms": 9500, "KM1.closed": false },
+        { "at_ms": 11500, "H2.lit": true, "KM1.closed": false },
+        { "at_ms": 12800, "H2.lit": false }
+      ]
+    }
+  }
+}
