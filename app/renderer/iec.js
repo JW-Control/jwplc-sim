@@ -13,7 +13,9 @@
 
   const spec = () => window.JwsimScene?.specForSave?.() ?? { devices: [], wiring: [] };
   const has = () => (window.JwsimScene?.specForView?.()?.devices ?? []).some((d) => d.type !== "jwsim/jwplc-basic");
-  const title = () => document.title.replace(/\s+—\s+JWPLC Sim$/, "").replace(/^JWPLC Sim$/, "");
+  // Título del plano (cajetín): el nombre del proyecto (.jwsim) si tiene uno;
+  // si no, el del sketch (título de la ventana).
+  const title = () => window.JwsimProject?.()?.name || document.title.replace(/^● /, "").replace(/\s+—\s+JWPLC Sim$/, "").replace(/^JWPLC Sim$/, "");
 
   // ---------- estado en vivo (snapshot)
   const polesOf = (rep) => S.snap?.poles?.[rep] ?? [];
