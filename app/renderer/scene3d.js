@@ -5761,7 +5761,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     return { size: [bw, kit.board.h], layout, door };
   })();
   const PL = labPL ?? (bench ? null : spec.plant3d?.panel ?? null);
-  const LAY = PL?.layout && Object.keys(PL.layout).length ? PL.layout : null;
+  let LAY = PL?.layout && Object.keys(PL.layout).length ? PL.layout : null;
   const SIZE = Array.isArray(PL?.size) ? PL.size : null;
   const DOOR = PL?.door && typeof PL.door === "object" ? PL.door : null;
   const W = SIZE ? Math.max(0.25, Math.min(2.4, q25(Number(SIZE[0]) || 0.8))) : Math.max(0.6, Math.min(1.7, Math.ceil((Math.max(rowW(row1), rowW(row2), bench ? benchCols * 0.175 : 0) + 0.25) / 0.05) * 0.05));
@@ -5879,6 +5879,54 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const VDW = COMPACT ? 0.04 : 0.05;
   const hx1 = COMPACT ? -W / 2 + 0.025 + VDW : -W / 2 + 0.075;
   const hx2 = W / 2 - (COMPACT ? 0.025 : 0.05);
+  // Gabinete mural sin armado a mano: acomodo automático a medida real. Las
+  // filas (protecciones, fuente y PLC; luego contactores y relés) van de
+  // arriba abajo, cada una en su riel DIN, pegadas a la canaleta vertical de
+  // la izquierda; si una fila no entra a lo ancho sigue en el riel de abajo.
+  // Canaleta de 40 × 40 arriba, entre filas y abajo, con el mismo hueco libre
+  // a cada lado de cada fila. La bornera de salida (X0) y la barra de tierra
+  // van en el último riel si sobra lugar; si no, en un riel propio.
+  if (COMPACT && !LAY) {
+    const pw = W - 0.05;
+    const ph = H - 0.05;
+    const xL = VDW + 0.015;
+    const xR = pw - 0.01;
+    const dg = 0.005; // entre equipos del mismo riel
+    const rows = [];
+    for (const grp of [row1, row2]) {
+      let cur = null;
+      for (const m of grp) {
+        if (!cur || cur.w + dg + m.w > xR - xL) rows.push((cur = { items: [], w: -dg, h: 0 }));
+        cur.items.push(m);
+        cur.w += dg + m.w;
+        cur.h = Math.max(cur.h, m.h);
+      }
+    }
+    const earth = of("earth-bar");
+    const extra = 0.1 + earth.length * 0.115 + 0.015;
+    const last = rows.at(-1);
+    const strip = last && xR - xL - last.w >= extra ? last : (rows.push({ items: [], w: -dg, h: 0.045 }), rows.at(-1));
+    const yHi = ph - 0.01 - DS; // bajo la canaleta de arriba
+    const yLo = 0.005 + DS; // sobre la canaleta de abajo
+    const n = rows.length;
+    const c = Math.max(0.012, (yHi - yLo - rows.reduce((a, r) => a + r.h, 0) - (n - 1) * DS) / (2 * n));
+    const lay = {};
+    let top = yHi;
+    for (const r of rows) {
+      const yc = top - c - r.h / 2;
+      let x = xL;
+      for (const m of r.items) {
+        lay[m.id] = [x, yc - m.h / 2];
+        x += m.w + dg;
+      }
+      if (r === strip) {
+        lay.X0 = [r.items.length ? x + 0.01 : xL, yc - 0.0225];
+        earth.forEach((d, i) => (lay[d.id] = [xR - 0.1 - i * 0.115, yc - 0.0125]));
+      }
+      top = yc - r.h / 2 - c - DS;
+    }
+    LAY = lay;
+  }
   if (!LAY) for (const y of new Set([yTop, yMid, yLow])) duct(y, hx2 - hx1, (hx1 + hx2) / 2);
   const vdX = COMPACT ? -W / 2 + 0.025 + VDW / 2 : -W / 2 + 0.05;
   // La vertical se ajusta a las canaletas que se ven (en el gabinete mural, de la de arriba a la de abajo).
@@ -5965,7 +6013,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const plateTop = PLATE.bottom + PLATE.h;
     const hiTop = Math.max(...items.map(top));
     const need = DS + 0.01 - 1e-6; // hueco mínimo para una canaleta
-    if (plateTop - hiTop >= need) ducts.push(Math.min(plateTop - DS / 2 - 0.01, hiTop + DS / 2 + 0.02));
+    // En el gabinete mural la canaleta de arriba va pegada al techo de la placa.
+    if (plateTop - hiTop >= need) ducts.push(COMPACT ? plateTop - DS / 2 - 0.01 : Math.min(plateTop - DS / 2 - 0.01, hiTop + DS / 2 + 0.02));
     for (let i = 0; i + 1 < rows.length; i++) {
       const lo = Math.min(...rows[i].items.map(bot));
       const hi = Math.max(...rows[i + 1].items.map(top));
@@ -5977,7 +6026,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // En el gabinete mural la bornera va en el último riel y la canaleta queda al pie.
     const tbTop = COMPACT ? PLATE.bottom : yTb + 0.04;
     if (COMPACT && loBot - tbTop < need) g.userData.overflow = [...(g.userData.overflow ?? []), `sin lugar para la canaleta de abajo (${Math.round((loBot - tbTop) * 1000)} mm de ${Math.round(DS * 1000 + 10)})`];
-    if (loBot - tbTop >= need) ducts.push(COMPACT ? Math.max(PLATE.bottom + DS / 2 + 0.005, loBot - DS / 2 - 0.02) : Math.max(tbTop + 0.035, loBot - 0.05));
+    if (loBot - tbTop >= need) ducts.push(COMPACT ? PLATE.bottom + DS / 2 + 0.005 : Math.max(tbTop + 0.035, loBot - 0.05));
     if (COMPACT && ducts.length) {
       vdBox.y1 = Math.min(...ducts);
       vdBox.y2 = Math.max(...ducts);
@@ -5990,8 +6039,12 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     for (const r of rows) {
       if (r.items.every((a) => a.strip)) continue; // su riel lo pone la bornera
       // El riel se corta dentro de la placa (y a la derecha de la canaleta vertical del gabinete mural).
-      const x1 = Math.max(Math.min(...r.items.map((a) => a.cx - a.m.w / 2)) - 0.03, COMPACT ? hx1 + 0.003 : PLATE.left + 0.01);
-      const x2 = Math.min(Math.max(...r.items.map((a) => a.cx + a.m.w / 2)) + 0.03, PLATE.left + PLATE.w - 0.01);
+      // Gabinete mural: el riel sobresale 1,5 cm de sus equipos; el de la
+      // bornera de salida lo pone ella, a su largo.
+      const ri = COMPACT ? r.items.filter((a) => !a.strip) : r.items;
+      const ov = COMPACT ? 0.015 : 0.03;
+      const x1 = Math.max(Math.min(...ri.map((a) => a.cx - a.m.w / 2)) - ov, COMPACT ? hx1 + 0.003 : PLATE.left + 0.01);
+      const x2 = Math.min(Math.max(...ri.map((a) => a.cx + a.m.w / 2)) + ov, PLATE.left + PLATE.w - 0.01);
       railRuns.push({ x1, x2, y: r.y });
       const rail = box(x2 - x1, 0.035, 0.008, railM);
       rail.position.set((x1 + x2) / 2, r.y, zf + 0.004);
@@ -6820,15 +6873,20 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // La borna de salida lleva el borne del equipo de campo que alimenta.
       mark(tb.end, g, x, tbY + 0.02, zf + 0.064);
       g.add(run([[x, tbY + 0.022, zf + 0.05], [x, yTbDuct - DS / 2 + 0.008, zIn]], R, wm(hex)));
-      g.add(run([[x, tbY - 0.022, zf + 0.05], [x, y0 + 0.012, zf + 0.05]], R * 1.3, wm(hex)));
+      // Gabinete mural: el cable de campo baja a la canaleta de abajo y sale por ella al prensaestopa.
+      const dBot = COMPACT ? g.userData.ductsY?.filter((y) => y < tbY - 0.03).sort((p, q) => p - q)[0] : null;
+      g.add(run(dBot != null ? [[x, tbY - 0.022, zf + 0.05], [x, dBot + DS / 2 - 0.008, zIn]] : [[x, tbY - 0.022, zf + 0.05], [x, y0 + 0.012, zf + 0.05]], R * 1.3, wm(hex)));
     });
-    const endStop = box(0.006, COMPACT ? 0.05 : 0.08, 0.065, mat(0x2b2f35));
-    endStop.position.set(tbX0 - pitch, tbY, zf + 0.032);
+    const endStop = box(0.006, COMPACT ? 0.045 : 0.08, COMPACT ? 0.05 : 0.065, mat(COMPACT ? 0x59606a : 0x2b2f35));
+    endStop.position.set(tbX0 - pitch, tbY, zf + (COMPACT ? 0.025 : 0.032));
     const endStop2 = endStop.clone();
     endStop2.position.x = tbX0 + tbs.length * pitch;
-    const tr1 = COMPACT ? Math.max(hx1 + 0.003, tbX0 - pitch - 0.02) : tbX0 - pitch / 2 - 0.02;
+    let tr1 = COMPACT ? Math.max(hx1 + 0.003, tbX0 - pitch - 0.02) : tbX0 - pitch / 2 - 0.02;
     const tr2 = COMPACT ? Math.min(PLATE.left + PLATE.w - 0.01, tbX0 + tbs.length * pitch + 0.02) : tbX0 + tbs.length * pitch - pitch / 2 + 0.02;
-    const tbRail = box(Math.max(0.05, tr2 - tr1), 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
+    // Si la bornera sigue en el riel de sus equipos, su tramo empieza donde termina ese riel.
+    const shared = COMPACT ? railRuns.find((r) => Math.abs(r.y - tbY) < 0.005 && r.x1 < tr1 && r.x2 > tr1) : null;
+    if (shared) tr1 = shared.x2;
+    const tbRail = box(Math.max(0.01, tr2 - tr1), 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
     tbRail.position.set((tr1 + tr2) / 2, tbY, zf + 0.004);
     if (COMPACT && tbs.length) railRuns.push({ x1: tr1, x2: tr2, y: tbY, terms: tbs.length });
     if (tbs.length || !bench) g.add(endStop, endStop2, tbRail);
