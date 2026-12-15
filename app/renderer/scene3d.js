@@ -15,6 +15,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { buildPiece, footprint, gridAlign, setupArmar } from "./scene3d-armar.js";
 import { bornesPara, cajaDe, pendientesDe, piezaPara } from "./biblioteca-piezas.mjs";
+import { camino, diametroCable, entrada, llenado, ranura, redCanaletas, salidaBorne } from "./tablero-ruteo.mjs";
 
 const COL = {
   frame: 0x5b6470, belt: 0x23272d, roller: 0x9aa3ad, piece: 0xf08a24, floor: 0x1b1f24, grid: 0x2c333b,
@@ -4657,7 +4658,7 @@ function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
 /** Bornes de la ficha en los ejes del modelo del tablero: { tid: [x, y, z, sale hacia arriba] }. */
 function libTerms(d, ficha, tids, c = cajaDe(ficha), AP = libApoyo()) {
   const terms = {};
-  for (const [tid, b] of Object.entries(bornesPara(d, ficha, tids))) terms[tid] = [b.pos[0] - c.cx, b.pos[1] - c.cy, b.pos[2] + AP, b.arriba];
+  for (const [tid, b] of Object.entries(bornesPara(d, ficha, tids))) terms[tid] = [b.pos[0] - c.cx, b.pos[1] - c.cy, b.pos[2] + AP, b.arriba, b.dir];
   return terms;
 }
 
@@ -5759,7 +5760,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const ficha = piezaPara({ ...d, conTermico: mounted.has(d.id) }, LIB.piezas);
     if (!ficha || t === "timer-cyclic") return null;
     const corte = t === "power-230vac" || t === "breaker" || t === "rcd" || t === "motor-protector";
-    const rotulo = t === "breaker" ? `${d.params?.curve ?? "C"}${d.params?.In ?? 6}` : t === "rcd" ? `${d.params?.idn ?? 30} mA` : t === "motor-protector" ? String(d.params?.ajuste ?? d.params?.range ?? "").replace(/\s*A$/, "") : "";
+    const rotulo = t === "breaker" ? `${d.params?.curve ?? "C"}${d.params?.In ?? 6}` : t === "motor-protector" ? String(d.params?.ajuste ?? d.params?.range ?? "").replace(/\s*A$/, "") : "";
     const m = libModel(d, ficha, tidsOf(d.id), { testigo: t !== "breaker" && t !== "power-230vac", rotulo });
     if (!m) return null;
     libUsed.push({ id: d.id, pieza: ficha.id, pendientes: m.pendientes });
@@ -6886,8 +6887,40 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       if (!wireM.has(hex)) wireM.set(hex, mat(hex, { roughness: 0.5 }));
       return wireM.get(hex);
     };
-    const R = 0.0032;
+    // Gabinete mural: trazado de taller (tablero-ruteo.mjs). Cada cable a su
+    // diámetro real, sale recto del borne, dobla con radio a la ranura de la
+    // canaleta y sigue por la red de canaletas; de ahí salen su largo y el
+    // llenado de cada canaleta.
+    const EPL = COMPACT;
+    const secOf = (w) => (Number(w?.seccion) > 0 ? Number(w.seccion) : 1.5);
+    const R = EPL ? diametroCable(1.5) / 2 : 0.0032;
     const zIn = zf + Math.min(0.045, DS * 0.6); // los cables entran a la canaleta por su ranura
+    const pasoRanura = libDuct ? (Number(libDuct.medidas_mm?.ranura_ancho) + Number(libDuct.medidas_mm?.diente_ancho)) / 1000 || 0 : 0;
+    const tendidos = []; // un tendido por cable: sus dos puntas en la red de canaletas
+    // Punteras: el color indica la sección (código habitual de taller).
+    const PUNTERA = { 0.5: 0xf2f2f2, 0.75: 0x9aa1a9, 1: 0xd8282d, 1.5: 0x23272d, 2.5: 0x2a6fdb, 4: 0x9aa1a9, 6: 0xf2cf1d };
+    const stubEpl = (p, hex, sec) => {
+      const d = diametroCable(sec);
+      const sg = Math.sign(p.toY - p.y) || -1;
+      const k = nth(`${p.x.toFixed(4)},${p.y.toFixed(4)},${p.z.toFixed(4)}`);
+      // Dos cables en un borne van lado a lado.
+      const pos = [p.x + (k ? (k % 2 ? 1 : -1) * Math.ceil(k / 2) * d * 0.55 : 0), p.y, p.z];
+      const duc = ductRects.find((r) => p.toY > r.y1 && p.toY < r.y2);
+      const xs = duc && pasoRanura ? Math.min(duc.x2 - pasoRanura / 2, Math.max(duc.x1 + pasoRanura / 2, ranura(p.x, duc.x1, pasoRanura))) : p.x;
+      // Cada cable de una ranura a su altura (uno sobre otro; llena la ranura y pasa al costado).
+      const j = nth(`ranura:${xs.toFixed(4)},${sg},${duc ? duc.y1.toFixed(3) : p.toY.toFixed(3)}`);
+      const fin = [xs + Math.floor(j / 6) * d, p.toY, zIn + 0.008 - (j % 6) * d * 1.05];
+      const sale = p.sale ?? [0, sg, 0];
+      const s = salidaBorne({ pos, sale, fin, llega: [0, sg, 0], recto: Math.max(0.008, d * 2.5) });
+      const c = new THREE.CatmullRomCurve3(s.puntos.map((q) => new THREE.Vector3(...q)), false, "centripetal");
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 16, d / 2, 6, false), wm(hex)));
+      const n = Math.hypot(...sale) || 1;
+      const pun = cyl(d * 0.62, 0.006, wm(PUNTERA[sec] ?? 0x23272d), 8);
+      pun.position.set(pos[0] + (sale[0] / n) * 0.003, pos[1] + (sale[1] / n) * 0.003, pos[2] + (sale[2] / n) * 0.003);
+      pun.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(sale[0] / n, sale[1] / n, sale[2] / n));
+      g.add(pun);
+      return { x: xs, y: duc ? (duc.y1 + duc.y2) / 2 : p.toY, extra: s.largo };
+    };
     // Bornes donde se apoyan las puntas del multímetro (modo Diagnóstico).
     const mark = (end, parent, x, y, z) => {
       if (!termPts.has(end)) termPts.set(end, { parent, pos: [x, y, z] });
@@ -6902,8 +6935,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       if (!a) return null;
       const m = a.m;
       if (m.terms?.[tid]) {
-        const [lx, ly, lz, up] = m.terms[tid];
-        return { x: a.cx + lx, y: a.y + ly, z: zf + lz, toY: up ? a.upY - DS / 2 + 0.008 : a.downY + DS / 2 - 0.008 };
+        const [lx, ly, lz, up, dir] = m.terms[tid];
+        // Con ficha: el cable sale en contra de la dirección de entrada del borne.
+        return { x: a.cx + lx, y: a.y + ly, z: zf + lz, toY: up ? a.upY - DS / 2 + 0.008 : a.downY + DS / 2 - 0.008, ...(Array.isArray(dir) ? { sale: dir.map((v) => -v) } : {}) };
       }
       const t = API?.terminalOf?.(end);
       if (!t) return null;
@@ -7020,16 +7054,27 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // Laboratorio: lo que va a un equipo de la placa (bobina, final de carrera)
       // está cableado por dentro del banco (sin bornera de salida a la planta).
       if (kit && kind.includes("field")) continue;
+      const puntas = [null, null];
       ends.forEach((e, i) => {
         if (kind[i] === "rail") {
           const p = railEnd(e);
           if (p && !p.hidden) {
-            stub(p, hex);
+            if (EPL) puntas[i] = stubEpl(p, hex, secOf(w));
+            else stub(p, hex);
             mark(e, g, p.x, p.y, p.z + 0.006);
           }
-        } else if (kind[i] === "door") doorEnd(e, hex);
-        else tbs[tbIdx(e)].hexes.push(hex);
+        } else if (kind[i] === "door") {
+          doorEnd(e, hex);
+          // Hasta el mando: por la canaleta vertical al mazo, la bisagra y la puerta.
+          const q = doorAt.get(split(e)[0]);
+          puntas[i] = { x: vdX, y: y0 + loomY, extra: 0.3 + Math.abs(q.cx) + Math.abs(q.cy - loomY), aprox: true };
+        } else {
+          const k = tbIdx(e);
+          tbs[k].hexes.push(hex);
+          puntas[i] = { tb: k };
+        }
       });
+      if (EPL) tendidos.push({ w, puntas });
     }
     // Bornera de salida al pie: del lado de adentro sube a la canaleta, del
     // lado del campo baja al prensaestopa.
@@ -7053,6 +7098,33 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if (COMPACT && tbX0 + tbs.length * pitch > hx2) g.userData.overflow = [...(g.userData.overflow ?? []), `bornera de salida (${tbs.length} bornes) no entra en el último riel`];
     g.userData.fieldTerms = tbs.map((tb) => tb.end);
     if (COMPACT && tbs.length) g.userData.stripBox = { x1: tbX0 - pitch / 2, x2: tbX0 + (tbs.length - 0.5) * pitch, y: tbY, h: 0.045 };
+    if (EPL) {
+      // Largo de cada cable por la red de canaletas y llenado de cada canaleta.
+      const mid = (r) => (r.y1 + r.y2) / 2;
+      const red = redCanaletas([...ductRects.map((r, i) => ({ id: `H${i + 1}`, x1: r.x1, x2: r.x2, y1: mid(r), y2: mid(r) })), ...(kit ? [] : [{ id: "V1", x1: vdX, x2: vdX, y1: vdBox.y1 - DS / 2, y2: vdBox.y2 + DS / 2 }])]);
+      const cables = [];
+      for (const { w, puntas } of tendidos) {
+        const pts = puntas.map((q) => (q && q.tb != null ? { x: tbX0 + q.tb * pitch, y: yTbDuct, extra: Math.abs(yTbDuct - DS / 2 - tbY) } : q));
+        const sec = secOf(w);
+        // Sin lugar conocido para un borne (equipo genérico sin ese borne): queda sin largo.
+        const A = pts[0] && pts[1] ? entrada(red, pts[0].x, pts[0].y) : null;
+        const B = A ? entrada(red, pts[1].x, pts[1].y) : null;
+        const c = camino(red, A, B);
+        if (!c) {
+          cables.push({ de: w.from, a: w.to, seccion: sec, largo: null, canaletas: [] });
+          continue;
+        }
+        cables.push({ de: w.from, a: w.to, seccion: sec, largo: +(c.largo + A.d + B.d + pts[0].extra + pts[1].extra).toFixed(3), canaletas: c.tramos.map((t) => t.id), d: diametroCable(sec), tramos: c.tramos, ...(pts.some((q) => q.aprox) ? { aprox: true } : {}), ...(Number(w.seccion) > 0 ? {} : { seccionSupuesta: true }) });
+      }
+      // Sección útil de la canaleta: la de la ficha o, sin ficha, su interior.
+      const util = Number(libDuct?.capacidad?.seccion_util_mm2) > 0 ? Number(libDuct.capacidad.seccion_util_mm2) / 1e6 : (DS - 0.003) * (DS - 0.004);
+      const fill = llenado(cables, util);
+      g.userData.cableado = {
+        cables: cables.map(({ d, tramos, ...c }) => c),
+        canaletas: Object.fromEntries(Object.entries(fill).map(([id, f]) => [id, { cables: f.cables, llenado: +f.llenado.toFixed(3) }])),
+        total: +cables.reduce((a, c) => a + (c.largo ?? 0), 0).toFixed(2),
+      };
+    }
     tbs.forEach((tb, i) => {
       const x = tbX0 + i * pitch;
       const pe = /\.(PE|GND|SH|SHIELD)$/.test(tb.end);
@@ -9107,6 +9179,8 @@ window.Jwsim3D = {
     }
     return frameObj();
   },
+  /** Cableado del gabinete mural: largo de cada cable (m) por la red de canaletas y llenado de cada canaleta. */
+  cableado: () => V.panel?.group.userData.cableado ?? null,
   /** Para pruebas: punto del borne `equipo.borne` de un equipo del riel, en metros desde la esquina inferior izquierda de la placa y sobre ella. */
   bornePlaca(end) {
     const g = V.panel?.group;

@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: 2026 JW Control
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Prueba E2E del tablero 3D con la biblioteca de piezas JW Panel (Electron +
-// Playwright). La biblioteca no viene con el Sim: la prueba necesita su
-// carpeta en JWSIM_BIBLIOTECA y, sin ella, se salta.
+// Playwright). La biblioteca no viene con el Sim: con su carpeta en
+// JWSIM_BIBLIOTECA se prueban todos los criterios; sin ella, solo que el
+// gabinete mural sigue con los modelos genéricos (SIN_BIBLIOTECA) y CABLEADO.
 //   CARGA      la biblioteca se lee y sus modelos se abren
 //   PIEZAS     en el gabinete mural, cada equipo con ficha usa su modelo y su
 //              medida (ancho × alto de la ficha), y el riel y la canaleta
 //   BORNES     cada cable sale del borne de la ficha (misma X, Y y Z)
 //   SIN_FICHA  lo que no tiene ficha sigue con el modelo genérico
-//   MANIOBRA   en marcha, un clic en el termomagnético lo abre
+//   CABLEADO   cada cable tiene su largo por la red de canaletas y cada
+//              canaleta su llenado
 // Capturas en build/gates/3d-biblioteca/.
 // En Linux sin pantalla: xvfb-run -a node app/tests/e2e-3d-biblioteca.mjs
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
@@ -22,10 +24,8 @@ const APP = resolve(import.meta.dirname, "..");
 const ROOT = resolve(APP, "..");
 const LIBDIR = process.env.JWSIM_BIBLIOTECA;
 const log = (m) => console.log(`[e2e] ${m}`);
-if (!LIBDIR || !existsSync(join(LIBDIR, "indice.json"))) {
-  log("SALTADA: falta JWSIM_BIBLIOTECA con la carpeta de la biblioteca JW Panel");
-  process.exit(0);
-}
+const CON = !!LIBDIR && existsSync(join(LIBDIR, "indice.json"));
+if (!CON) log("Sin JWSIM_BIBLIOTECA: se prueba solo el gabinete mural con modelos genéricos");
 const OUT = join(ROOT, "build", "gates", "3d-biblioteca");
 mkdirSync(OUT, { recursive: true });
 const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
@@ -36,8 +36,10 @@ const ficha = (id) => JSON.parse(readFileSync(join(LIBDIR, "piezas", `${id}.json
 createRequire(import.meta.url)("electron");
 const args = [APP, `--user-data-dir=${userData}`];
 if (process.platform === "linux" && process.getuid?.() === 0) args.unshift("--no-sandbox");
-const app = await electron.launch({ args, env: { ...process.env, JWSIM_WORKSPACE: workspace, JWSIM_HOME: join(ROOT, ".jwsim") } });
+const errores = [];
+const app = await electron.launch({ args, env: { ...process.env, JWSIM_BIBLIOTECA: CON ? LIBDIR : "", JWSIM_WORKSPACE: workspace, JWSIM_HOME: join(ROOT, ".jwsim") } });
 const win = await app.firstWindow();
+win.on("pageerror", (e) => errores.push(String(e?.message ?? e)));
 await win.setViewportSize?.({ width: 1500, height: 950 }).catch(() => {});
 await win.waitForSelector(".monaco-editor .view-lines", { timeout: 60000 });
 await win.waitForFunction(() => window.jwsimTest.archs().length > 0, null, { timeout: 20000 });
@@ -94,8 +96,16 @@ try {
     window.JwsimScene.load(sc);
     window.jwsimTest.scene.view("3d");
   }, ESCENA);
-  const loaded = await until(() => t(() => window.Jwsim3D.biblioteca().lista && !!window.Jwsim3D.biblioteca().tablero), 20000);
+  if (!CON) {
+    await until(() => t(() => !!window.Jwsim3D.boardDev("Q0")), 15000);
+    await sleep(1500);
+    const lib = await t(() => window.Jwsim3D.biblioteca());
+    const q0 = await t(() => window.Jwsim3D.boardDev("Q0"));
+    criteria.SIN_BIBLIOTECA = { pass: !lib.lista && !lib.tablero && !!q0 && Math.abs(q0.w - 0.036) < 1e-6 && Math.abs(q0.h - 0.085) < 1e-6, detail: `Q0 genérico de ${q0?.w} × ${q0?.h} m` };
+  }
+  const loaded = !CON || await until(() => t(() => window.Jwsim3D.biblioteca().lista && !!window.Jwsim3D.biblioteca().tablero), 20000);
   const lib = await t(() => window.Jwsim3D.biblioteca());
+  if (CON) {
   criteria.CARGA = { pass: loaded && lib.fichas > 0, detail: `versión ${lib.version}, ${lib.fichas} fichas` };
   await sleep(1200);
   const usadas = Object.fromEntries((lib.tablero?.piezas ?? []).map((p) => [p.id, p.pieza]));
@@ -132,6 +142,15 @@ try {
     if (err > 0.6) malB.push(`${end}: ${mm.map((v) => v.toFixed(1))} en vez de ${b.pos_mm}`);
   }
   criteria.BORNES = { pass: malB.length === 0, detail: malB.join("; ") || "8 bornes en el lugar de su ficha" };
+  }
+  const cab = await t(() => window.Jwsim3D.cableado());
+  const sinLargo = (cab?.cables ?? []).filter((c) => !(c.largo > 0.03 && c.largo < 3));
+  const puente = cab?.cables.find((c) => c.de === "Q0.2" && c.a === "Q1.1");
+  const llenos = Object.entries(cab?.canaletas ?? {});
+  criteria.CABLEADO = {
+    pass: !!cab && cab.cables.length === ESCENA.wiring.length && sinLargo.length <= (CON ? 0 : 2) && puente?.largo < 0.6 && llenos.length > 0 && llenos.every(([, f]) => f.llenado > 0 && f.llenado < 1),
+    detail: cab ? `${cab.cables.length} cables, ${cab.total} m; Q0.2→Q1.1 ${puente?.largo} m; llenado ${llenos.map(([id, f]) => `${id} ${Math.round(f.llenado * 100)} %`).join(", ")}${sinLargo.length ? `; sin largo: ${sinLargo.map((c) => `${c.de}→${c.a}`).join(", ")}` : ""}` : "sin datos",
+  };
   await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "tablero.png") });
   const pa = await t(() => window.Jwsim3D.panelAt());
   if (pa) {
@@ -143,6 +162,7 @@ try {
     await sleep(900);
     await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "detalle.png") });
   }
+  criteria.SIN_ERRORES = { pass: errores.length === 0, detail: errores.join("; ") || "sin errores en la página" };
 } catch (e) {
   criteria.ERROR = { pass: false, detail: String(e?.stack ?? e) };
 } finally {

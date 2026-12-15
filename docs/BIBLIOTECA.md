@@ -50,3 +50,21 @@ Código: `app/lib/biblioteca.mjs` (lectura de la carpeta),
 
 Pruebas: `node --test app/tests/biblioteca.test.mjs` y, con la biblioteca en
 `JWSIM_BIBLIOTECA`, `node app/tests/e2e-3d-biblioteca.mjs`.
+
+## Cableado de taller en el gabinete mural
+
+En el gabinete mural (con o sin biblioteca) los cables se tienden como en un
+armado real (`app/renderer/tablero-ruteo.mjs`):
+
+- cada cable va a su diámetro exterior real según su sección (campo
+  `seccion` del cable, en mm²; sin dato se supone 1,5 mm²) y lleva su puntera;
+- sale recto del borne en la dirección que da la ficha, dobla con radio y
+  entra a la canaleta por la ranura más cercana, cada cable a su altura;
+- por dentro sigue la red de canaletas por el camino más corto.
+
+De ese trazado sale `window.Jwsim3D.cableado()`: el largo de cada cable (m),
+las canaletas por las que pasa y el llenado de cada canaleta. El tramo hasta
+los mandos de la puerta es aproximado (`aprox`), y los cables sin sección en
+la escena quedan marcados (`seccionSupuesta`).
+
+Prueba: `node --test app/tests/tablero-ruteo.test.mjs`.
