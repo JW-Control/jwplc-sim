@@ -6603,9 +6603,16 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const x = p.cx - hw / 2 + fx * hw;
       const y = p.cy + (up ? 1 : -1) * (p.h ? p.h / 2 - 0.01 : 0.026);
       const k = doorWires++;
-      const y2 = y + (up ? 1 : -1) * (k % 4) * 0.004;
-      const xe = 0.03 + (k % 6) * 0.004;
-      const zb = -0.06 - (k % 3) * 0.003;
+      // Cada cable con su propio carril, a más de un diámetro del vecino (si no,
+      // los tubos se cruzan y los colores parpadean): en la salida del mando,
+      // uno por cable de ese lado; en la bajada por la bisagra, una grilla de
+      // 6 columnas por capas.
+      const side = `${id}|${up ? "t" : "b"}`;
+      const j = nth(`door:${side}`);
+      const GAP = 0.0062;
+      const y2 = y + (up ? 1 : -1) * (0.006 + j * GAP);
+      const xe = 0.026 + (k % 6) * GAP;
+      const zb = -0.05 - Math.floor(k / 6) * GAP;
       // Banco: el cable sube por detrás del mando hasta la canaleta de abajo del riel.
       if (bench) hinge.add(run([[x, y, -0.03], [x, yLow - y0 - 0.03, -0.03]], R * 0.85, wm(hex)));
       else hinge.add(run([[x, y, -0.05], [x, y2, zb], [xe, y2, zb], [xe, loomY, zb]], R * 0.85, wm(hex)));
@@ -8449,7 +8456,12 @@ window.Jwsim3D = {
   /** Para pruebas: equipos de campo dibujados en 3D. */
   fieldIds: () => (V.field ?? []).map((f) => f.id),
   /** Para pruebas: rotores de modelos importados, con su motor y su giro acumulado. */
-  modelRotors: () => (V.modelRotors ?? []).map((r) => ({ id: r.id, rot: r.node.rotation[r.axis] })),
+  modelRotors: () =>
+    (V.modelRotors ?? []).map((r) => {
+      const p = r.node.getWorldPosition(new THREE.Vector3());
+      const sc = p.clone().project(V.camera);
+      return { id: r.id, rot: r.node.rotation[r.axis], pos: p.toArray(), screenX: sc.x, name: r.name ?? r.node.parent?.name ?? r.node.name };
+    }),
   /** Para pruebas: posición del acople de cada electrobomba. */
   pumpsAt() {
     const v = new THREE.Vector3();
