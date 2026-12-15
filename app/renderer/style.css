@@ -8952,3 +8952,7 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
 .view3d-fault[hidden] {
   display: none;
 }
+.iec-pos {
+  font-size: 6px;
+  fill: var(--iec-soft);
+}

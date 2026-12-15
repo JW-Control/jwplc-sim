@@ -46,11 +46,11 @@
   const T = (x, y, s, cls = "", anchor = "middle", extra = "") => `<text class="iec-t ${cls}" x="${x}" y="${y}" text-anchor="${anchor}"${extra}>${esc(s)}</text>`;
   const L = (x1, y1, x2, y2, cls = "") => `<line class="iec-l ${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
 
-  function actuator(act, x, y) {
+  function actuator(act, x, y, axAt) {
     // Varilla de mando punteada desde la lengüeta hacia la izquierda y el
     // símbolo del accionamiento en su extremo.
     if (!act || act === "plc") return "";
-    const ax = x - 24;
+    const ax = axAt ?? x - 24;
     let s = L(x - 5, y, ax, y, "iec-mech");
     switch (act) {
       case "push":
@@ -110,6 +110,30 @@
     return { s, yMech: Y(-10), xMech: x - 2.5 * kx };
   }
 
+  // Diagrama de posiciones del selector (IEC 60617, como en QElectroTech):
+  // las posiciones rotuladas sobre la varilla, con un punto en la que
+  // cierra este contacto y un trazo en las demás.
+  const POS = {
+    "selector-3": { names: ["I", "0", "II"], at: { "13-14": "I", "23-24": "II" } },
+    "selector-2": { names: ["0", "I"], at: { "13-14": "I", "21-22": "0" } },
+  };
+  const posOf = (e) => POS[/selector-[23]$/.exec(e.type ?? "")?.[0] ?? ""];
+  const hasPos = (e) => !!posOf(e)?.at[e.cid];
+  function positions(e, x, y) {
+    const p = posOf(e);
+    const here = p?.at[e.cid];
+    if (!here) return "";
+    const dx = 8;
+    const x0 = x - 14 - dx * (p.names.length - 1);
+    let s = "";
+    p.names.forEach((n, i) => {
+      const px = x0 + i * dx;
+      s += T(px, y - 5, n, "iec-pos");
+      s += n === here ? `<circle class="iec-l iec-fill" cx="${px}" cy="${y}" r="1.8"/>` : L(px, y - 2, px, y + 2);
+    });
+    return s;
+  }
+
   function contact(e, on) {
     const { x, y } = e;
     const c = closed(e);
@@ -145,7 +169,7 @@
         s += L(xb, y - 1.5, xb + dir * 12, y - 1.5) + L(xb, y + 1.5, xb + dir * 12, y + 1.5);
         s += `<path class="iec-l iec-nofill" d="M${xb + dir * 8} ${y - 5}a5 5 0 0 ${dir < 0 ? 0 : 1} 0 10"/>`;
       }
-    } else if (e.act !== "breaker") s += actuator(e.act, x, y);
+    } else if (e.act !== "breaker") s += hasPos(e) ? actuator(e.act, x, y, x - 38) + positions(e, x, y) : actuator(e.act, x, y);
     if (e.act === "plc") s += `<rect class="iec-l iec-nofill iec-plcbox" x="${x - 16}" y="${y - SYM - 2}" width="32" height="${2 * SYM + 4}" rx="2"/>`;
     return { s, cls };
   }
@@ -244,7 +268,8 @@
     const plcBox = e.kind === "plcin" || e.kind === "plcpower";
     const lx = e.x - (isC && e.act && e.act !== "plc" ? 42 : plcBox ? 26 : 20);
     // Dentro del módulo del PLC la designación va una vez, en el marco.
-    let lab = e.inModule ? "" : T(lx, e.y - 2, e.label, "iec-desig", "end");
+    // Con diagrama de posiciones la varilla es más larga: la designación sube.
+    let lab = e.inModule ? "" : T(lx, e.y - (isC && hasPos(e) ? 10 : 2), e.label, "iec-desig", "end");
     // La función va en la franja de arriba de su columna (colTexts).
     if (isC && e.io) lab += T(e.x + 19, e.y + 4, e.io, "iec-io", "start");
     if (e.ref) lab += T(lx, e.y + 11, `/${e.ref}`, "iec-ref", "end", goA(e.ref, e.refPt));
