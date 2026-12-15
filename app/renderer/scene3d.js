@@ -5988,8 +5988,23 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       g.add(foot);
     }
   }
+  // Gabinete mural con biblioteca JW Panel: si hay una ficha de esa medida
+  // (alto × ancho × fondo), el cuerpo y la puerta son los de su modelo. El
+  // origen de la pieza es el centro de la cara de atrás.
+  const mmEq = (a, b) => Math.abs(Number(a) - b * 1000) < 0.5;
+  const libCab = COMPACT ? libTipo("enclosure", (f) => mmEq(f.medidas_mm?.alto, H) && mmEq(f.medidas_mm?.ancho, W) && mmEq(f.medidas_mm?.fondo, D)) : null;
+  const cabSc = libCab ? LIB.escenas.get(libCab.modelo.glb).clone(true) : null;
+  let cabDoor = null;
+  if (cabSc) {
+    cabSc.traverse((o) => {
+      if (o.userData?.jwsim?.rol === "puerta") cabDoor = o;
+    });
+    cabDoor?.removeFromParent();
+    cabSc.position.set(0, y0 + H / 2, -D / 2);
+    g.add(cabSc);
+  }
   // Gabinete con su visera contra la lluvia (va a la intemperie en la azotea).
-  for (const [w, h, d, x, y, z] of bench ? [] : [
+  for (const [w, h, d, x, y, z] of bench || cabSc ? [] : [
     [W, H, 0.02, 0, y0 + H / 2, -D / 2],
     [0.02, H, D, -W / 2, y0 + H / 2, 0],
     [0.02, H, D, W / 2, y0 + H / 2, 0],
@@ -6140,7 +6155,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // Equipos sobre los rieles; esquina inferior izquierda alineada a la malla de 2,5 cm.
   const PLATE = { left: -W / 2 + 0.025, bottom: y0 + 0.025, w: W - 0.05, h: H - 0.05, z: zf };
   g.userData.plate = PLATE;
-  g.userData.lib = LIB.ready && COMPACT0 ? { version: LIB.version, piezas: libUsed, riel: libRiel?.id ?? null, canaleta: libDuct?.id ?? null } : null;
+  g.userData.lib = LIB.ready && COMPACT0 ? { version: LIB.version, piezas: libUsed, riel: libRiel?.id ?? null, canaleta: libDuct?.id ?? null, gabinete: cabSc ? libCab.id : null } : null;
   const at = new Map();
   const railM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
   const railRuns = []; // rieles DIN (para la distribución y la lista de materiales)
@@ -6299,7 +6314,15 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const folioMeshes = [pocket, doc1, doc2, doc3, doc4];
   let handle = null;
   if (!bench) {
-    hinge.add(leaf, ...folioMeshes);
+    if (cabDoor) {
+      // Puerta de la ficha: su eje es el de la bisagra y su cara de afuera queda
+      // donde la de la puerta genérica (ahí apoyan los mandos).
+      const pv = (libCab.partes_moviles ?? []).find((p) => p.rol === "puerta")?.pivote_mm ?? [0, 0, 0];
+      const out = (Number(libCab.puerta?.plano_exterior_z_mm) || D * 1000) - pv[2];
+      cabDoor.position.set(0, H / 2, 0.011 - out / 1000);
+      cabDoor.rotation.set(0, 0, 0);
+      hinge.add(cabDoor, ...folioMeshes);
+    } else hinge.add(leaf, ...folioMeshes);
     for (const y of [0.15, H - 0.15]) {
       const hg = cyl(0.012, 0.08, PM.screw, 12);
       hg.position.set(0, y, 0);
@@ -6440,6 +6463,46 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const m = laundryFront(d, { firmware: laundryPlc(d) });
       dg.add(m.group);
       mods.push({ id: d.id, update: m.update, live: m.live });
+      return;
+    }
+    // Gabinete mural con biblioteca JW Panel: bornes de la ficha en todos los
+    // mandos que la tengan, y el modelo de la ficha en pilotos y zumbador (el
+    // selector conserva su manija del Sim, que gira). El origen de la pieza
+    // es el centro del agujero en la cara exterior de la chapa.
+    const DOOR_OUT = 0.011;
+    const fd = COMPACT0 && LIB.ready && !bench ? piezaPara(d, LIB.piezas) : null;
+    const sd = fd && (t === "lamp" || t === "buzzer") ? LIB.escenas.get(fd.modelo?.glb) : null;
+    if (fd) {
+      const terms = {};
+      for (const [tid, b] of Object.entries(bornesPara(d, fd, tidsOf(d.id)))) terms[tid] = [b.pos[0], b.pos[1], b.pos[2] + DOOR_OUT];
+      doorAt.get(d.id).terms = terms;
+      libUsed.push({ id: d.id, pieza: fd.id, pendientes: pendientesDe(fd), ...(sd ? {} : { soloBornes: true }) });
+    }
+    if (sd) {
+      const inner = sd.clone(true);
+      inner.scale.setScalar(1 / cs);
+      inner.position.z = DOOR_OUT / cs;
+      dg.add(inner);
+      const c = cajaDe(fd);
+      dg.userData.panelSize = [c.w, c.h];
+      if (t === "lamp") {
+        // La lente del modelo se enciende con el color del piloto de la escena.
+        const hex = LAMP_HEX[d.params?.color] ?? LAMP_HEX.verde;
+        let lens = null;
+        inner.traverse((o) => {
+          if (!lens && o.isMesh && /^lente/.test(o.material?.name ?? "")) lens = o;
+        });
+        if (lens) {
+          lens.material = lens.material.clone();
+          lens.material.vertexColors = false;
+          lens.material.color.setHex(dimHex(hex));
+          lamps.push({ id: d.id, lens, hex });
+        }
+      }
+      const tag = plate(0.075, 0.02, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
+      tag.scale.setScalar(1 / cs);
+      tag.position.set(0, -0.034 / cs, 0.012 / cs);
+      dg.add(tag);
       return;
     }
     const isPush = t.startsWith("pushbutton");
@@ -6999,8 +7062,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const up = t ? t.side === "t" : true;
       const ks = p.s ?? 1; // mando a escala (gabinete mural)
       const hw = (p.w ?? 0.044 * ks) * (p.w ? 0.8 : 1);
-      const x = p.cx - hw / 2 + fx * hw;
-      const y = p.cy + (up ? 1 : -1) * (p.h ? p.h / 2 - 0.01 : 0.026 * ks);
+      // Con ficha de la biblioteca: el borne real, detrás de la puerta.
+      const lt = p.terms?.[tid] ?? null;
+      const x = lt ? p.cx + lt[0] : p.cx - hw / 2 + fx * hw;
+      const y = lt ? p.cy + lt[1] : p.cy + (up ? 1 : -1) * (p.h ? p.h / 2 - 0.01 : 0.026 * ks);
       const k = doorWires++;
       // Cada cable con su propio carril, a más de un diámetro del vecino (si no,
       // los tubos se cruzan y los colores parpadean): en la salida del mando,
@@ -7014,8 +7079,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const zb = -0.05 - Math.floor(k / 6) * GAP;
       // Banco: el cable sube por detrás del mando hasta la canaleta de abajo del riel.
       if (bench) hinge.add(run([[x, y, -0.03], [x, yLow - y0 - 0.03, -0.03]], R * 0.85, wm(hex)));
-      else hinge.add(run([[x, y, -0.05], [x, y2, zb], [xe, y2, zb], [xe, loomY, zb]], R * 0.85, wm(hex)));
-      mark(end, hinge, x, y, bench ? -0.012 : -0.058);
+      else hinge.add(run([[x, y, lt ? lt[2] - 0.004 : -0.05], [x, y2, zb], [xe, y2, zb], [xe, loomY, zb]], R * 0.85, wm(hex)));
+      mark(end, hinge, x, y, bench ? -0.012 : lt ? lt[2] - 0.008 : -0.058);
       return id;
     };
     // Clavijas ya enchufadas en cada borne banana (la siguiente va encima).
@@ -7241,8 +7306,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const glandX = (k, n) => -W / 2 + 0.12 + (k * (W - 0.24)) / Math.max(1, n - 1);
   const live = [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live), ...dwins.map((s) => s.screen)];
   // La puerta se hornea aparte (gira entera al abrir y cerrar).
-  if (!bench) bakeStatic(hinge, live);
-  bakeStatic(g, [hinge, loom, ...libFijo, ...live]);
+  if (!bench) bakeStatic(hinge, cabDoor ? [cabDoor, ...live] : live);
+  bakeStatic(g, [hinge, loom, ...libFijo, ...(cabSc ? [cabSc] : []), ...live]);
   if (!bench) {
     g.userData.folioAnim = {
       set(k) {

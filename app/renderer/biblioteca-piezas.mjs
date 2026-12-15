@@ -35,6 +35,11 @@ const CLASES = {
   contactor: { tipo: "contactor", cabe: (d) => !d.conTermico },
   "power-24vdc": { tipo: "power-24vdc", cabe: (d, f) => String(d.params?.model ?? "") === "MDR-20" && Number(f.electrico?.salida_a) === 1 },
   "timer-cyclic": { tipo: "timer" },
+  // Puerta (22 mm). El piloto es el mismo cuerpo en todos los colores: el
+  // color de la lente lo pone la escena.
+  lamp: { tipo: "pilot", mejor: (d, f) => (String(f.id).includes(String(d.params?.color ?? "verde")) ? 1 : 0) },
+  buzzer: { tipo: "buzzer" },
+  "selector-3": { tipo: "selector" },
 };
 
 /**
@@ -45,6 +50,7 @@ const CLASES = {
 const BORNES = {
   "power-230vac": { L: "2", N: "4" },
   rcd: { 3: "N1", 4: "N2" },
+  buzzer: { "+": "X1", "-": "X2" },
   "power-24vdc": { "+V1": "+V", "+V2": "+V", "-V1": "-V", "-V2": "-V", PE: "FG", DCOK1: "DC OK", DCOK2: "DC OK" },
 };
 

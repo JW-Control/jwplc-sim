@@ -32,6 +32,9 @@ Solo en el **gabinete mural** (medida comercial elegida en «Armar el tablero»)
 | Contactor (sin térmico acoplado) | `contactor` | modelo, medidas, bornes |
 | Fuente de 24 VDC modelo MDR-20 | `power-24vdc` | modelo, medidas, bornes |
 | Temporizador cíclico | `timer` | bornes (el cuerpo, con sus perillas, es el del Sim) |
+| Piloto, zumbador | `pilot`, `buzzer` | modelo, medidas, bornes (el color de la lente lo pone la escena) |
+| Selector de 3 posiciones | `selector` | bornes (la manija, que gira, es la del Sim) |
+| Gabinete de la misma medida | `enclosure` | cuerpo y puerta |
 | Riel DIN | `din-rail` | modelo por tramos y plano de apoyo de los aparatos |
 | Canaleta de 40 × 40 | `duct` | modelo por tramos |
 
@@ -62,9 +65,28 @@ armado real (`app/renderer/tablero-ruteo.mjs`):
   entra a la canaleta por la ranura más cercana, cada cable a su altura;
 - por dentro sigue la red de canaletas por el camino más corto.
 
+El resumen (metros por sección, llenado de cada canaleta, avisos) y la lista
+de cables se ven en «Armar el tablero» y en la hoja «Lista de cables» de los
+planos; la lista de materiales toma de ahí los metros de cada sección.
+
 De ese trazado sale `window.Jwsim3D.cableado()`: el largo de cada cable (m),
 las canaletas por las que pasa y el llenado de cada canaleta. El tramo hasta
-los mandos de la puerta es aproximado (`aprox`), y los cables sin sección en
-la escena quedan marcados (`seccionSupuesta`).
+los mandos de la puerta es aproximado (`aprox`), y los cables con sección
+automática quedan marcados (`auto`).
 
-Prueba: `node --test app/tests/tablero-ruteo.test.mjs`.
+## Sección de los cables
+
+Cada cable de la escena puede llevar `seccion` (mm²); se elige en el
+inspector del cable. Sin dato es automática: la menor sección que cumple con
+la protección que alimenta ese tramo (termomagnético, guardamotor, fusible o
+fuente de 24 V), buscada a través de contactos, diferencial y borneras
+(`app/lib/cable-seccion.cjs`). Se avisa cuando:
+
+- la sección admite menos corriente que su protección;
+- la sección no entra en un borne, o es muy delgada para él (rango
+  `seccion_mm2` del borne en la ficha de la biblioteca).
+
+La tabla de corriente admisible es de referencia (PVC en canaleta, 40 °C) y
+no se ha cotejado con la norma: confirmar antes de fabricar.
+
+Pruebas: `node --test app/tests/tablero-ruteo.test.mjs app/tests/cable-seccion.test.mjs`.

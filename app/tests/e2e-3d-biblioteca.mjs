@@ -7,6 +7,8 @@
 //   CARGA      la biblioteca se lee y sus modelos se abren
 //   PIEZAS     en el gabinete mural, cada equipo con ficha usa su modelo y su
 //              medida (ancho × alto de la ficha), y el riel y la canaleta
+//   PUERTA_Y_GABINETE  piloto y zumbador con su modelo, bornes del selector de
+//              su ficha, y cuerpo y puerta del gabinete de su ficha
 //   BORNES     cada cable sale del borne de la ficha (misma X, Y y Z)
 //   SIN_FICHA  lo que no tiene ficha sigue con el modelo genérico
 //   SECCION    la sección automática sale de la protección del tramo; una
@@ -71,6 +73,8 @@ const ESCENA = {
     { id: "KT1", type: "jwsim/timer-cyclic", x: 480, y: 200, params: {} },
     { id: "K1", type: "jwsim/relay", x: 600, y: 200, params: {} },
     { id: "H1", type: "jwsim/lamp", x: 700, y: 200, params: {} },
+    { id: "HA1", type: "jwsim/buzzer", x: 760, y: 200, params: {} },
+    { id: "S1", type: "jwsim/selector-3", x: 820, y: 200, params: {} },
     { id: "plc", type: "jwsim/jwplc-basic", x: 40, y: 400, params: {} },
     { id: "M1", type: "jwsim/motor-1ph", x: 340, y: 400, params: {} },
   ],
@@ -90,6 +94,10 @@ const ESCENA = {
     { from: "KM1.13", to: "H1.X1" },
     { from: "PS1.+V1", to: "K1.A1" },
     { from: "KM1.2", to: "M1.U1" },
+    { from: "H1.X2", to: "Q4.4" },
+    { from: "Q4.2", to: "S1.13" },
+    { from: "S1.14", to: "HA1.+" },
+    { from: "HA1.-", to: "Q4.4" },
   ],
   plant3d: { panel: { size: [0.4, 0.6, 0.2] } },
 };
@@ -125,6 +133,10 @@ try {
   }
   if (!lib.tablero?.riel || !lib.tablero?.canaleta) mal.push("riel o canaleta genéricos");
   criteria.PIEZAS = { pass: mal.length === 0, detail: mal.join("; ") || `${Object.keys(ESPERA).length} equipos, riel ${lib.tablero?.riel}, canaleta ${lib.tablero?.canaleta}` };
+  const puerta = { H1: "piloto-22mm-verde-220vac", HA1: "zumbador-22mm-220vac", S1: "selector-22mm-3pos-2na" };
+  const malP = Object.entries(puerta).filter(([id, pz]) => usadas[id] !== pz).map(([id]) => `${id}: ${usadas[id] ?? "genérico"}`);
+  if (lib.tablero?.gabinete !== "gabinete-600x400x200") malP.push(`gabinete ${lib.tablero?.gabinete ?? "genérico"}`);
+  criteria.PUERTA_Y_GABINETE = { pass: malP.length === 0, detail: malP.join("; ") || `piloto, zumbador y bornes del selector de sus fichas; ${lib.tablero.gabinete}` };
   criteria.SIN_FICHA = { pass: !("K1" in usadas) && !!(await t(() => window.Jwsim3D.boardDev("K1"))), detail: "K1 (relé) con su modelo genérico" };
 
   // Bornes: el punto donde llega cada cable frente al borne de la ficha.
@@ -191,6 +203,12 @@ try {
     await t(([p, q]) => window.Jwsim3D.camera(p, q), [[x - 0.02, y + b + 0.52, z + 0.2], [x - 0.07, y + b + 0.47, z - 0.08]]);
     await sleep(900);
     await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "detalle.png") });
+    await t(([p, q]) => window.Jwsim3D.camera(p, q), [[x - 0.95, y + b + 0.4, z + 0.45], [x - 0.25, y + b + 0.33, z + 0.25]]);
+    await sleep(900);
+    await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "puerta.png") });
+    await t(([p, q]) => window.Jwsim3D.camera(p, q), [[x + 0.25, y + b + 0.45, z + 1.0], [x - 0.1, y + b + 0.3, z + 0.1]]);
+    await sleep(900);
+    await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "conjunto.png") });
   }
   criteria.SIN_ERRORES = { pass: errores.length === 0, detail: errores.join("; ") || "sin errores en la página" };
 } catch (e) {
