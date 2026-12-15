@@ -9423,6 +9423,17 @@ window.Jwsim3D = {
     if (!pl || !t || t.parent !== g) return null;
     return [t.pos[0] - pl.left, t.pos[1] - pl.bottom, t.pos[2] - 0.006 - pl.z];
   },
+  /** Para pruebas: qué hay en un punto de la pantalla (px del lienzo): cadena de nombres y userData. */
+  queHay(px, py) {
+    const r = V.renderer.domElement.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((px / r.width) * 2 - 1, -(py / r.height) * 2 + 1), V.camera);
+    return ray.intersectObjects(V.scene.children, true).slice(0, 4).map((h) => {
+      const cad = [];
+      for (let o = h.object; o && cad.length < 10; o = o.parent) cad.push(`${o.name || o.type}${o.userData && Object.keys(o.userData).length ? JSON.stringify(o.userData).slice(0, 80) : ""}`);
+      return { d: +h.distance.toFixed(3), mat: h.object.material?.name, color: h.object.material?.color?.getHexString(), cad };
+    });
+  },
   /** Para pruebas: centro de un equipo del tablero o de la puerta en coordenadas del mundo (m). */
   puntoDe(id) {
     let q = null;
