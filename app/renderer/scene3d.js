@@ -14,6 +14,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { buildPiece, footprint, gridAlign, setupArmar } from "./scene3d-armar.js";
+import { bornesPara, cajaDe, pendientesDe, piezaPara } from "./biblioteca-piezas.mjs";
 
 const COL = {
   frame: 0x5b6470, belt: 0x23272d, roller: 0x9aa3ad, piece: 0xf08a24, floor: 0x1b1f24, grid: 0x2c333b,
@@ -4537,6 +4538,129 @@ function dinTimerCyclic(p = {}) {
   };
 }
 
+/**
+ * Biblioteca de piezas JW Panel (carpeta aparte, app/lib/biblioteca.mjs). Si
+ * está instalada, el gabinete mural usa sus fichas: medidas, modelo y bornes
+ * reales de cada pieza, y el riel DIN y la canaleta. Lo que no tiene ficha (o
+ * todo, sin biblioteca) se dibuja con los modelos genéricos de siempre.
+ */
+let LIB = { ready: false, loading: false, piezas: [], escenas: new Map(), version: "", nota: "" };
+function loadLib() {
+  if (LIB.ready || LIB.loading || !window.jwsim?.biblioteca) return;
+  LIB.loading = true;
+  const mine = LIB;
+  window.jwsim
+    .biblioteca()
+    .then(async (lib) => {
+      if (mine !== LIB || !lib) return;
+      for (const [nombre, b64] of Object.entries(lib.modelos ?? {})) {
+        try {
+          // Sin fetch: la CSP del renderer no permite connect-src data:.
+          const bin = atob(b64);
+          const buf = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+          const gl = await new Promise((res, rej) => new GLTFLoader().parse(buf.buffer, "", res, rej));
+          LIB.escenas.set(nombre, gl.scene);
+        } catch (err) {
+          window.consoleWrite?.(`[jwsim] Biblioteca: no se pudo abrir ${nombre}: ${err?.message ?? err}\n`, "err");
+        }
+      }
+      LIB.piezas = (lib.piezas ?? []).filter((f) => !f.modelo?.glb || LIB.escenas.has(f.modelo.glb));
+      LIB.version = lib.version;
+      LIB.nota = lib.nota;
+      LIB.ready = true;
+      for (const a of lib.avisos ?? []) window.consoleWrite?.(`[jwsim] Biblioteca: ${a}\n`, "err");
+      V.sig = null;
+      if (V.visible) window.Jwsim3D?.show(true);
+    })
+    .catch(() => {});
+}
+/** Ficha de la biblioteca por clase de pieza («din-rail», «duct»…), o null. */
+const libTipo = (tipo, ok = () => true) => (LIB.ready ? LIB.piezas.find((f) => f.tipo === tipo && f.modelo?.glb && ok(f)) ?? null : null);
+/** Plano donde apoyan los aparatos de riel, sobre la placa (m): sale de la ficha del riel. */
+const libApoyo = () => (Number(libTipo("din-rail")?.apoyo_aparatos?.plano_z_mm) || 7.5) / 1000;
+/**
+ * Pieza lineal de la biblioteca (riel DIN, canaleta) de x1 a x2: el tramo del
+ * modelo se repite y el último se recorta. Queda con el origen de la ficha
+ * (eje del tramo, Z = 0 en la placa). null si no hay ficha.
+ */
+function libLineal(ficha, largo) {
+  const sc = ficha && LIB.escenas.get(ficha.modelo.glb);
+  const tramo = Number(ficha?.lineal?.tramo_mm) / 1000;
+  if (!sc || !(tramo > 0) || !(largo > 0)) return null;
+  const g = new THREE.Group();
+  for (let x = 0; x < largo - 1e-6; x += tramo) {
+    const k = Math.min(1, (largo - x) / tramo);
+    const t = sc.clone(true);
+    t.scale.x = k;
+    t.position.x = -largo / 2 + x + (tramo * k) / 2;
+    g.add(t);
+  }
+  g.userData.lib = ficha.id;
+  return g;
+}
+/**
+ * Modelo de riel hecho con una ficha de la biblioteca, con la misma interfaz
+ * que los genéricos (dinBreaker…): grupo centrado en la caja de la pieza y
+ * apoyado en la placa, ancho y alto reales, y `terms` con cada borne del Sim
+ * en su lugar de la ficha. La palanca (nodo «maneta» del modelo) sigue al
+ * estado; las piezas sin parte móvil llevan un testigo de simulación en el
+ * frente (no es parte de la pieza real).
+ */
+function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
+  const sc = LIB.escenas.get(ficha.modelo?.glb);
+  if (!sc) return null;
+  const c = cajaDe(ficha);
+  const AP = libApoyo();
+  const g = new THREE.Group();
+  const inner = sc.clone(true);
+  inner.position.set(-c.cx, -c.cy, AP);
+  g.add(inner);
+  const meshes = [];
+  let man = null;
+  inner.traverse((o) => {
+    if (o.isMesh) meshes.push(o);
+    if (o.userData?.jwsim?.rol === "maneta") man = o;
+  });
+  const terms = libTerms(d, ficha, tids, c, AP);
+  const zF = (Number(ficha.medidas_mm?.fondo_frente) || Number(ficha.medidas_mm?.fondo) || c.d * 1000) / 1000 + AP;
+  const extra = [];
+  let luz = null;
+  if (testigo) {
+    luz = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.003, 0.0008), mat(0x5b6168, { roughness: 0.5 }));
+    luz.position.set(Math.min(c.w / 2 - 0.006, 0.012), 0.017, zF + 0.0004);
+    g.add(luz);
+    extra.push(luz);
+  }
+  if (rotulo) {
+    const lb = plate(Math.min(c.w - 0.008, 0.024), 0.006, rotulo, { bg: "#eef0f2", fg: "#1e2226", font: "bold 64px sans-serif" });
+    lb.position.set(0, -0.017, zF + 0.0005);
+    g.add(lb);
+  }
+  const pm = (ficha.partes_moviles ?? []).find((p) => p.rol === "maneta");
+  const rad = (k) => ((Number(pm?.angulos_deg?.[k]) || 0) * Math.PI) / 180;
+  const eje = pm?.eje === "y" ? "y" : pm?.eje === "z" ? "z" : "x";
+  return {
+    group: g, w: c.w, h: c.h, up: c.h / 2, down: c.h / 2, terms, lib: ficha.id, pendientes: pendientesDe(ficha), meshes, luz,
+    levers: meshes, parts: meshes, keys: [], live: [...meshes, ...extra],
+    /** Palanca a «cerrado» o «abierto» según la ficha. */
+    maneta(cerrado) {
+      if (man && pm) man.rotation[eje] = rad(cerrado ? "cerrado" : "abierto");
+    },
+    testigo(hex, emis = 0x000000) {
+      if (!luz) return;
+      luz.material.color.setHex(hex);
+      luz.material.emissive.setHex(emis);
+    },
+  };
+}
+/** Bornes de la ficha en los ejes del modelo del tablero: { tid: [x, y, z, sale hacia arriba] }. */
+function libTerms(d, ficha, tids, c = cajaDe(ficha), AP = libApoyo()) {
+  const terms = {};
+  for (const [tid, b] of Object.entries(bornesPara(d, ficha, tids))) terms[tid] = [b.pos[0] - c.cx, b.pos[1] - c.cy, b.pos[2] + AP, b.arriba];
+  return terms;
+}
+
 // JWPLC Basic en 3D: el frente es el mismo dibujo de la pestaña Placa
 // (assets/jwplc-basic.svg) pintado como textura; encima van el cuerpo
 // escalonado, las borneras enchufables en relieve, la TFT en vivo (copia del
@@ -5598,6 +5722,7 @@ function compactPanel(spec, bench = false, kit = null) {
 }
 function buildPanel(spec, { bench = false, kit = null } = {}) {
   const COMPACT0 = compactPanel(spec, bench, kit);
+  if (COMPACT0) loadLib();
   const g = new THREE.Group();
   const base = (t) => t.split("/").pop();
   const devs = spec.devices ?? [];
@@ -5623,8 +5748,50 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const keysOf = (m, id) => {
     for (const [mesh, act] of m.keys ?? []) railHits.push({ mesh, id, act });
   };
+  // Bornes de cada equipo que el cableado usa (para pedirlos a la ficha).
+  const tidsOf = (id) => [...new Set((spec.wiring ?? []).flatMap((w) => [w.from, w.to]).filter((e) => typeof e === "string" && e.startsWith(`${id}.`)).map((e) => e.slice(id.length + 1)))];
+  const libUsed = []; // piezas de la biblioteca en este tablero: { id, pieza, pendientes }
+  // Equipo con ficha en la biblioteca JW Panel (solo en el gabinete mural):
+  // modelo, medidas y bornes de la ficha; null si no hay y va el genérico.
+  const makeLib = (d) => {
+    if (!COMPACT0 || !LIB.ready) return null;
+    const t = base(d.type);
+    const ficha = piezaPara({ ...d, conTermico: mounted.has(d.id) }, LIB.piezas);
+    if (!ficha || t === "timer-cyclic") return null;
+    const corte = t === "power-230vac" || t === "breaker" || t === "rcd" || t === "motor-protector";
+    const rotulo = t === "breaker" ? `${d.params?.curve ?? "C"}${d.params?.In ?? 6}` : t === "rcd" ? `${d.params?.idn ?? 30} mA` : t === "motor-protector" ? String(d.params?.ajuste ?? d.params?.range ?? "").replace(/\s*A$/, "") : "";
+    const m = libModel(d, ficha, tidsOf(d.id), { testigo: t !== "breaker" && t !== "power-230vac", rotulo });
+    if (!m) return null;
+    libUsed.push({ id: d.id, pieza: ficha.id, pendientes: m.pendientes });
+    if (corte) {
+      // Palanca arriba = cerrado; testigo como la ventanita IEC (rojo = cerrado, verde = abierto).
+      let state = null;
+      m.update = (o) => {
+        const k = o?.on !== false ? "I" : o?.tripped ? "T" : "O";
+        if (k === state) return;
+        state = k;
+        m.maneta(k === "I");
+        m.testigo(k === "I" ? 0xd8282d : k === "T" ? 0xf2cf1d : 0x2fae4f);
+      };
+      m.update({ on: true });
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      for (const part of m.parts) railHits.push({ mesh: part, id: d.id, act: t === "motor-protector" ? "knob" : "lever" });
+    } else if (t === "contactor") {
+      // Mismo indicador que el contactor genérico: el testigo se enciende al cerrar.
+      const nada = new THREE.Object3D();
+      contactors.push({ id: d.id, win: m.luz, sign: { paint() {}, plane: nada }, slider: new THREE.Object3D(), z0: 0, on: null });
+      for (const part of m.parts) railHits.push({ mesh: part, id: d.id, act: "push" });
+    } else if (t === "power-24vdc") {
+      m.update = (o) => m.testigo(o?.on === false ? 0x3a4048 : 0x2fd05a, o?.on === false ? 0x000000 : 0x1f8a46);
+      m.update({});
+      mods.push({ id: d.id, update: m.update, live: m.live });
+    }
+    return m;
+  };
   const make = (d) => {
     const t = base(d.type);
+    const lm = makeLib(d);
+    if (lm) return lm;
     if (t === "power-3ph" || t === "breaker" || t === "power-230vac" || t === "motor-protector" || t === "rcd") {
       const poles = t === "power-230vac" || t === "rcd" ? 2 : t === "breaker" ? Number(String(d.params?.poles ?? "1").replace(/\D/g, "") || 1) : 3;
       const label = t === "power-3ph" ? "3×380" : t === "power-230vac" ? "230 V" : t === "motor-protector" ? "QM" : t === "rcd" ? `ID ${d.params?.idn ?? 30}mA` : `${d.params?.curve ?? "C"}${d.params?.In ?? 6}`;
@@ -5684,6 +5851,13 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     }
     if (t === "timer-cyclic") {
       const m = dinTimerCyclic(d.params ?? {});
+      // Con biblioteca: el cuerpo (con sus perillas) es el del Sim y los bornes, los de la ficha.
+      const ficha = COMPACT0 && LIB.ready ? piezaPara(d, LIB.piezas) : null;
+      if (ficha) {
+        m.terms = libTerms(d, ficha, tidsOf(d.id));
+        m.lib = ficha.id;
+        libUsed.push({ id: d.id, pieza: ficha.id, pendientes: pendientesDe(ficha), soloBornes: true });
+      }
       mods.push({ id: d.id, update: m.update, live: m.live });
       keysOf(m, d.id);
       return m;
@@ -5699,7 +5873,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     "jwplc-basic": () => [0.116, 0.137] };
   const realSize = (m, d) => {
     const f = COMPACT0 && REAL[base(d.type)];
-    if (!f || !m.w || !m.h) return m;
+    if (!f || !m.w || !m.h || m.lib) return m; // con ficha de la biblioteca ya está a su medida
     const [rw, rh] = f(d);
     const kx = rw / m.w;
     const ky = rh / m.h;
@@ -5857,8 +6031,22 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   })();
   const ductRects = [];
   const DS = COMPACT ? 0.04 : 0.06; // canaleta de 40 × 40 o de 60 × 60
+  // Gabinete mural con biblioteca JW Panel: riel DIN y canaleta de sus fichas.
+  const libRiel = COMPACT ? libTipo("din-rail") : null;
+  const libDuct = COMPACT ? libTipo("duct", (f) => Math.abs(Number(f.medidas_mm?.alto) / 1000 - DS) < 1e-4) : null;
+  const libFijo = []; // tramos de riel y canaleta de la biblioteca (no se hornean)
+  const lineal = (ficha, largo, x, y, vertical = false) => {
+    const t = libLineal(ficha, largo);
+    if (!t) return false;
+    t.position.set(x, y, zf);
+    if (vertical) t.rotation.z = Math.PI / 2;
+    g.add(t);
+    libFijo.push(t);
+    return true;
+  };
   const duct = (y, w, x = 0) => {
     ductRects.push({ x1: x - w / 2, x2: x + w / 2, y1: y - DS / 2 - 0.002, y2: y + DS / 2 + 0.002 });
+    if (lineal(libDuct, w, x, y)) return;
     const d = box(w, DS, DS, new THREE.MeshStandardMaterial({ map: slots, roughness: 0.7 }));
     d.material.map = slots.clone();
     d.material.map.repeat.set(w * 8, 1);
@@ -5932,6 +6120,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // La vertical se ajusta a las canaletas que se ven (en el gabinete mural, de la de arriba a la de abajo).
   const vdBox = { y1: yLow, y2: yTop };
   const addVd = () => {
+    if (!kit && lineal(libDuct, vdBox.y2 - vdBox.y1 + DS, vdX, (vdBox.y2 + vdBox.y1) / 2, true)) return;
     const vd = box(VDW, vdBox.y2 - vdBox.y1 + DS, DS, mat(0xa7adb4, { roughness: 0.7 }));
     vd.position.set(vdX, (vdBox.y2 + vdBox.y1) / 2, zf + DS / 2);
     const vdl = box(VDW + 0.004, vdBox.y2 - vdBox.y1 + DS, 0.006, mat(0xb9bfc6));
@@ -5941,6 +6130,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // Equipos sobre los rieles; esquina inferior izquierda alineada a la malla de 2,5 cm.
   const PLATE = { left: -W / 2 + 0.025, bottom: y0 + 0.025, w: W - 0.05, h: H - 0.05, z: zf };
   g.userData.plate = PLATE;
+  g.userData.lib = LIB.ready && COMPACT0 ? { version: LIB.version, piezas: libUsed, riel: libRiel?.id ?? null, canaleta: libDuct?.id ?? null } : null;
   const at = new Map();
   const railM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
   const railRuns = []; // rieles DIN (para la distribución y la lista de materiales)
@@ -6046,6 +6236,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const x1 = Math.max(Math.min(...ri.map((a) => a.cx - a.m.w / 2)) - ov, COMPACT ? hx1 + 0.003 : PLATE.left + 0.01);
       const x2 = Math.min(Math.max(...ri.map((a) => a.cx + a.m.w / 2)) + ov, PLATE.left + PLATE.w - 0.01);
       railRuns.push({ x1, x2, y: r.y });
+      if (lineal(libRiel, x2 - x1, (x1 + x2) / 2, r.y)) continue;
       const rail = box(x2 - x1, 0.035, 0.008, railM);
       rail.position.set((x1 + x2) / 2, r.y, zf + 0.004);
       g.add(rail);
@@ -6650,6 +6841,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   }
   const termPts = new Map();
   wirePanel();
+  g.userData.termPts = termPts;
   // Modo Diagnóstico: un punto por borne (se ven con el multímetro abierto),
   // candado y tarjeta en el interruptor general cuando se bloquea la energía.
   // Los puntos no se ven: solo el que está bajo el mouse (guía para apoyar la punta).
@@ -6889,7 +7081,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const tbRail = box(Math.max(0.01, tr2 - tr1), 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
     tbRail.position.set((tr1 + tr2) / 2, tbY, zf + 0.004);
     if (COMPACT && tbs.length) railRuns.push({ x1: tr1, x2: tr2, y: tbY, terms: tbs.length });
-    if (tbs.length || !bench) g.add(endStop, endStop2, tbRail);
+    if (tbs.length || !bench) g.add(endStop, endStop2);
+    if ((tbs.length || !bench) && !lineal(libRiel, Math.max(0.01, tr2 - tr1), (tr1 + tr2) / 2, tbY)) g.add(tbRail);
     // Mazo de la puerta: manguera en espiral desde el borde de la bisagra
     // hasta la canaleta vertical.
     if (doorWires && !bench) {
@@ -6961,7 +7154,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const live = [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live), ...dwins.map((s) => s.screen)];
   // La puerta se hornea aparte (gira entera al abrir y cerrar).
   if (!bench) bakeStatic(hinge, live);
-  bakeStatic(g, [hinge, loom, ...live]);
+  bakeStatic(g, [hinge, loom, ...libFijo, ...live]);
   if (!bench) {
     g.userData.folioAnim = {
       set(k) {
@@ -8914,6 +9107,14 @@ window.Jwsim3D = {
     }
     return frameObj();
   },
+  /** Para pruebas: punto del borne `equipo.borne` de un equipo del riel, en metros desde la esquina inferior izquierda de la placa y sobre ella. */
+  bornePlaca(end) {
+    const g = V.panel?.group;
+    const pl = g?.userData.plate;
+    const t = g?.userData.termPts?.get(end);
+    if (!pl || !t || t.parent !== g) return null;
+    return [t.pos[0] - pl.left, t.pos[1] - pl.bottom, t.pos[2] - 0.006 - pl.z];
+  },
   /** Para pruebas: lugar de un equipo en la placa del tablero (m, esquina inferior izquierda) y su punto de pantalla. */
   boardDev(id) {
     const P = V.panel;
@@ -8976,6 +9177,8 @@ window.Jwsim3D = {
   },
   /** Para pruebas: rieles y canaletas del tablero armado a mano. */
   boardRails: () => V.panel?.group.userData.board ?? null,
+  // Biblioteca JW Panel: si está cargada y qué piezas del tablero salen de ella.
+  biblioteca: () => ({ lista: LIB.ready, version: LIB.version, fichas: LIB.piezas.length, tablero: V.panel?.group.userData.lib ?? null }),
   /** Para pruebas: punto de pantalla de un punto (x, y) de la cara exterior de la puerta. */
   doorScreen(x, y) {
     const dr = V.panel?.group.userData.door;

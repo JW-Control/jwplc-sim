@@ -50,6 +50,7 @@ import { PlcDebugLink, debugMapFor } from "./lib/plc-debug.mjs";
 import { LiveRunner, LiveSession } from "./lib/plc-live.mjs";
 import { abrirEspejo } from "./lib/kuka-espejo.mjs";
 import { externalBoardFor, externalControllers } from "./lib/placas-externas.mjs";
+import { carpetaBiblioteca, leerBiblioteca } from "./lib/biblioteca.mjs";
 
 // Portable (scripts/dist.mjs): la app empaquetada sin el desinstalador al
 // lado guarda sus datos (compilaciones, estado y dispositivos instalados) en
@@ -1706,6 +1707,15 @@ function syncController(spec) {
   controladorActual = next;
   applyExternalBoard(placaActual);
 }
+// Biblioteca de piezas JW Panel (carpeta aparte, app/lib/biblioteca.mjs): fichas
+// y modelos para el tablero 3D; null si no está instalada.
+ipcMain.handle("biblioteca:leer", () => {
+  try {
+    return leerBiblioteca(carpetaBiblioteca());
+  } catch {
+    return null;
+  }
+});
 ipcMain.handle("scene:boardSvg", (_e, uso) => {
   const propio = uso === "escena" || uso === "placa" ? dibujoExterno[uso] : null;
   if (propio && existsSync(propio)) return readFileSync(propio, "utf8");

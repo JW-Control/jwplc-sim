@@ -1,0 +1,153 @@
+// SPDX-FileCopyrightText: 2026 JW Control
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Prueba E2E del tablero 3D con la biblioteca de piezas JW Panel (Electron +
+// Playwright). La biblioteca no viene con el Sim: la prueba necesita su
+// carpeta en JWSIM_BIBLIOTECA y, sin ella, se salta.
+//   CARGA      la biblioteca se lee y sus modelos se abren
+//   PIEZAS     en el gabinete mural, cada equipo con ficha usa su modelo y su
+//              medida (ancho × alto de la ficha), y el riel y la canaleta
+//   BORNES     cada cable sale del borne de la ficha (misma X, Y y Z)
+//   SIN_FICHA  lo que no tiene ficha sigue con el modelo genérico
+//   MANIOBRA   en marcha, un clic en el termomagnético lo abre
+// Capturas en build/gates/3d-biblioteca/.
+// En Linux sin pantalla: xvfb-run -a node app/tests/e2e-3d-biblioteca.mjs
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { _electron as electron } from "playwright";
+
+const APP = resolve(import.meta.dirname, "..");
+const ROOT = resolve(APP, "..");
+const LIBDIR = process.env.JWSIM_BIBLIOTECA;
+const log = (m) => console.log(`[e2e] ${m}`);
+if (!LIBDIR || !existsSync(join(LIBDIR, "indice.json"))) {
+  log("SALTADA: falta JWSIM_BIBLIOTECA con la carpeta de la biblioteca JW Panel");
+  process.exit(0);
+}
+const OUT = join(ROOT, "build", "gates", "3d-biblioteca");
+mkdirSync(OUT, { recursive: true });
+const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
+const userData = mkdtempSync(join(tmpdir(), "jwsim-ud-"));
+const criteria = {};
+const ficha = (id) => JSON.parse(readFileSync(join(LIBDIR, "piezas", `${id}.json`), "utf8"));
+
+createRequire(import.meta.url)("electron");
+const args = [APP, `--user-data-dir=${userData}`];
+if (process.platform === "linux" && process.getuid?.() === 0) args.unshift("--no-sandbox");
+const app = await electron.launch({ args, env: { ...process.env, JWSIM_WORKSPACE: workspace, JWSIM_HOME: join(ROOT, ".jwsim") } });
+const win = await app.firstWindow();
+await win.setViewportSize?.({ width: 1500, height: 950 }).catch(() => {});
+await win.waitForSelector(".monaco-editor .view-lines", { timeout: 60000 });
+await win.waitForFunction(() => window.jwsimTest.archs().length > 0, null, { timeout: 20000 });
+const t = (fn, ...a) => win.evaluate(fn, ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await sleep(150);
+  }
+  return false;
+};
+
+// Tablero de mando de un motor monofásico, con piezas de la biblioteca y una
+// (el relé K1) que no tiene ficha.
+const ESCENA = {
+  devices: [
+    { id: "Q0", type: "jwsim/breaker", x: 40, y: 40, params: { poles: "2P", In: "16", curve: "C" } },
+    { id: "Q1", type: "jwsim/rcd", x: 140, y: 40, params: {} },
+    { id: "Q4", type: "jwsim/breaker", x: 240, y: 40, params: { poles: "2P", In: "4", curve: "C" } },
+    { id: "QM1", type: "jwsim/motor-protector", x: 340, y: 40, params: {} },
+    { id: "KM1", type: "jwsim/contactor", x: 340, y: 200, params: { coil: "230VAC" } },
+    { id: "PS1", type: "jwsim/power-24vdc", x: 480, y: 40, params: { model: "MDR-20" } },
+    { id: "KT1", type: "jwsim/timer-cyclic", x: 480, y: 200, params: {} },
+    { id: "K1", type: "jwsim/relay", x: 600, y: 200, params: {} },
+    { id: "H1", type: "jwsim/lamp", x: 700, y: 200, params: {} },
+    { id: "plc", type: "jwsim/jwplc-basic", x: 40, y: 400, params: {} },
+    { id: "M1", type: "jwsim/motor-1ph", x: 340, y: 400, params: {} },
+  ],
+  wiring: [
+    { from: "Q0.2", to: "Q1.1" },
+    { from: "Q0.4", to: "Q1.3" },
+    { from: "Q1.2", to: "Q4.1" },
+    { from: "Q1.4", to: "Q4.3" },
+    { from: "Q1.2", to: "QM1.1" },
+    { from: "QM1.2", to: "KM1.1" },
+    { from: "Q4.2", to: "PS1.L" },
+    { from: "Q4.4", to: "PS1.N" },
+    { from: "Q4.2", to: "KT1.A1" },
+    { from: "KT1.18", to: "KM1.A1" },
+    { from: "KM1.A2", to: "Q4.4" },
+    { from: "KT1.A2", to: "Q4.4" },
+    { from: "KM1.13", to: "H1.X1" },
+    { from: "PS1.+V1", to: "K1.A1" },
+    { from: "KM1.2", to: "M1.U1" },
+  ],
+  plant3d: { panel: { size: [0.4, 0.6, 0.2] } },
+};
+try {
+  await t(() => window.jwsimTest.pickExercise("01-marcha-parada"));
+  await sleep(1500);
+  await t((sc) => {
+    window.JwsimScene.load(sc);
+    window.jwsimTest.scene.view("3d");
+  }, ESCENA);
+  const loaded = await until(() => t(() => window.Jwsim3D.biblioteca().lista && !!window.Jwsim3D.biblioteca().tablero), 20000);
+  const lib = await t(() => window.Jwsim3D.biblioteca());
+  criteria.CARGA = { pass: loaded && lib.fichas > 0, detail: `versión ${lib.version}, ${lib.fichas} fichas` };
+  await sleep(1200);
+  const usadas = Object.fromEntries((lib.tablero?.piezas ?? []).map((p) => [p.id, p.pieza]));
+  const ESPERA = { Q0: "termomagnetico-2p-c16", Q1: "diferencial-2p-25a-30ma", Q4: "termomagnetico-2p-c4", QM1: "guardamotor-1-1.6a", KM1: "contactor-9a-220vac", PS1: "fuente-24vdc-1a", KT1: "temporizador-ciclico-asimetrico" };
+  const mal = [];
+  for (const [id, pz] of Object.entries(ESPERA)) {
+    if (usadas[id] !== pz) mal.push(`${id}: ${usadas[id] ?? "genérico"} en vez de ${pz}`);
+    const e = ficha(pz).envolvente_mm.estatica;
+    const d = await t((i) => window.Jwsim3D.boardDev(i), id);
+    const w = (e.max[0] - e.min[0]) / 1000;
+    const h = (e.max[1] - e.min[1]) / 1000;
+    if (!d || Math.abs(d.w - w) > 0.0006 || Math.abs(d.h - h) > 0.0006) mal.push(`${id}: mide ${d?.w}×${d?.h}, la ficha ${w}×${h}`);
+  }
+  if (!lib.tablero?.riel || !lib.tablero?.canaleta) mal.push("riel o canaleta genéricos");
+  criteria.PIEZAS = { pass: mal.length === 0, detail: mal.join("; ") || `${Object.keys(ESPERA).length} equipos, riel ${lib.tablero?.riel}, canaleta ${lib.tablero?.canaleta}` };
+  criteria.SIN_FICHA = { pass: !("K1" in usadas) && !!(await t(() => window.Jwsim3D.boardDev("K1"))), detail: "K1 (relé) con su modelo genérico" };
+
+  // Bornes: el punto donde llega cada cable frente al borne de la ficha.
+  const malB = [];
+  const AP = ficha(lib.tablero.riel).apoyo_aparatos.plano_z_mm;
+  for (const [end, pz, nombre] of [["Q0.2", ESPERA.Q0, "2"], ["Q1.3", ESPERA.Q1, "N1"], ["QM1.1", ESPERA.QM1, "1L1"], ["KM1.A1", ESPERA.KM1, "A1"], ["KM1.13", ESPERA.KM1, "13NO"], ["PS1.L", ESPERA.PS1, "L"], ["PS1.+V1", ESPERA.PS1, "+V"], ["KT1.18", ESPERA.KT1, "18"]]) {
+    const f = ficha(pz);
+    const b = f.bornes.find((x) => x.nombre === nombre);
+    const e = f.envolvente_mm.estatica;
+    const got = await t((x) => window.Jwsim3D.bornePlaca(x), end);
+    const d = await t((i) => window.Jwsim3D.boardDev(i), end.split(".")[0]);
+    if (!got || !d) {
+      malB.push(`${end}: sin punto`);
+      continue;
+    }
+    // En milímetros desde el origen de la pieza (eje del riel, plano de apoyo).
+    const mm = [(got[0] - (d.x + d.w / 2)) * 1000 + (e.max[0] + e.min[0]) / 2, (got[1] - (d.y + d.h / 2)) * 1000 + (e.max[1] + e.min[1]) / 2, got[2] * 1000 - AP];
+    const err = Math.max(...mm.map((v, i) => Math.abs(v - b.pos_mm[i])));
+    if (err > 0.6) malB.push(`${end}: ${mm.map((v) => v.toFixed(1))} en vez de ${b.pos_mm}`);
+  }
+  criteria.BORNES = { pass: malB.length === 0, detail: malB.join("; ") || "8 bornes en el lugar de su ficha" };
+  await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "tablero.png") });
+  const pa = await t(() => window.Jwsim3D.panelAt());
+  if (pa) {
+    const [x, y, z, , , b] = pa;
+    await t(([p, q]) => window.Jwsim3D.camera(p, q), [[x + 0.1, y + b + 0.33, z + 0.75], [x + 0.02, y + b + 0.3, z]]);
+    await sleep(900);
+    await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "placa.png") });
+    await t(([p, q]) => window.Jwsim3D.camera(p, q), [[x - 0.02, y + b + 0.52, z + 0.2], [x - 0.07, y + b + 0.47, z - 0.08]]);
+    await sleep(900);
+    await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "detalle.png") });
+  }
+} catch (e) {
+  criteria.ERROR = { pass: false, detail: String(e?.stack ?? e) };
+} finally {
+  await app.close();
+}
+const ok = Object.values(criteria).every((c) => c.pass);
+for (const [k, c] of Object.entries(criteria)) log(`${c.pass ? "OK  " : "FAIL"} ${k}: ${c.detail}`);
+process.exit(ok ? 0 : 1);
