@@ -1044,7 +1044,7 @@ function motor1Sheet(src, devs, wires0, rep, spec, drawn) {
   const dots = [];
   circuits.forEach((c, i) => {
     const bx = X + 50 + i * CW;
-    const px = (t) => bx + (Number(t) - 1) / 2 * PH; // 1/2 → 0, 3/4 → 1, 5/6 → 2
+    const px = (t) => bx + Math.floor((Number(t) - 1) / 2) * PH; // 1/2 → 0, 3/4 → 1, 5/6 → 2
     const qb = /** @type {Block} */ ({
       kind: "qm3",
       dev: c.qm.id,
