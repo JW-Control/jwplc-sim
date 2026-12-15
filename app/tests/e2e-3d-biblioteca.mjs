@@ -32,7 +32,7 @@ const LIBDIR = process.env.JWSIM_BIBLIOTECA;
 const log = (m) => console.log(`[e2e] ${m}`);
 const CON = !!LIBDIR && existsSync(join(LIBDIR, "indice.json"));
 if (!CON) log("Sin JWSIM_BIBLIOTECA: se prueba solo el gabinete mural con modelos genéricos");
-const OUT = join(ROOT, "build", "gates", "3d-biblioteca");
+const OUT = join(ROOT, "build", "gates", CON ? "3d-biblioteca" : "3d-biblioteca-sin");
 mkdirSync(OUT, { recursive: true });
 const workspace = mkdtempSync(join(tmpdir(), "jwsim-ws-"));
 const userData = mkdtempSync(join(tmpdir(), "jwsim-ud-"));
