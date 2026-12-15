@@ -65,6 +65,8 @@
   // Segunda línea del rótulo (más chica): función del borne.
   const SUBLABELS = {
     contactor: { 1: "L1", 3: "L2", 5: "L3", 2: "T1", 4: "T2", 6: "T3", 13: "NO", 14: "NO", 21: "NC", 22: "NC" },
+    // Pantalla DWIN: qué es cada borne, bajo su nombre (+, −, A, B).
+    "dwin-hmi": { "+": "+24 V", "-": "0 V", A: "RS-485", B: "RS-485" },
     relay: { 11: "COM", 21: "COM", 12: "NC", 14: "NO", 22: "NC", 24: "NO" },
     "relay-4": { 11: "COM", 21: "COM", 31: "COM", 41: "COM", 12: "NC", 14: "NO", 22: "NC", 24: "NO", 32: "NC", 34: "NO", 42: "NC", 44: "NO" },
     "sensor-inductive": { BN: "+", BU: "0V", BK: "OUT" },
@@ -635,9 +637,12 @@
         const sz = S?.size(file) ?? { width: 800, height: 480 };
         // La pantalla ocupa el ancho del marco con la proporción del paquete.
         const sw = w - 40;
-        const sh = Math.min(h - 70, Math.round((sw * sz.height) / sz.width));
+        // Bornera clara arriba (y 2..48): nombre y función de cada borne se leen
+        // sobre ella; la pantalla empieza debajo.
+        const top = 56;
+        const sh = Math.min(h - top - 34, Math.round((sw * sz.height) / sz.width));
         const sx = 20;
-        const sy = 36 + Math.round((h - 70 - sh) / 2);
+        const sy = top + Math.round((h - top - 34 - sh) / 2);
         const url = o.encendida && view ? S?.image(file, view) : null;
         const msg = !o.encendida
           ? (window.JwsimScene?.running?.() ? "SIN ALIMENTACIÓN" : `DWIN ${esc(p.pulgadas ?? "7")} pulg.`)
@@ -645,7 +650,7 @@
         const name = file.split(/[\\/]/).pop();
         return (
           `<rect class="dev-box" x="2" y="20" width="${w - 4}" height="${h - 22}" rx="10" fill="#22262b" stroke="${ink}" stroke-width="1.6"/>` +
-          `<rect x="8" y="2" width="${w - 16}" height="26" rx="4" fill="${face}" stroke="${ink}" stroke-width="1.2"/>` +
+          `<rect x="8" y="2" width="${w - 16}" height="46" rx="4" fill="${face}" stroke="${ink}" stroke-width="1.2"/>` +
           terminals(type, lay) +
           `<g class="act" data-action="toque" data-kind="dwin" data-file="${esc(file)}" data-w="${sz.width}" data-h="${sz.height}">` +
           `<rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" fill="#06080a" stroke="#0d0f12" stroke-width="2"/>` +
