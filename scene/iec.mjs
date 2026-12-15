@@ -1066,9 +1066,10 @@ function motor1Sheet(src, devs, wires0, rep, spec, drawn) {
       wires.push({ pts: [[px(f.t), y], [px(f.t), yQ]], rep: rep(`${c.qm.id}.${f.t}`) });
       dots.push({ x: px(f.t), y, rep: rep(`${c.qm.id}.${f.t}`) });
     }
-    // Puentes 4→5: bajan, pasan a la derecha y suben por fuera del bloque.
+    // Puentes 4→5: bajan, suben por el hueco entre los dos polos (sin
+    // cruzar la salida del polo siguiente) y entran por arriba al otro polo.
     c.bridges.forEach(([bot, top], j) => {
-      const xr = bx + 2 * PH + 16 + j * 6;
+      const xr = (px(bot) + px(top)) / 2 + j * 4;
       const yb = yQ + QH + 8 + j * 6;
       const yt = yQ - 10 - j * 6;
       wires.push({ pts: [[px(bot), yQ + QH], [px(bot), yb], [xr, yb], [xr, yt], [px(top), yt], [px(top), yQ]], rep: rep(`${c.qm.id}.${bot}`) });
