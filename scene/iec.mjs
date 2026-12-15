@@ -410,6 +410,13 @@ export function iecModel(scene, opts = {}) {
     ds.id = `h${ds.n}`;
     sheets.push(ds);
   }
+  if (opts.layout?.cableado?.cables?.length) {
+    for (const s of cablesSheets(opts.layout.cableado)) {
+      s.n = sheets.length + 1;
+      s.id = `h${s.n}`;
+      sheets.push(s);
+    }
+  }
   if (opts.bom) {
     const bom = bomRows(
       {
@@ -796,6 +803,62 @@ function bomSheets(rows, projectPrices, list, fromLayout) {
     s.bom = true;
     out.push(s);
   }
+  return out;
+}
+
+/**
+ * Lista de cables del tablero (del armado 3D del gabinete mural): cada cable
+ * con su sección, su largo por la red de canaletas y por dónde pasa; en la
+ * última hoja, los metros por sección y el llenado de cada canaleta.
+ * @param {{ cables: any[], canaletas: Record<string, { cables: number, llenado: number }>, total: number, llenadoMax?: number }} cab
+ */
+function cablesSheets(cab) {
+  const out = [];
+  const coma = (v, n = 2) => Number(v).toFixed(n).replace(".", ",");
+  const sec = (v) => String(v).replace(".", ",");
+  const head = ["N°", "De", "A", "Color", "mm²", "Largo (m)", "Canaletas", "Observación"];
+  const cw = [26, 120, 120, 84, 44, 62, 110, 406];
+  const cells = cab.cables.map((c, i) => ({
+    cells: [String(i + 1), c.de, c.a, c.color || "—", `${sec(c.seccion)}${c.auto ? " *" : ""}`, c.largo > 0 ? `${coma(c.largo)}${c.aprox ? " ≈" : ""}` : "—", (c.canaletas ?? []).join(" · ") || "—", (c.avisos ?? []).join("; ")],
+    free: !!c.avisos?.length,
+    at: "",
+  }));
+  const pages = Math.max(1, Math.ceil(cells.length / BOM_ROWS));
+  for (let k = 0; k < pages; k++) {
+    const s = listSheet(`Lista de cables${pages > 1 ? ` (${k + 1}/${pages})` : ""}`);
+    const part = cells.slice(k * BOM_ROWS, (k + 1) * BOM_ROWS);
+    const tables = [{ title: k ? "" : "Lista de cables del tablero (largo por la red de canaletas)", x: BOM_X, y: 66, cw, head, rows: part, rowH: 15 }];
+    out.push(s);
+    s.tables = tables;
+    s.cables = true;
+  }
+  // Resumen: metros por sección y llenado de canaletas (en hoja propia si no entra).
+  const porSec = new Map();
+  for (const c of cab.cables) if (c.largo > 0) porSec.set(c.seccion, (porSec.get(c.seccion) ?? 0) + c.largo);
+  const secRows = [...porSec].sort((a, b) => a[0] - b[0]).map(([s, l]) => ({ cells: [`${sec(s)} mm²`, coma(l), String(Math.ceil(l * 1.1))], free: false, at: "" }));
+  secRows.push({ cells: ["Total", coma(cab.total), String(Math.ceil(cab.total * 1.1))], free: false, at: "" });
+  const max = cab.llenadoMax ?? 0.5;
+  const ductRows = Object.entries(cab.canaletas ?? {}).sort((a, b) => a[0].localeCompare(b[0], "es", { numeric: true })).map(([id, f]) => ({ cells: [id, String(f.cables), `${Math.round(f.llenado * 100)} %`, f.llenado > max ? `pasa del ${Math.round(max * 100)} %` : "bien"], free: f.llenado > max, at: "" }));
+  const lastRows = cells.length - (pages - 1) * BOM_ROWS;
+  const need = Math.max(secRows.length, ductRows.length) + 6;
+  let s = out.at(-1);
+  let y = 66 + 20 + 15 * (lastRows + 1) + 24;
+  if (lastRows + need > BOM_ROWS) {
+    s = listSheet("Lista de cables (resumen)");
+    s.tables = [];
+    s.cables = true;
+    out.push(s);
+    y = 66;
+  }
+  s.tables.push({ title: "Cable por sección", x: BOM_X, y, cw: [90, 80, 110], head: ["Sección", "Largo (m)", "Comprar +10 % (m)"], rows: secRows, rowH: 15 });
+  if (ductRows.length) s.tables.push({ title: "Llenado de canaletas", x: BOM_X + 330, y, cw: [70, 60, 70, 120], head: ["Canaleta", "Cables", "Llenado", ""], rows: ductRows, rowH: 15 });
+  const yN = y + 20 + 15 * (Math.max(secRows.length, ductRows.length) + 1) + 16;
+  const notes = [
+    "* sección automática: la menor que cumple con la protección del tramo. ≈ largo aproximado (paso por la bisagra hasta la puerta).",
+    "H1 es la canaleta horizontal de arriba y las siguientes van hacia abajo; V1 es la vertical. Largos del armado 3D: cambian al mover los equipos.",
+    "Corriente admisible de referencia (PVC en canaleta, 40 °C): confirmar con la norma y con el fabricante del cable antes de fabricar.",
+  ];
+  notes.forEach((n, i) => s.tables.push({ title: "", x: BOM_X, y: yN + 15 * i, cw: [], head: [], rows: [], rowH: 15, note: n }));
   return out;
 }
 

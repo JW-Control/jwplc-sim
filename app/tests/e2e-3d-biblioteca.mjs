@@ -9,6 +9,10 @@
 //              medida (ancho × alto de la ficha), y el riel y la canaleta
 //   BORNES     cada cable sale del borne de la ficha (misma X, Y y Z)
 //   SIN_FICHA  lo que no tiene ficha sigue con el modelo genérico
+//   SECCION    la sección automática sale de la protección del tramo; una
+//              sección puesta a mano que es chica para su protección o que no
+//              entra en el borne (rango de la ficha) da aviso, y se guarda
+//   PLANOS     los planos traen la hoja «Lista de cables»
 //   CABLEADO   cada cable tiene su largo por la red de canaletas y cada
 //              canaleta su llenado
 // Capturas en build/gates/3d-biblioteca/.
@@ -151,6 +155,32 @@ try {
     pass: !!cab && cab.cables.length === ESCENA.wiring.length && sinLargo.length <= (CON ? 0 : 2) && puente?.largo < 0.6 && llenos.length > 0 && llenos.every(([, f]) => f.llenado > 0 && f.llenado < 1),
     detail: cab ? `${cab.cables.length} cables, ${cab.total} m; Q0.2→Q1.1 ${puente?.largo} m; llenado ${llenos.map(([id, f]) => `${id} ${Math.round(f.llenado * 100)} %`).join(", ")}${sinLargo.length ? `; sin largo: ${sinLargo.map((c) => `${c.de}→${c.a}`).join(", ")}` : ""}` : "sin datos",
   };
+  // Sección: automática por protección; a mano, con avisos.
+  const rv0 = await t(() => window.JwsimScene.revisarCables());
+  const iTr = ESCENA.wiring.findIndex((w) => w.from === "Q0.2");
+  const iMo = ESCENA.wiring.findIndex((w) => w.to === "Q4.1");
+  const iBo = ESCENA.wiring.findIndex((w) => w.to === "KM1.A1");
+  const ESC2 = structuredClone(ESCENA);
+  ESC2.wiring[iMo].seccion = 1.5;
+  ESC2.wiring[iBo].seccion = 6;
+  await t((sc) => {
+    window.JwsimScene.load(sc);
+    window.Jwsim3D.onSpec?.();
+    window.jwsimTest.scene.view("3d");
+  }, ESC2);
+  await until(() => t((i) => window.Jwsim3D.cableado()?.cables?.[i]?.seccion === 6, iBo), 8000);
+  const rv = await t(() => window.JwsimScene.revisarCables());
+  const cab2 = await t(() => window.Jwsim3D.cableado());
+  const guard = await t(() => window.jwsimTest.scene.spec().wiring.map((w) => w.seccion ?? null));
+  const tipos = (r) => (r?.avisos ?? []).map((a) => a.tipo).join(",");
+  criteria.SECCION = {
+    pass: rv0[iTr]?.auto && rv0[iTr].seccion === 2.5 && rv0[iTr].proteccion?.id === "Q0" && tipos(rv[iMo]) === "chica" && (CON ? tipos(rv[iBo]).startsWith("no-entra") : true) && cab2?.cables[iMo]?.avisos?.length > 0 && guard[iMo] === 1.5 && guard[iBo] === 6 && guard[iTr] === null,
+    detail: `Q0.2→Q1.1 automática ${rv0[iTr]?.seccion} mm² por ${rv0[iTr]?.proteccion?.id}; Q1.2→Q4.1 a 1,5: ${tipos(rv[iMo]) || "sin aviso"}; …→KM1.A1 a 6: ${tipos(rv[iBo]) || "sin aviso"}`,
+  };
+  const modelo = await t((sc) => window.jwsim.sceneIec(sc, "Prueba", window.Jwsim3D.panelLayoutLive()), ESC2);
+  const hojas = (modelo?.sheets ?? []).map((s) => s.title);
+  const hc = (modelo?.sheets ?? []).find((s) => /^Lista de cables/.test(s.title));
+  criteria.PLANOS = { pass: !!hc && hc.tables?.[0]?.rows?.length === ESCENA.wiring.length && hc.tables.some((x) => x.title === "Llenado de canaletas"), detail: hc ? `hoja «${hc.title}» con ${hc.tables[0].rows.length} cables` : `sin hoja de cables: ${hojas.join(", ")}` };
   await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "tablero.png") });
   const pa = await t(() => window.Jwsim3D.panelAt());
   if (pa) {

@@ -9016,3 +9016,33 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
   fill: var(--iec-soft);
 }
 .iec-pos-at { fill: var(--iec-ink); font-weight: 700; }
+
+/* Inspector de un cable: aviso de sección (chica para su protección o no entra en el borne). */
+.insp-aviso {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+/* Armar el tablero: resumen del cableado del gabinete mural y lista de cables. */
+.vb-hint span.vb-warn,
+.vb-cables tr.vb-warn td {
+  color: var(--warn, #b26b00);
+}
+.vb-cables summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+.vb-cables table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  margin: 4px 0;
+}
+.vb-cables th,
+.vb-cables td {
+  text-align: left;
+  padding: 1px 4px;
+  border-bottom: 1px solid var(--border, #8884);
+}

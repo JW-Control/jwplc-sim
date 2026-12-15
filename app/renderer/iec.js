@@ -1203,7 +1203,7 @@
 
   async function load() {
     const sp = spec();
-    const key = JSON.stringify({ d: sp.devices.map(({ id, type, version, params, mount }) => ({ id, type, version, params, mount })), w: sp.wiring.map((w) => [w.from, w.to, w.color]), t: title(), b: sp.bom ?? null, p: sp.plant3d?.panel ?? null, l: S.listVer ?? 0 });
+    const key = JSON.stringify({ d: sp.devices.map(({ id, type, version, params, mount }) => ({ id, type, version, params, mount })), w: sp.wiring.map((w) => [w.from, w.to, w.color, w.seccion]), t: title(), b: sp.bom ?? null, p: sp.plant3d?.panel ?? null, l: S.listVer ?? 0 });
     if (key === S.key && S.model) return draw();
     S.key = key;
     const ticket = (S.loading = {});

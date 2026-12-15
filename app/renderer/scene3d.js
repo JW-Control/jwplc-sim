@@ -14,7 +14,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { buildPiece, footprint, gridAlign, setupArmar } from "./scene3d-armar.js";
-import { bornesPara, cajaDe, pendientesDe, piezaPara } from "./biblioteca-piezas.mjs";
+import { bornesPara, borneDe, cajaDe, pendientesDe, piezaPara } from "./biblioteca-piezas.mjs";
 import { camino, diametroCable, entrada, llenado, ranura, redCanaletas, salidaBorne } from "./tablero-ruteo.mjs";
 
 const COL = {
@@ -4576,6 +4576,15 @@ function loadLib() {
     })
     .catch(() => {});
 }
+/** Rango de sección [mín, máx] en mm² del borne «equipo.borne» según su ficha, o null. */
+function rangoBorneDe(end, spec) {
+  if (!LIB.ready || typeof end !== "string") return null;
+  const i = end.indexOf(".");
+  const d = (spec?.devices ?? []).find((x) => x.id === end.slice(0, i));
+  const ficha = d ? piezaPara(d, LIB.piezas) : null;
+  const r = ficha ? borneDe(d, ficha, end.slice(i + 1))?.seccion_mm2 : null;
+  return Array.isArray(r) && r.length === 2 ? r.map(Number) : null;
+}
 /** Ficha de la biblioteca por clase de pieza («din-rail», «duct»…), o null. */
 const libTipo = (tipo, ok = () => true) => (LIB.ready ? LIB.piezas.find((f) => f.tipo === tipo && f.modelo?.glb && ok(f)) ?? null : null);
 /** Plano donde apoyan los aparatos de riel, sobre la placa (m): sale de la ficha del riel. */
@@ -6892,7 +6901,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // canaleta y sigue por la red de canaletas; de ahí salen su largo y el
     // llenado de cada canaleta.
     const EPL = COMPACT;
-    const secOf = (w) => (Number(w?.seccion) > 0 ? Number(w.seccion) : 1.5);
+    // Sección de cada cable y sus avisos (app/lib/cable-seccion.cjs).
+    const revision = EPL && window.JwsimCables ? window.JwsimCables.revisar(spec, { rangoBorne: (end) => rangoBorneDe(end, spec) }) : [];
+    const rvOf = (w) => revision[(spec.wiring ?? []).indexOf(w)] ?? null;
+    const secOf = (w) => rvOf(w)?.seccion ?? (Number(w?.seccion) > 0 ? Number(w.seccion) : 1.5);
     const R = EPL ? diametroCable(1.5) / 2 : 0.0032;
     const zIn = zf + Math.min(0.045, DS * 0.6); // los cables entran a la canaleta por su ranura
     const pasoRanura = libDuct ? (Number(libDuct.medidas_mm?.ranura_ancho) + Number(libDuct.medidas_mm?.diente_ancho)) / 1000 || 0 : 0;
@@ -7111,10 +7123,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const B = A ? entrada(red, pts[1].x, pts[1].y) : null;
         const c = camino(red, A, B);
         if (!c) {
-          cables.push({ de: w.from, a: w.to, seccion: sec, largo: null, canaletas: [] });
+          cables.push({ de: w.from, a: w.to, seccion: sec, largo: null, canaletas: [], ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rvOf(w)?.avisos.length ? { avisos: rvOf(w).avisos.map((a) => a.texto) } : {}) });
           continue;
         }
-        cables.push({ de: w.from, a: w.to, seccion: sec, largo: +(c.largo + A.d + B.d + pts[0].extra + pts[1].extra).toFixed(3), canaletas: c.tramos.map((t) => t.id), d: diametroCable(sec), tramos: c.tramos, ...(pts.some((q) => q.aprox) ? { aprox: true } : {}), ...(Number(w.seccion) > 0 ? {} : { seccionSupuesta: true }) });
+        const rv = rvOf(w);
+        cables.push({ de: w.from, a: w.to, seccion: sec, largo: +(c.largo + A.d + B.d + pts[0].extra + pts[1].extra).toFixed(3), canaletas: c.tramos.map((t) => t.id), d: diametroCable(sec), tramos: c.tramos, color: API?.wireColorName?.(w) ?? w.color ?? "", ...(pts.some((q) => q.aprox) ? { aprox: true } : {}), ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rv?.avisos.length ? { avisos: rv.avisos.map((a) => a.texto) } : {}) });
       }
       // Sección útil de la canaleta: la de la ficha o, sin ficha, su interior.
       const util = Number(libDuct?.capacidad?.seccion_util_mm2) > 0 ? Number(libDuct.capacidad.seccion_util_mm2) / 1e6 : (DS - 0.003) * (DS - 0.004);
@@ -7123,6 +7136,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         cables: cables.map(({ d, tramos, ...c }) => c),
         canaletas: Object.fromEntries(Object.entries(fill).map(([id, f]) => [id, { cables: f.cables, llenado: +f.llenado.toFixed(3) }])),
         total: +cables.reduce((a, c) => a + (c.largo ?? 0), 0).toFixed(2),
+        // Llenado que conviene no pasar (ficha de la canaleta; 50 % si no hay).
+        llenadoMax: Number(libDuct?.capacidad?.llenado_recomendado) || 0.5,
+        canaleta: libDuct?.id ?? null,
       };
     }
     tbs.forEach((tb, i) => {
@@ -7386,6 +7402,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     duct: DS,
     compact: COMPACT,
     fieldEnds: g.userData.fieldTerms ?? [],
+    cableado: g.userData.cableado ?? null,
     overflow,
     plate: [
       ...[...at].map(([id, a]) => ({ id, x: X(a.cx), y: Yb(a.y), w: +a.m.w.toFixed(4), h: +a.m.h.toFixed(4) })),
@@ -8926,10 +8943,12 @@ window.Jwsim3D = {
       const p3v = spec.plant3d?.lab?.jacks ? { ...spec.plant3d, lab: { ...spec.plant3d.lab, jacks: undefined } } : (spec.plant3d ?? null);
       const lay = JSON.stringify([spec.devices.map((d) => (PLANT.has(d.type) || SENSORS.has(d.type) ? [d.id, d.type, d.x, d.params, d.p3] : [d.id, d.type, d.params?.color, d.params?.label, d.p3])), p3v]);
       // Laboratorio: cada cable banana se ve al tenderlo (rearma el banco).
-      const sig = `${lay}|${spec.plant3d?.lab ? JSON.stringify([(spec.wiring ?? []).map((w) => [w.from, w.to, w.color, w.lab]), spec.plant3d.lab.jacks ?? null]) : ""}`;
+      // Gabinete mural: cada cable se tiende a su sección (rearma el tablero).
+      const mural = compactPanel(spec, false, window.JwsimLab?.kitOf?.(spec) ?? null);
+      const sig = `${lay}|${spec.plant3d?.lab ? JSON.stringify([(spec.wiring ?? []).map((w) => [w.from, w.to, w.color, w.lab]), spec.plant3d.lab.jacks ?? null]) : mural ? JSON.stringify((spec.wiring ?? []).map((w) => [w.from, w.to, w.color, w.seccion])) : ""}`;
       if (sig !== V.sig) {
-        // Mismo banco con otro cable: se rearma sin mover la cámara.
-        V.keepOnce = !!spec.plant3d?.lab && V.lay === lay;
+        // Mismo banco o tablero con otro cable: se rearma sin mover la cámara.
+        V.keepOnce = (!!spec.plant3d?.lab || mural) && V.lay === lay;
         V.sig = sig;
         V.lay = lay;
         rebuild(spec);
@@ -9179,6 +9198,8 @@ window.Jwsim3D = {
     }
     return frameObj();
   },
+  /** Rango de sección del borne «equipo.borne» según la biblioteca de piezas: [mín, máx] mm² o null. */
+  rangoBorne: (end, spec) => rangoBorneDe(end, spec),
   /** Cableado del gabinete mural: largo de cada cable (m) por la red de canaletas y llenado de cada canaleta. */
   cableado: () => V.panel?.group.userData.cableado ?? null,
   /** Para pruebas: punto del borne `equipo.borne` de un equipo del riel, en metros desde la esquina inferior izquierda de la placa y sobre ella. */
@@ -9232,7 +9253,7 @@ window.Jwsim3D = {
   panelLayout(spec) {
     if (!spec?.devices?.some((d) => d.type === "jwsim/jwplc-basic")) return null;
     if (V.panel?.group?.userData?.layout) return V.panel.bench || V.panel.kit ? null : V.panel.group.userData.layout;
-    const key = JSON.stringify({ d: spec.devices.map((d) => [d.id, d.type, d.params]), p: spec.plant3d?.panel ?? null, w: spec.wiring ?? [] });
+    const key = JSON.stringify({ d: spec.devices.map((d) => [d.id, d.type, d.params]), p: spec.plant3d?.panel ?? null, w: spec.wiring ?? [], lib: LIB.ready });
     if (LAYOUT_CACHE.key !== key) {
       let lay = null;
       try {

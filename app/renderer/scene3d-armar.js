@@ -612,6 +612,26 @@ export function setupArmar(ctx) {
     return hit ? hit.join("x") : "";
   }
 
+  /** Gabinete mural: metros de cable, llenado de canaletas, avisos de sección y la lista de cables. */
+  function cableadoHtml(cab) {
+    if (!cab?.cables?.length) return "";
+    const coma = (v, n = 2) => Number(v).toFixed(n).replace(".", ",");
+    const sec = (v) => String(v).replace(".", ",");
+    const porSec = new Map();
+    for (const c of cab.cables) if (c.largo > 0) porSec.set(c.seccion, (porSec.get(c.seccion) ?? 0) + c.largo);
+    const max = cab.llenadoMax ?? 0.5;
+    const ductos = Object.entries(cab.canaletas ?? {}).sort((a, b) => a[0].localeCompare(b[0], "es", { numeric: true }));
+    const avisos = cab.cables.flatMap((c) => (c.avisos ?? []).map((t) => `${c.de} — ${c.a}: ${t}`));
+    let html = `<div class="vb-sel">Cableado</div>`;
+    html += `<div class="vb-hint" data-cableado="resumen">${cab.cables.length} cables, ${coma(cab.total)} m por las canaletas: ${[...porSec].sort((a, b) => a[0] - b[0]).map(([s, l]) => `${sec(s)} mm² ${coma(l, 1)} m`).join(" · ")}.</div>`;
+    if (ductos.length) html += `<div class="vb-hint" data-cableado="llenado">Llenado: ${ductos.map(([id, f]) => `<span${f.llenado > max ? ' class="vb-warn"' : ""}>${esc(id)} ${Math.round(f.llenado * 100)} %</span>`).join(" · ")} (máx. recomendado ${Math.round(max * 100)} %).</div>`;
+    if (avisos.length) html += `<div class="vb-hint vb-warn" data-cableado="avisos">${avisos.slice(0, 4).map((t) => `⚠ ${esc(t)}`).join("<br>")}${avisos.length > 4 ? `<br>… y ${avisos.length - 4} más` : ""}</div>`;
+    html += `<details class="vb-cables"><summary>Ver los ${cab.cables.length} cables</summary><table><thead><tr><th>De</th><th>A</th><th>mm²</th><th>m</th></tr></thead><tbody>`;
+    for (const c of cab.cables) html += `<tr${c.avisos?.length ? ` class="vb-warn" title="${esc(c.avisos.join("; "))}"` : ""}><td>${esc(c.de)}</td><td>${esc(c.a)}</td><td>${sec(c.seccion)}${c.auto ? "*" : ""}</td><td>${c.largo > 0 ? `${coma(c.largo)}${c.aprox ? "≈" : ""}` : "—"}</td></tr>`;
+    html += `</tbody></table><div class="vb-hint">* sección automática (se cambia eligiendo el cable en el Esquema). ≈ aproximado hasta la puerta.</div></details>`;
+    return html;
+  }
+
   function paintBoard(box) {
     const P = V.panel;
     const pb = boardOf();
@@ -643,6 +663,7 @@ export function setupArmar(ctx) {
             `</div><div class="vb-hint">Medida a pedido: no es de stock en tiendas.</div>`;
         const over = window.Jwsim3D?.panelLayoutLive?.()?.overflow ?? [];
         if (over.length) html += `<div class="vb-hint vb-warn">No entra: ${esc(over.slice(0, 4).join("; "))}${over.length > 4 ? "…" : ""}</div>`;
+        html += cableadoHtml(window.Jwsim3D?.panelLayoutLive?.()?.cableado);
       }
       html += `<label class="vb-dim">Malla interior <select data-board="grid"><option value="0.05" ${g === 0.05 ? "selected" : ""}>5 cm</option><option value="0.025" ${g === 0.025 ? "selected" : ""}>2,5 cm</option></select></label>`;
     } else {
