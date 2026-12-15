@@ -20,6 +20,7 @@
 // del snapshot (`poles["PS1.+V1"]` contiene "PS1+"), sin repetir el análisis.
 
 import { bomRows, bomTotals, priceOf, refsText } from "./bom.mjs";
+import { cyclicSeconds, cyclicText } from "./devices/panel.mjs";
 
 // Rejilla de la hoja (A4 apaisado de 1100 unidades): franja de filas A–F de
 // 34 y 10 columnas iguales. Cada columna del mando cae en una de la rejilla;
@@ -110,7 +111,7 @@ function actuatorOf(type, cid) {
   if (/pressure-switch/.test(type)) return "pressure";
   if (/thermostat|temp-controller/.test(type)) return "temp";
   if (/overload-relay|motor-protector/.test(type) && /^9[5-8]-/.test(cid)) return "thermal";
-  if (/timer-relay/.test(type)) return "timer";
+  if (/timer-relay|timer-cyclic/.test(type)) return "timer";
   if (/jwplc-basic|remote-io/.test(type)) return "plc";
   if (/breaker|rcd/.test(type)) return "breaker";
   return "";
@@ -136,7 +137,12 @@ const desig = (id) => `-${id}`;
 function funcText(spec, id) {
   const d = (spec.devices ?? []).find((x) => x.id === id);
   const p = d?.params ?? {};
-  return typeof p.label === "string" && p.label ? p.label : "";
+  if (typeof p.label === "string" && p.label) return p.label;
+  // Cíclico asimétrico: los dos tiempos ajustados en las perillas.
+  if (/timer-cyclic/.test(d?.type ?? "")) {
+    return `T1 ${cyclicText(cyclicSeconds(p.r1, p.t1))} T2 ${cyclicText(cyclicSeconds(p.r2, p.t2))}`;
+  }
+  return "";
 }
 
 /**
@@ -969,9 +975,11 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
       label: desig(e.dev),
       col,
     });
-    const tx = funcText(spec, e.dev);
+    // Los tiempos del cíclico van solo sobre su bobina: sus contactos dejan
+    // la columna al equipo que mandan (p. ej. el selector).
+    const tx = /timer-cyclic/.test(e.type) && e.kind === "contact" ? "" : funcText(spec, e.dev);
     if (tx) el.text = tx;
-    if (/timer/.test(e.type)) el.mode = String(spec.devices?.find((d) => d.id === e.dev)?.params?.mode ?? "");
+    if (/timer/.test(e.type)) el.mode = /timer-cyclic/.test(e.type) ? "intermitente" : String(spec.devices?.find((d) => d.id === e.dev)?.params?.mode ?? "");
     if (/selector-(2|3|key)$/.test(e.type)) el.pos = selectorNames(e.type, spec.devices?.find((d) => d.id === e.dev)?.params?.label);
     if (e.kind === "contact") {
       el.nc = e.nc;

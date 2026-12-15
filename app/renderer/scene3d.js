@@ -2536,7 +2536,7 @@ function rebuild(spec) {
   if (!plant.some((d) => d.type === "jwsim/building-water") && spec.devices.some((d) => d.type === "jwsim/jwplc-basic")) {
     // Sin planta y solo con equipos de riel y de frente (las prácticas del
     // curso): banco de trabajo en vez de tablero. plant3d.banco lo fuerza.
-    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|transformer|igniter|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|relay-4|timer-relay|ssr|lamp|pushbutton-lit|pushbutton-latch|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
+    const BENCH_OK = /\/(power-3ph|power-230vac|power-24vdc|transformer|igniter|rcd|breaker|motor-protector|jwplc-basic|contactor|overload-relay|relay|relay-4|timer-relay|timer-cyclic|ssr|lamp|pushbutton-lit|pushbutton-latch|pushbutton-no|pushbutton-nc|pushbutton-nono|pushbutton-nonc|selector-2|selector-3|selector-key|emergency-stop|buzzer)$/;
     // Laboratorio virtual: el módulo prearmado se arma como banco sobre la mesa.
     const kit = window.JwsimLab?.kitOf?.(spec) ?? null;
     const bench = kit ? true : spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
@@ -4431,6 +4431,62 @@ function dinRelay() {
   return { group: g, w, h: 0.175, top: xs, bottom: xs };
 }
 
+/**
+ * Temporizador cíclico asimétrico (22,5 mm): bornes A1 S A2 15 25 arriba y
+ * 16 18 26 28 abajo, LED U y R, perillas de rango y ajuste de T1 y T2.
+ * Las perillas giran según los parámetros del equipo.
+ */
+const CYC_RANGES = ["1 s", "10 s", "1 min", "10 min", "1 h", "10 h", "1 d", "10 d", "30 d", "100 d"];
+function dinTimerCyclic(p = {}) {
+  const g = new THREE.Group();
+  const w = 0.0225;
+  const h = 0.09;
+  const body = box(w, h, 0.065, PM.white);
+  body.position.z = 0.0325;
+  const face = box(w - 0.003, 0.05, 0.003, mat(0x2b2f35));
+  face.position.set(0, -0.002, 0.066);
+  g.add(body, face);
+  const ledU = statusLed(0.0022, 0x2fd05a);
+  ledU.position.set(-0.005, 0.019, 0.068);
+  const ledR = statusLed(0.0022, 0xffae00);
+  ledR.position.set(0.005, 0.019, 0.068);
+  g.add(ledU, ledR);
+  const knob = (x, y, frac, color) => {
+    const k = cyl(0.0042, 0.006, mat(color), 16);
+    k.rotation.x = Math.PI / 2;
+    k.position.set(x, y, 0.069);
+    const mark = box(0.0009, 0.0034, 0.001, mat(0x111111));
+    mark.position.set(0, 0.0019, 0);
+    const pivot = new THREE.Group();
+    pivot.position.set(x, y, 0.0722);
+    pivot.add(mark);
+    pivot.rotation.z = -(-135 + 270 * Math.max(0, Math.min(1, frac))) * (Math.PI / 180);
+    g.add(k, pivot);
+  };
+  const rf = (r) => Math.max(0, CYC_RANGES.indexOf(String(r))) / (CYC_RANGES.length - 1);
+  const af = (v) => (Math.max(0.1, Math.min(1, Number(v) || 0.1)) - 0.1) / 0.9;
+  knob(-0.005, 0.006, rf(p.r1 ?? "10 min"), 0x2f62d6);
+  knob(0.005, 0.006, af(p.t1 ?? 0.5), 0xe9ecef);
+  knob(-0.005, -0.012, rf(p.r2 ?? "1 h"), 0x2f62d6);
+  knob(0.005, -0.012, af(p.t2 ?? 1), 0xe9ecef);
+  const top = [-0.008, -0.004, 0, 0.004, 0.008];
+  const bottom = [-0.008, -0.004, 0.004, 0.008];
+  screwRow(g, top, 0.038, 0.066, 0.0018);
+  screwRow(g, bottom, -0.038, 0.066, 0.0018);
+  return {
+    group: g,
+    w,
+    h,
+    top,
+    bottom,
+    live: [ledU, ledR],
+    update(o) {
+      setLed(ledU, !!o.energized);
+      setLed(ledR, !!o.closed);
+    },
+  };
+}
+
 // JWPLC Basic en 3D: el frente es el mismo dibujo de la pestaña Placa
 // (assets/jwplc-basic.svg) pintado como textura; encima van el cuerpo
 // escalonado, las borneras enchufables en relieve, la TFT en vivo (copia del
@@ -5569,6 +5625,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       contactors.push({ id: d.id, ...m.ind });
       return m;
     }
+    if (t === "timer-cyclic") {
+      const m = dinTimerCyclic(d.params ?? {});
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      return m;
+    }
     return dinRelay();
   };
   const withId = (d) => Object.assign(make(d), { id: d.id });
@@ -5577,7 +5638,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const wired = (id) => (spec.wiring ?? []).some((w) => String(w.from).split(".")[0] === id || String(w.to).split(".")[0] === id);
   const basics = of("jwplc-basic").filter((d) => !laundryPlc(d) && !(frontCtl.length && !bench && !kit && !wired(d.id)));
   const row1 = [...of("power-230vac", "power-3ph", "rcd", "breaker", "motor-protector"), ...of("power-24vdc", "transformer"), ...of("energy-meter", "ammeter", "voltmeter"), ...basics].map(withId);
-  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "relay-4", "timer-relay", "ssr", "level-relay"), ...of("feedthrough"), ...of("igniter")].map(withId);
+  const row2 = [...of("vfd-el"), ...of("temp-controller", "remote-io", "remote-io-tcp", "signal-source", "potentiometer", "usb-rs485"), ...of("contactor"), ...devs.filter((d) => base(d.type) === "overload-relay" && !d.mount), ...of("relay", "relay-4", "timer-relay", "timer-cyclic", "ssr", "level-relay"), ...of("feedthrough"), ...of("igniter")].map(withId);
   // Laboratorio con módulo PLC de mesa (lab-kits.js, PLC_MODULES): el PLC no
   // va en el riel del banco sino en su maletín sobre la mesa; sin módulo (el
   // banco se usa con sus relés) no se dibuja.

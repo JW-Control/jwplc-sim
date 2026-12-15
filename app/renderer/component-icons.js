@@ -82,7 +82,7 @@
     if (t.includes("motor-protector")) return "protector";
     if (t.includes("breaker")) return "breaker";
     if (t.includes("contactor")) return "contactor";
-    if (t.includes("timer-relay")) return "timer";
+    if (t.includes("timer-relay") || t.includes("timer-cyclic")) return "timer";
     if (t.includes("overload")) return "thermal";
     if (t.includes("relay") || t.includes("ssr")) return "relay";
     if (t.includes("feedthrough")) return "terminal";

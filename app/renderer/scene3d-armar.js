@@ -583,7 +583,7 @@ export function setupArmar(ctx) {
   const doorOf = () => V.panel?.group?.userData?.door ?? null;
   const DOOR_GRID = 0.025;
   /** Equipos que van en el riel DIN (se pegan al vecino de la misma fila). */
-  const DIN = /\/(rcd|breaker|motor-protector|contactor|relay|timer-relay|ssr|overload-relay|level-relay|feedthrough|power-24vdc|ammeter|voltmeter|energy-meter|signal-source|potentiometer|usb-rs485)$/;
+  const DIN = /\/(rcd|breaker|motor-protector|contactor|relay|timer-relay|timer-cyclic|ssr|overload-relay|level-relay|feedthrough|power-24vdc|ammeter|voltmeter|energy-meter|signal-source|potentiometer|usb-rs485)$/;
   const typeOf = (id) => Sc()?.specForView?.()?.devices?.find((d) => d.id === id)?.type ?? "";
   const fmt = (v) => String(+v.toFixed(3)).replace(".", ",");
 

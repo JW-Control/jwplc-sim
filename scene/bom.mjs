@@ -27,6 +27,7 @@ const PART_PARAMS = {
   relay: ["coil"],
   "relay-4": ["coil"],
   "timer-relay": ["coil", "model"],
+  "timer-cyclic": [],
   "power-24vdc": ["model"],
   lamp: ["model", "rating", "color"],
   "pushbutton-lit": ["rating", "color"],
@@ -50,6 +51,8 @@ function describe(t, p, name) {
       return `Contactor 3P 9 A AC-3, bobina ${p.coil ?? ""}, auxiliar ${p.aux === "01" ? "1NC" : "1NA"}`;
     case "timer-relay":
       return `Relé temporizador riel DIN, 2 conmutados, alim. ${p.coil ?? ""}`;
+    case "timer-cyclic":
+      return "Temporizador cíclico asimétrico riel DIN, 2 conmutados, 24–240 VAC/DC, 0,1 s a 100 d";
     case "power-24vdc":
       return `Fuente de alimentación 24 VDC riel DIN${p.model ? ` (ref. ${p.model})` : ""}`;
     case "jwplc-basic":
@@ -88,6 +91,7 @@ const CAT = {
   relay: "Maniobra",
   "relay-4": "Maniobra",
   "timer-relay": "Maniobra",
+  "timer-cyclic": "Maniobra",
   "power-24vdc": "Control",
   "jwplc-basic": "Control",
   "earth-bar": "Bornes",

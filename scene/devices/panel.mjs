@@ -171,6 +171,99 @@ export const timerRelay = {
   },
 };
 
+// ------------------------------------------------------------------ temporizador cíclico asimétrico
+/** Rangos de escala de las perillas T1 y T2 (fondo de escala, en segundos). */
+export const CYCLIC_RANGES = ["1 s", "10 s", "1 min", "10 min", "1 h", "10 h", "1 d", "10 d", "30 d", "100 d"];
+const RANGE_S = { "1 s": 1, "10 s": 10, "1 min": 60, "10 min": 600, "1 h": 3600, "10 h": 36000, "1 d": 86400, "10 d": 864000, "30 d": 2592000, "100 d": 8640000 };
+/** Tiempo de una perilla: ajuste (0,1 a 1) × fondo de escala del rango. */
+export const cyclicSeconds = (range, dial) => (RANGE_S[String(range)] ?? 60) * Math.max(0.1, Math.min(1, Number(dial) || 0.1));
+/** «5 min», «1,5 h», «2 d»: el tiempo en la unidad del rango. */
+export function cyclicText(sec) {
+  const fmt = (v, u) => `${(Math.round(v * 10) / 10).toString().replace(".", ",")} ${u}`;
+  if (sec < 60) return fmt(sec, "s");
+  if (sec < 3600) return fmt(sec / 60, "min");
+  if (sec < 86400) return fmt(sec / 3600, "h");
+  return fmt(sec / 86400, "d");
+}
+
+/** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
+export const timerCyclic = {
+  type: "jwsim/timer-cyclic",
+  version: "1.0.0",
+  name: "Temporizador cíclico asimétrico",
+  category: "Maniobra",
+  description:
+    "Relé temporizador cíclico asimétrico de riel DIN (24–240 VAC/DC): con A1-A2 alimentado repite T1 con el relé cerrado (pulso) y T2 abierto (pausa), cada uno con su perilla de rango (1 s, 10 s, 1 min, 10 min, 1 h, 10 h, 1 d, 10 d, 30 d, 100 d) y su perilla de ajuste (0,1 a 1 × el rango): de 0,1 s a 100 días. Arranca con el pulso o con la pausa. Dos contactos conmutados 15-16-18 y 25-26-28. LED U: alimentado; LED R: relé cerrado. Borne S: entrada de control del fabricante (el Sim no la usa; ver la hoja del equipo).",
+  parameters: [
+    { id: "coil", label: "Alimentación A1-A2", type: "enum", options: RATINGS, default: "230VAC" },
+    { id: "r1", label: "Rango T1 (pulso)", type: "enum", options: CYCLIC_RANGES, default: "10 min" },
+    { id: "t1", label: "Ajuste T1", type: "number", default: 0.5, unit: "× rango", hint: "0,1 a 1" },
+    { id: "r2", label: "Rango T2 (pausa)", type: "enum", options: CYCLIC_RANGES, default: "1 h" },
+    { id: "t2", label: "Ajuste T2", type: "number", default: 1, unit: "× rango", hint: "0,1 a 1" },
+    { id: "start", label: "Arranque", type: "enum", options: ["con pulso", "con pausa"], default: "con pulso" },
+  ],
+  terminals: [
+    { id: "A1" }, { id: "S", label: "S (control)" }, { id: "A2" },
+    { id: "15", label: "15 (común 1)" }, { id: "16", label: "16 (NC 1)" }, { id: "18", label: "18 (NA 1)" },
+    { id: "25", label: "25 (común 2)" }, { id: "26", label: "26 (NC 2)" }, { id: "28", label: "28 (NA 2)" },
+  ],
+  electrical: (p) => ({
+    loads: [{ id: "coil", a: "A1", b: "A2", rating: String(p.coil), coil: true }],
+    contacts: { "15-18": ["15", "18"], "15-16": ["15", "16"], "25-28": ["25", "28"], "25-26": ["25", "26"] },
+  }),
+  create(ctx) {
+    const p = ctx.params;
+    const T1 = ms(cyclicSeconds(p.r1, p.t1) * 1000);
+    const T2 = ms(cyclicSeconds(p.r2, p.t2) * 1000);
+    const pauseFirst = String(p.start) === "con pausa";
+    const txt = `${cyclicText(cyclicSeconds(p.r1, p.t1))} / ${cyclicText(cyclicSeconds(p.r2, p.t2))}`;
+    /** @type {bigint | null} */
+    let onSince = null;
+    return {
+      update(t, inp) {
+        const on = inp.loads.coil.on;
+        if (on && onSince === null) onSince = t;
+        else if (!on) onSince = null;
+        let closed = false;
+        /** @type {bigint | undefined} */
+        let next;
+        let progress = 0;
+        let phase = "";
+        if (on && onSince !== null) {
+          const P = T1 + T2;
+          const since = t - onSince;
+          const k = since / P;
+          const inCycle = since - k * P;
+          const first = pauseFirst ? T2 : T1;
+          const inFirst = inCycle < first;
+          closed = pauseFirst ? !inFirst : inFirst;
+          next = onSince + k * P + (inFirst ? first : P);
+          const len = inFirst ? first : P - first;
+          progress = Number(inFirst ? inCycle : inCycle - first) / Number(len);
+          phase = closed ? "T1" : "T2";
+        }
+        const remaining = next !== undefined ? Math.max(0, Number(next - t) / 1e9) : 0;
+        return {
+          contacts: { "15-18": closed, "15-16": !closed, "25-28": closed, "25-26": !closed },
+          outputs: {
+            energized: on,
+            closed,
+            closed1: closed,
+            closed2: closed,
+            timing: on,
+            phase,
+            progress: Math.round(progress * 1000) / 1000,
+            remaining: Math.round(remaining * 10) / 10,
+            timeTxt: txt,
+            remainTxt: on ? `${phase} ${cyclicText(remaining)}` : "",
+          },
+          nextEventNs: earliest(next),
+        };
+      },
+    };
+  },
+};
+
 // ------------------------------------------------------------------ relé de estado sólido
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const ssr = {

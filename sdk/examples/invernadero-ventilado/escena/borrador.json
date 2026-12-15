@@ -46,12 +46,12 @@
     }
    },
    {
-    "type": "jwsim/timer-relay",
+    "type": "jwsim/timer-cyclic",
     "id": "KT1",
     "params": {
      "coil": "230VAC",
-     "mode": "intermitente",
-     "time": 300
+     "r1": "10 min", "t1": 0.5, "r2": "10 min", "t2": 0.5,
+     "start": "con pulso"
     }
    },
    {

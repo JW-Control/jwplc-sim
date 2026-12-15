@@ -3,7 +3,7 @@
 > Archivo generado automáticamente desde `scene/devices/` y los símbolos `.svg` reales mediante `node scripts/gen-scene-ref.mjs`.
 > No editar a mano.
 
-Total de tipos integrados: **75** · Grilla obligatoria: **20 px**.
+Total de tipos integrados: **79** · Grilla obligatoria: **20 px**.
 
 ## Controladores
 
@@ -39,6 +39,7 @@ Total de tipos integrados: **75** · Grilla obligatoria: **20 px**.
 | `jwsim/pushbutton-nono` | `S` | 160×240 | `13`, `14`, `23`, `24` | salidas: pressed | Pulsador de 22 mm con contactos 13-14 NA y 23-24 NA: cambian mientras se mantiene pulsado. |
 | `jwsim/pushbutton-nonc` | `S` | 160×240 | `13`, `14`, `21`, `22` | salidas: pressed | Pulsador de 22 mm con contactos 13-14 NA y 21-22 NC: cambian mientras se mantiene pulsado. |
 | `jwsim/pushbutton-lit` | `S` | 160×240 | `13`, `14`, `X1`, `X2` | salidas: pressed, lit | Pulsador luminoso de 22 mm con LED incorporado: 13-14 NA mientras se pulsa y el piloto X1-X2 independiente, que se enciende con su tensió... |
+| `jwsim/pushbutton-latch` | `S` | 120×120 | `13`, `14` | salidas: pressed, latched | Pulsador de 22 mm con enclavamiento: una pulsación lo deja enclavado (13-14 NA cerrado) y la siguiente lo suelta; guarda su último estado. |
 | `jwsim/emergency-stop` | `S` | 160×240 | `11`, `12`, `23`, `24` | salidas: pressed | Pulsador de parada de emergencia tipo hongo Ø40 mm, de enclavamiento: al pulsarlo queda enclavado y se suelta girándolo. 11-12 NC abre y ... |
 | `jwsim/selector-2` | `SA` | 160×240 | `13`, `14`, `21`, `22` | salidas: position | Selector 0-I: 13-14 cierra en I y 21-22 cierra en 0. Con retorno por resorte vuelve a 0 al soltar. |
 | `jwsim/selector-3` | `SA` | 160×240 | `13`, `14`, `23`, `24` | salidas: position | Selector I-0-II: 13-14 cierra en I y 23-24 en II; en 0 ambos abiertos. |
@@ -76,7 +77,9 @@ Total de tipos integrados: **75** · Grilla obligatoria: **20 px**.
 | Tipo | Prefijo | Tamaño | Bornes | Variantes / Enlaces | Descripción corta |
 |---|---|---|---|---|---|
 | `jwsim/relay` | `K` | 120×140 | `11`, `12`, `14`, `21`, `22`, `24`, `A1`, `A2` | salidas: energized, closed | Relé enchufable con dos contactos conmutados (11-12-14 y 21-22-24), con tiempos de atraque y caída. |
+| `jwsim/relay-4` | `K` | 160×120 | `11`, `12`, `14`, `21`, `22`, `24`, `31`, `32`, `34`, `41`, `42`, `44`, `A1`, `A2` | salidas: energized, closed | Relé enchufable con cuatro contactos conmutados (11-12-14, 21-22-24, 31-32-34 y 41-42-44), con tiempos de atraque y caída. |
 | `jwsim/timer-relay` | `KT` | 120×360 | `15`, `16`, `18`, `25`, `26`, `28`, `A1`, `A2` | salidas: energized, closed, closed1, closed2, timing, progress… | Relé temporizador multifunción de riel DIN, bobina A1-A2 y dos contactos conmutados 15-16-18 y 25-26-28. Modos: retardo a la conexión (ci... |
+| `jwsim/timer-cyclic` | `KT` | 120×360 | `15`, `16`, `18`, `25`, `26`, `28`, `A1`, `S`, `A2` | salidas: energized, closed, closed1, closed2, timing, phase… | Relé temporizador cíclico asimétrico de riel DIN (24–240 VAC/DC): con A1-A2 alimentado repite T1 con el relé cerrado (pulso) y T2 abierto... |
 | `jwsim/contactor` | `KM` | 240×360 | `1`, `2`, `3`, `4`, `5`, `6`, `13`, `14`, `A1`, `A2` | var: por defecto, aux=01<br>salidas: energized, closed | Contactor de 3 polos (1-2, 3-4, 5-6) con un contacto auxiliar incorporado: 13-14 NA (aux 10) o 21-22 NC (aux 01). |
 | `jwsim/ssr` | `K` | 160×240 | `1`, `2`, `3`, `4` | salidas: on, input | Relé de estado sólido Fotek SSR-40DA: entrada 3-32 VDC en 3 (+) y 4 (−), salida 24-380 VAC 40 A en 1-2, sin contactos móviles (conmuta en... |
 | `jwsim/level-relay` | `KL` | 120×360 | `11`, `12`, `14`, `A1`, `E1`, `E2`, `A2`, `E3` | salidas: energized, closed, nivel | Relé de control de nivel para líquidos conductores: alimentación A1-A2, electrodos E1 (alto), E2 (bajo) y E3 (referencia) y un conmutado ... |
@@ -129,6 +132,7 @@ Total de tipos integrados: **75** · Grilla obligatoria: **20 px**.
 |---|---|---|---|---|---|
 | `jwsim/overload-relay` | `F` | 240×300 | `1`, `2`, `3`, `4`, `5`, `6`, `95`, `96`, `97`, `98` | salidas: tripped, faltaFase, sobrecarga, corriente, calor, test… | Relé de sobrecarga térmico tripolar (clase 10A, IEC 60947-4-1) que se monta bajo el contactor: polos 1-2, 3-4 y 5-6, contactos 95-96 NC (... |
 | `jwsim/breaker` | `Q` | 80×360 | `1`, `2` | var: por defecto, poles=2P, poles=3P<br>salidas: on, tripped, corriente, calor, rating | Interruptor termomagnético (IEC 60898-1) de 1, 2 o 3 polos: entrada 1/3/5 arriba y salida 2/4/6 abajo. Mide la corriente de la salida: di... |
+| `jwsim/fuse` | `F` | 120×120 | `1`, `2` | salidas: blown, rating | Portafusible con fusible de vidrio de 5×20: entrada 1 y salida 2. Un cortocircuito aguas abajo lo funde (se abre y su ventana se pone roj... |
 | `jwsim/rcd` | `Q` | 160×360 | `1`, `2`, `3`, `4` | salidas: on, tripped, rating, fuga | Interruptor diferencial de 2 polos (IEC 61008-1), protección de las personas: entrada 1 (L) y 3 (N) arriba, salida 2 y 4 abajo. Corta la ... |
 | `jwsim/earth-bar` | `XE` | 200×140 | `PE1`, `PE5`, `PE2`, `PE6`, `PE3`, `PE7`, `PE4`, `PE8` | — | Barra de cobre de puesta a tierra del tablero, unida al pozo de tierra: sus 8 bornes (PE1-PE4 arriba, PE5-PE8 abajo) son el mismo punto. ... |
 | `jwsim/feedthrough` | `X` | 200×140 | `1A`, `1B`, `2A`, `2B`, `3A`, `3B`, `4A`, `4B` | — | Bloque de 4 bornes de paso para riel DIN (como el UT 2,5 o el WDU 2,5: unos 6 mm cada uno, el bloque mide 2,5 cm). Cada borne une su torn... |
