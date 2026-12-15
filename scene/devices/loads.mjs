@@ -63,10 +63,16 @@ export const buzzer = {
   version: "1.0.0",
   name: "Zumbador",
   category: "Señalización",
-  description: "Zumbador de 24 VDC polarizado (+/-).",
-  parameters: [{ id: "toneHz", label: "Tono", type: "number", default: 2400, unit: "Hz" }],
+  description: "Zumbador de 22 mm: 24 VDC polarizado (+/-) o 230 VAC (AD22, sin polaridad; + = fase, - = neutro).",
+  parameters: [
+    { id: "rating", label: "Tensión", type: "enum", options: ["24VDC", "230VAC"], default: "24VDC" },
+    { id: "toneHz", label: "Tono", type: "number", default: 2400, unit: "Hz" },
+  ],
   terminals: [{ id: "+" }, { id: "-" }],
-  electrical: () => ({ loads: [{ id: "buzzer", a: "+", b: "-", rating: "24VDC", polar: true }] }),
+  electrical: (p) => {
+    const rating = String(p.rating ?? "24VDC");
+    return { loads: [{ id: "buzzer", a: "+", b: "-", rating, polar: rating.endsWith("DC") }] };
+  },
   create: () => ({ update: (_t, inp) => ({ outputs: { sounding: inp.loads.buzzer.on } }) }),
 };
 

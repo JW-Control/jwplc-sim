@@ -11,7 +11,7 @@
 // apaga sin entrada: acInput); sin cablearla sigue siendo ideal, como en los
 // proyectos anteriores.
 // La MDR trae además el relé DC OK (DCOK1-DCOK2), cerrado con la salida en servicio.
-const MODELS_24 = ["MDR-60", "HDR-60", "NDR-120"];
+const MODELS_24 = ["MDR-60", "MDR-20", "HDR-60", "NDR-120"];
 
 /** @type {import("../../sdk/jwsim-device.js").DeviceDefinition} */
 export const power24 = {
@@ -20,7 +20,7 @@ export const power24 = {
   name: "Fuente 24 VDC",
   category: "Alimentación",
   description:
-    "Fuente de riel DIN de 24 VDC (modelos MDR-60, HDR-60 o NDR-120) con protección contra cortocircuito (dispara y se rearma desde la escena). Entrada L/N de 230 VAC: con ella cableada, sin tensión en la entrada no hay 24 V (sin cablearla, la fuente es ideal). Salida +V/−V con dos bornes cada una; la MDR tiene relé DC OK.",
+    "Fuente de riel DIN de 24 VDC (modelos MDR-60, MDR-20 de 1 A y 22,5 mm, HDR-60 o NDR-120) con protección contra cortocircuito (dispara y se rearma desde la escena). Entrada L/N de 230 VAC: con ella cableada, sin tensión en la entrada no hay 24 V (sin cablearla, la fuente es ideal). Salida +V/−V con dos bornes cada una; la MDR tiene relé DC OK.",
   parameters: [{ id: "model", label: "Modelo", type: "enum", options: MODELS_24, default: "MDR-60" }],
   terminals: [
     { id: "+V1", label: "+V (+24 V)" },

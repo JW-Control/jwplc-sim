@@ -28,6 +28,7 @@ const PART_PARAMS = {
   "relay-4": ["coil"],
   "timer-relay": ["coil", "model"],
   "timer-cyclic": [],
+  buzzer: ["rating"],
   "power-24vdc": ["model"],
   lamp: ["model", "rating", "color"],
   "pushbutton-lit": ["rating", "color"],
@@ -62,7 +63,7 @@ function describe(t, p, name) {
     case "pushbutton-lit":
       return `Pulsador luminoso Ø22 mm ${p.color ?? ""} ${p.rating ?? ""}`.replace(/\s+/g, " ").trim();
     case "buzzer":
-      return "Zumbador Ø22 mm 24 VDC";
+      return `Zumbador Ø22 mm ${p.rating === "230VAC" ? "230 VAC" : "24 VDC"}`;
     case "selector-3":
       return `Selector 3 posiciones${p.spring ? " con retorno" : " fijas"} Ø22 mm, 2NA`;
     case "selector-2":

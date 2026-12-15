@@ -25,7 +25,7 @@ Total de tipos integrados: **79** · Grilla obligatoria: **20 px**.
 
 | Tipo | Prefijo | Tamaño | Bornes | Variantes / Enlaces | Descripción corta |
 |---|---|---|---|---|---|
-| `jwsim/power-24vdc` | `PS` | 160×360 | `+V1`, `+V2`, `-V1`, `-V2`, `DCOK1`, `DCOK2`, `L`, `N`, `PE` | var: por defecto, model=HDR-60, model=NDR-120<br>salidas: on | Fuente de riel DIN de 24 VDC (modelos MDR-60, HDR-60 o NDR-120) con protección contra cortocircuito (dispara y se rearma desde la escena)... |
+| `jwsim/power-24vdc` | `PS` | 160×360 | `+V1`, `+V2`, `-V1`, `-V2`, `DCOK1`, `DCOK2`, `L`, `N`, `PE` | var: por defecto, model=MDR-20, model=HDR-60, model=NDR-120<br>salidas: on | Fuente de riel DIN de 24 VDC (modelos MDR-60, MDR-20 de 1 A y 22,5 mm, HDR-60 o NDR-120) con protección contra cortocircuito (dispara y s... |
 | `jwsim/power-230vac` | `L` | 160×360 | `L`, `N` | salidas: on | Alimentación monofásica de 230 VAC (fase L y neutro N) con interruptor automático. |
 | `jwsim/power-3ph` | `Q` | 240×360 | `L1`, `L2`, `L3` | salidas: on | Red trifásica de 220 V entre fases, 60 Hz (L1, L2, L3), con interruptor automático tripolar. Dos fases unidas son un cortocircuito y la p... |
 | `jwsim/transformer` | `TR` | 200×260 | `H1`, `H2`, `PE`, `X1`, `X2` | salidas: on, primario, tripped, vsec, secTxt, corriente… | Transformador monofásico de mando: primario H1-H2 de 220 VAC (entre L y N, o entre dos fases de la red trifásica) y secundario X1-X2 aisl... |
@@ -70,7 +70,7 @@ Total de tipos integrados: **79** · Grilla obligatoria: **20 px**.
 |---|---|---|---|---|---|
 | `jwsim/lamp` | `H` | 160×240 | `X1`, `X2` | var: por defecto, model=AD16<br>salidas: lit | Piloto luminoso de 22 mm (X1-X2): metálico XB2 o monobloque AD16. Se enciende con su tensión nominal; con más tensión se quema. |
 | `jwsim/stack-light` | `H` | 120×360 | `COM`, `R`, `A`, `V`, `Z` | salidas: red, amber, green, buzzer | Torre de señalización LED de 3 niveles con zumbador (tipo LTA-205-3, Ø50 mm): rojo (falla), ámbar (aviso) y verde (en marcha), cada uno e... |
-| `jwsim/buzzer` | `HA` | 160×200 | `+`, `-` | salidas: sounding | Zumbador de 24 VDC polarizado (+/-). |
+| `jwsim/buzzer` | `HA` | 160×200 | `+`, `-` | salidas: sounding | Zumbador de 22 mm: 24 VDC polarizado (+/-) o 230 VAC (AD22, sin polaridad; + = fase, - = neutro). |
 
 ## Maniobra
 

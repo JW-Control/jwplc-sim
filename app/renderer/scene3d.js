@@ -5679,7 +5679,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // grandes para verlos bien (interruptores, contactores, fuente) van a su
   // medida real (ancho × alto en mm), para que lo que entra en el Sim entre en
   // el gabinete de verdad.
-  const REAL = { "power-230vac": () => [0.036, 0.085], breaker: (d) => [0.018 * (parseInt(String(d.params?.poles ?? "1"), 10) || 1), 0.085], rcd: () => [0.036, 0.085], contactor: () => [0.045, 0.075], "power-24vdc": () => [0.0525, 0.09] };
+  const REAL = { "power-230vac": () => [0.036, 0.085], breaker: (d) => [0.018 * (parseInt(String(d.params?.poles ?? "1"), 10) || 1), 0.085], rcd: () => [0.036, 0.085], contactor: () => [0.045, 0.075], "power-24vdc": (d) => [d.params?.model === "MDR-20" ? 0.0225 : 0.0525, 0.09] };
   const realSize = (m, d) => {
     const f = COMPACT0 && !m.terms && REAL[base(d.type)];
     if (!f || !m.w || !m.h) return m;
