@@ -904,12 +904,20 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
       wires.push({ pts: [[from[0], from[1]], [x0, yT]], rep: from[2] });
       wires.push({ pts: [[x0, yT], [x1, yT]], rep: from[2] });
       let bRep = "";
+      // Si cada rama termina en un contacto del mismo equipo (los dos
+      // contactos de un selector que alimentan la misma bobina), las ramas
+      // se alinean por abajo: esos contactos quedan a la misma altura y se
+      // dibujan como una sola pieza, unidos por su varilla.
+      const lasts = it.par.map((m) => m[m.length - 1]?.e);
+      const joint = k > 1 && lasts.every((e) => e?.kind === "contact" && e.act !== "plc" && e.dev === lasts[0].dev);
       it.par.forEach((m, j) => {
         const x = colX(col + j);
         let prev = [x, yT, from[2]];
         if (j > 0) dots.push({ x: colX(col + j - 1), y: yT, rep: from[2] });
+        const off = joint ? hh - m.length : 0;
         m.forEach((s, i) => {
-          const el = mk(s, col + j, row + i, false);
+          const el = mk(s, col + j, row + off + i, false);
+          if (joint && i === m.length - 1 && j > 0) el.linkFrom = colX(col);
           wires.push({ pts: [[prev[0], prev[1]], [x, el.y - SYM]], rep: el.top });
           prev = [x, el.y + SYM, el.bot];
         });
