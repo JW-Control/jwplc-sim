@@ -37,6 +37,7 @@ import { RunnerProcess } from "./lib/sim-port.mjs";
 import { Registry, builtinDevices } from "../scene/devices/index.mjs";
 import { Scene } from "../scene/scene.mjs";
 import { iecModel } from "../scene/iec.mjs";
+import { FORMAT as PRICE_FORMAT, listPath, readList, searchStore, setListPath, writeItem } from "./lib/price-list.mjs";
 import { buildComponent, checkComponent, componentTerminals, componentVars, BLOCK_KINDS, IO_KINDS, SIGNALS } from "../scene/component.mjs";
 import { symbolSvg } from "../scene/component-symbol.mjs";
 import { MODELS as LTI_MODELS } from "../scene/lti.mjs";
@@ -1731,11 +1732,41 @@ ipcMain.handle("scene:analyze", async (_e, spec) => {
 
 // Esquema normalizado (IEC 60617) generado del circuito: hojas con la
 // geometría y el borne de referencia de cada tramo (scene/iec.mjs).
-ipcMain.handle("scene:iec", async (_e, { spec, title }) => {
+ipcMain.handle("scene:iec", async (_e, { spec, title, layout }) => {
   try {
-    return iecModel(new Scene(spec, { registry: await registry() }), { title });
+    const prices = readList(listPath(themeCfgFile())).items;
+    return iecModel(new Scene(spec, { registry: await registry() }), { title, layout: layout ?? null, prices, bom: true });
   } catch (err) {
     return { error: err.message, sheets: [] };
+  }
+});
+
+// Lista de precios (app/lib/price-list.mjs): ruta elegida, lectura, guardar un
+// precio y búsqueda en una tienda en línea.
+ipcMain.handle("bom:list", () => readList(listPath(themeCfgFile())));
+ipcMain.handle("bom:save", (_e, { key, entry }) => {
+  try {
+    return { items: writeItem(listPath(themeCfgFile()), key, entry) };
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+ipcMain.handle("bom:choose", async (_e, create) => {
+  const cur = listPath(themeCfgFile());
+  const r = create
+    ? await dialog.showSaveDialog(win, { title: "Nueva lista de precios", defaultPath: cur || join(app.getPath("documents"), "lista-precios.json"), filters: [{ name: "Lista de precios", extensions: ["json"] }] })
+    : await dialog.showOpenDialog(win, { title: "Elegir la lista de precios", defaultPath: cur || app.getPath("documents"), filters: [{ name: "Lista de precios", extensions: ["json"] }], properties: ["openFile"] });
+  const file = create ? r.filePath : r.filePaths?.[0];
+  if (r.canceled || !file) return null;
+  if (create && !existsSync(file)) writeFileSync(file, `${JSON.stringify({ format: PRICE_FORMAT, moneda: "PEN", igvIncluido: true, items: {} }, null, 2)}\n`);
+  setListPath(themeCfgFile(), file);
+  return readList(file);
+});
+ipcMain.handle("bom:search", async (_e, { q, store }) => {
+  try {
+    return { results: await searchStore(String(q ?? ""), store) };
+  } catch (err) {
+    return { error: err.message, results: [] };
   }
 });
 

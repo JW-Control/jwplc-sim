@@ -2429,6 +2429,8 @@
       // Planta 3D armada a mano: piezas de ambiente y lugar del tablero (la
       // posición 3D de cada equipo va en su p3).
       ...(plant3dOf() ? { plant3d: plant3dOf() } : {}),
+      // Lista de materiales: precios escritos para este proyecto (plano IEC).
+      ...(S.spec.bom?.prices && Object.keys(S.spec.bom.prices).length ? { bom: { prices: S.spec.bom.prices } } : {}),
     };
   }
   function plant3dOf() {
@@ -3863,7 +3865,7 @@
     lab: () => (S.spec.plant3d?.lab ? { ...S.spec.plant3d.lab } : null),
     // Escena del proyecto (campo "scene" del .jwsim).
     load(sc, { preserveView = false } = {}) {
-      S.spec = { devices: structuredClone(sc?.devices ?? []), wiring: structuredClone(sc?.wiring ?? []), cables: structuredClone(sc?.cables ?? []), ...(sc?.plant3d ? { plant3d: structuredClone(sc.plant3d) } : {}) };
+      S.spec = { devices: structuredClone(sc?.devices ?? []), wiring: structuredClone(sc?.wiring ?? []), cables: structuredClone(sc?.cables ?? []), ...(sc?.plant3d ? { plant3d: structuredClone(sc.plant3d) } : {}), ...(sc?.bom ? { bom: structuredClone(sc.bom) } : {}) };
       normalizeCables();
       S.dirty = false;
       S.undoStack = [];
@@ -4052,6 +4054,20 @@
       pushHistory();
       S.spec.plant3d = fn(structuredClone(S.spec.plant3d ?? {})) ?? {};
       changed();
+      return true;
+    },
+    // Precio de una fila de la lista de materiales (clave de scene/bom.mjs),
+    // guardado en el proyecto; entry = null lo quita. Se puede en marcha:
+    // no cambia el circuito. Ctrl+Z deshace.
+    setBomPrice(key, entry) {
+      pushHistory();
+      const prices = { ...(S.spec.bom?.prices ?? {}) };
+      if (entry) prices[key] = entry;
+      else delete prices[key];
+      S.spec.bom = { ...(S.spec.bom ?? {}), prices };
+      S.dirty = true;
+      window.JwsimIec?.refresh?.();
+      render();
       return true;
     },
     // «Acomodo automático»: equipos y tablero vuelven a su lugar calculado

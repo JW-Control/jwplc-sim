@@ -560,11 +560,63 @@
         const last = i === r.cells.length - 1 && r.at;
         const cls = i === 0 ? "iec-io" : last ? "iec-ref" : "iec-tabc";
         const ed = r.edit && r.edit.col === i ? r.edit : null;
-        if (ed) s += `<rect class="iec-cellhit" x="${xs[i]}" y="${y}" width="${t.cw[i]}" height="${t.rowH}" data-borne="${esc(ed.ch ?? "")}" data-dev="${esc(ed.dev)}" data-value="${esc(ed.value)}"><title>Clic: escribir el borne</title></rect>`;
+        if (ed?.bom) s += `<rect class="iec-cellhit" x="${xs[i]}" y="${y}" width="${t.cw[i]}" height="${t.rowH}" data-bom="${esc(ed.bom)}" data-desc="${esc(ed.desc)}" data-value="${esc(ed.value)}" data-brand="${esc(ed.brand)}" data-store="${esc(ed.store)}" data-date="${esc(ed.date)}" data-url="${esc(ed.url)}"><title>Clic: precio</title></rect>`;
+        else if (ed) s += `<rect class="iec-cellhit" x="${xs[i]}" y="${y}" width="${t.cw[i]}" height="${t.rowH}" data-borne="${esc(ed.ch ?? "")}" data-dev="${esc(ed.dev)}" data-value="${esc(ed.value)}"><title>Clic: escribir el borne</title></rect>`;
         s += T(xs[i] + 4, y + t.rowH - 4, fit(String(c), t.cw[i]), `${cls}${r.free && !last ? " iec-free" : ""}`, "start", last ? goA(r.at, r.pt) : "");
       });
     });
     for (let i = 1; i < xs.length - 1; i++) s += L(xs[i], y0, xs[i], y0 + H, "iec-thin");
+    return s;
+  }
+
+  // Distribución del tablero: placa (puerta abierta) y puerta por fuera, a
+  // escala, con las medidas en mm. Coordenadas del armado 3D (m, desde la
+  // esquina inferior izquierda, vista de frente).
+  function layoutViews(lay) {
+    const mm = (m) => String(Math.round(m * 1000));
+    const top = 96;
+    const k = Math.min(500 / lay.H, 820 / (2 * lay.W));
+    const gap = Math.max(130, 1000 - 2 * lay.W * k - 120);
+    const xA = 90;
+    const xB = xA + lay.W * k + gap;
+    const P = (x0, x, y) => [x0 + x * k, top + (lay.H - y) * k];
+    const R = (x0, x, y, w, h, cls) => {
+      const [px, py] = P(x0, x - w / 2, y + h / 2);
+      return `<rect class="${cls}" x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${(w * k).toFixed(1)}" height="${(h * k).toFixed(1)}"/>`;
+    };
+    const dims = (x0) => {
+      const yb = top + lay.H * k + 22;
+      const xl = x0 - 22;
+      let d = L(x0, yb, x0 + lay.W * k, yb, "iec-thin") + L(x0, yb - 5, x0, yb + 5, "iec-thin") + L(x0 + lay.W * k, yb - 5, x0 + lay.W * k, yb + 5, "iec-thin");
+      d += T(x0 + (lay.W * k) / 2, yb - 4, mm(lay.W), "iec-lay-dim");
+      d += L(xl, top, xl, top + lay.H * k, "iec-thin") + L(xl - 5, top, xl + 5, top, "iec-thin") + L(xl - 5, top + lay.H * k, xl + 5, top + lay.H * k, "iec-thin");
+      d += `<text class="iec-t iec-lay-dim" x="${xl - 5}" y="${top + (lay.H * k) / 2}" text-anchor="middle" transform="rotate(-90 ${xl - 5} ${top + (lay.H * k) / 2})">${mm(lay.H)}</text>`;
+      return d;
+    };
+    let s = T(xA, top - 16, "Placa de montaje (puerta abierta)", "iec-tabt", "start");
+    s += R(xA, lay.W / 2, lay.H / 2, lay.W, lay.H, "iec-lay-box");
+    s += R(xA, lay.W / 2, lay.H / 2, lay.W - 0.05, lay.H - 0.05, "iec-lay-plate");
+    for (const d of lay.ducts ?? []) s += R(xA, (d.x1 + d.x2) / 2, (d.y1 + d.y2) / 2, Math.abs(d.x2 - d.x1), Math.abs(d.y2 - d.y1), "iec-lay-duct");
+    for (const r of lay.rails ?? []) s += R(xA, (r.x1 + r.x2) / 2, r.y, Math.abs(r.x2 - r.x1), 0.035, "iec-lay-rail");
+    for (const d of lay.plate ?? []) {
+      s += R(xA, d.x, d.y, d.w, d.h, "iec-lay-dev");
+      const [cx, cy] = P(xA, d.x, d.y);
+      const small = d.w * k < 26;
+      s += small ? `<text class="iec-t iec-lay-id" x="${cx}" y="${cy}" text-anchor="middle" transform="rotate(-90 ${cx} ${cy})" dy="3">${esc(`-${d.id}`)}</text>` : T(cx, cy + 3, `-${d.id}`, "iec-lay-id");
+    }
+    s += dims(xA);
+    s += T(xB, top - 16, "Puerta (vista exterior)", "iec-tabt", "start");
+    s += R(xB, lay.W / 2, lay.H / 2, lay.W, lay.H, "iec-lay-box");
+    s += L(xB + 3, top + 20, xB + 3, top + 50, "iec-lay-hinge") + L(xB + 3, top + lay.H * k - 50, xB + 3, top + lay.H * k - 20, "iec-lay-hinge");
+    for (const d of lay.door ?? []) {
+      const [cx, cy] = P(xB, d.x, d.y);
+      if (d.round) s += `<circle class="iec-lay-dev" cx="${cx}" cy="${cy}" r="${(0.015 * k).toFixed(1)}"/>` + T(cx, cy + 0.015 * k + 10, `-${d.id}`, "iec-lay-id");
+      else s += R(xB, d.x, d.y, d.w, d.h, "iec-lay-dev") + T(cx, cy + 3, `-${d.id}`, "iec-lay-id");
+    }
+    s += dims(xB);
+    const yN = top + lay.H * k + 44;
+    s += T(xA, yN, `Gabinete ${mm(lay.H)} × ${mm(lay.W)} × ${mm(lay.D)} mm (alto × ancho × fondo). Medidas en mm.`, "iec-tabc", "start");
+    s += T(xA, yN + 14, "Distribución tomada del armado de la Planta 3D: cambia al mover los equipos en «Armar el tablero». Bisagras a la izquierda.", "iec-tiny", "start");
     return s;
   }
 
@@ -665,6 +717,7 @@
     for (const w of sh.wires) s += `<polyline class="iec-w${wireCls(sh, w.rep)}${live(sh, w.rep) ? " on" : ""}${sh.bus && sh.bus.some((b) => b.rep === w.rep && w.pts[0][1] === b.y && w.pts[1][1] === b.y) ? " iec-rail" : ""}" points="${w.pts.map((p) => p.join(",")).join(" ")}"/>`;
     for (const d of sh.dots) s += `<circle class="iec-dot${wireCls(sh, d.rep)}${live(sh, d.rep) ? " on" : ""}" cx="${d.x}" cy="${d.y}" r="2.6"/>`;
     for (const t of sh.tables ?? []) s += table(t);
+    if (sh.layout) s += layoutViews(sh.layout);
     if (sh.plc) s += plcModule(sh, sh.plc);
     for (const b of sh.blocks) s += block(sh, b);
     for (const e of sh.elems) s += elem(sh, e);
@@ -1148,12 +1201,12 @@
 
   async function load() {
     const sp = spec();
-    const key = JSON.stringify({ d: sp.devices.map(({ id, type, version, params, mount }) => ({ id, type, version, params, mount })), w: sp.wiring.map((w) => [w.from, w.to]), t: title() });
+    const key = JSON.stringify({ d: sp.devices.map(({ id, type, version, params, mount }) => ({ id, type, version, params, mount })), w: sp.wiring.map((w) => [w.from, w.to, w.color]), t: title(), b: sp.bom ?? null, p: sp.plant3d?.panel ?? null, l: S.listVer ?? 0 });
     if (key === S.key && S.model) return draw();
     S.key = key;
     const ticket = (S.loading = {});
     draw();
-    const m = await window.jwsim.sceneIec(sp, title());
+    const m = await window.jwsim.sceneIec(sp, title(), panelLayout(sp));
     if (S.loading !== ticket) return;
     S.loading = null;
     S.model = m;
@@ -1230,7 +1283,10 @@
   function closeEdit() {
     S.edit = null;
     const box = $("iec-edit");
-    if (box) box.hidden = true;
+    if (box) {
+      box.hidden = true;
+      box.classList.remove("iec-edit-wide");
+    }
     draw();
   }
   function openEdit(what, ev) {
@@ -1265,6 +1321,138 @@
     box.style.top = `${Math.max(48, y)}px`;
     draw();
   }
+  // ---- Lista de materiales: precio unitario de una fila. Se guarda en el
+  // proyecto y, si se marca, también en la lista de precios del usuario
+  // (un JSON que se reutiliza entre proyectos). Con internet se puede buscar
+  // en una tienda en línea y tomar su precio (queda la tienda y la fecha).
+  function panelLayout(sp) {
+    try {
+      return window.Jwsim3D?.panelLayout?.(sp) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  const today = () => new Date().toISOString().slice(0, 10);
+  function openPrice(ds, ev) {
+    const box = $("iec-edit");
+    const view = $("iec-view").getBoundingClientRect();
+    S.edit = { sheet: S.model.sheets[S.sheet].n, bom: ds.bom, desc: ds.desc };
+    S.found = [];
+    box.innerHTML =
+      `<div class="iec-edit-h">${esc(ds.desc)}</div>` +
+      `<label class="iec-price-l">Precio unitario S/ (IGV incluido)<input id="iec-pr-price" class="iec-borne-in" inputmode="decimal" value="${esc(ds.value ?? "")}"></label>` +
+      `<label class="iec-price-l">Marca / código<input id="iec-pr-brand" class="iec-borne-in" value="${esc(ds.brand ?? "")}"></label>` +
+      `<label class="iec-price-l">Tienda<input id="iec-pr-store" class="iec-borne-in" value="${esc(ds.store ?? "")}"></label>` +
+      `<label class="iec-price-l">Fecha<input id="iec-pr-date" class="iec-borne-in" type="date" value="${esc(ds.date || today())}"></label>` +
+      `<input id="iec-pr-url" type="hidden" value="${esc(ds.url ?? "")}">` +
+      `<label class="iec-price-chk"><input id="iec-pr-list" type="checkbox" checked> Guardar también en la lista de precios</label>` +
+      `<button data-act="price-ok">Guardar</button>` +
+      `<button data-act="price-clear" class="danger">Quitar el precio del proyecto</button>` +
+      `<div class="iec-edit-s">Buscar en tienda en línea</div>` +
+      `<input id="iec-pr-q" class="iec-borne-in" placeholder="código o descripción" value="${esc(searchText(ds.desc))}">` +
+      `<button data-act="price-search">Buscar en SyZ Cominsa</button>` +
+      `<div id="iec-pr-res" class="iec-price-res"></div>` +
+      `<div class="iec-edit-s">Lista de precios: <span id="iec-pr-path" class="muted">…</span></div>` +
+      `<button data-act="price-choose">Elegir lista…</button><button data-act="price-new">Nueva lista…</button>` +
+      `<div class="iec-edit-foot">Precio de tienda = referencia de mercado; confirmar stock y precio antes de comprar.</div>`;
+    box.classList.add("iec-edit-wide");
+    box.hidden = false;
+    box.style.left = `${Math.max(8, Math.min(ev.clientX - view.left + 12, view.width - 330))}px`;
+    box.style.top = `${Math.max(48, Math.min(ev.clientY - view.top - 120, view.height - 520))}px`;
+    const inp = $("iec-pr-price");
+    inp.focus();
+    inp.select();
+    for (const el of box.querySelectorAll("input")) {
+      el.addEventListener("keydown", (k) => {
+        if (k.key === "Enter") priceAct(el.id === "iec-pr-q" ? "search" : "ok", {});
+        else if (k.key === "Escape") closeEdit();
+        k.stopPropagation();
+      });
+    }
+    window.jwsim.bomList?.().then((l) => {
+      const el = $("iec-pr-path");
+      if (el) el.textContent = l?.path ? l.path.split(/[\\/]/).pop() : "ninguna";
+      if (el && l?.path) el.title = l.path;
+    });
+  }
+  /** Texto de búsqueda a partir de la descripción: lo que suele estar en el título de la tienda. */
+  function searchText(desc) {
+    const d = String(desc ?? "");
+    const m = /(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*A/.exec(d);
+    if (/^Guardamotor/.test(d) && m) return `guardamotor ${m[1]}-${m[2]}A`;
+    if (/^Contactor/.test(d)) return "contactor 9A 220";
+    if (/^Interruptor termomagnético/.test(d)) return d.replace(/Interruptor termomagnético (\S+) ([BCD])(\d+) A.*/, "termomagnético $1 $3A curva $2");
+    if (/^Interruptor diferencial/.test(d)) return d.replace(/Interruptor diferencial (\S+) (\d+) A (\d+) mA.*/, "diferencial $1 $2A $3mA");
+    if (/^Piloto/.test(d)) return d.replace(/Piloto LED Ø22 mm (\S+) (\d+)VAC/, "piloto $1 $2");
+    if (/^Selector 3/.test(d)) return "selector 3 posiciones 22mm";
+    if (/^Zumbador/.test(d)) return "zumbador 24V";
+    if (/^Fuente/.test(d)) return "fuente 24V";
+    if (/^Relé temporizador/.test(d)) return "temporizador";
+    if (/^Cable flexible/.test(d)) return d.replace(/Cable flexible ([\d,]+) mm² (\S+).*/, "cable $1mm2 $2").replace(",", ".");
+    if (/^Borne de paso/.test(d)) return "borne 2.5";
+    if (/^Canaleta/.test(d)) return "canaleta 60";
+    if (/^Riel DIN/.test(d)) return "riel din";
+    if (/^Gabinete/.test(d)) return "tablero mural";
+    if (/^Prensaestopa/.test(d)) return "prensa estopa";
+    return d.split(",")[0];
+  }
+  async function priceAct(act, ds) {
+    const ed = S.edit;
+    if (!ed?.bom) return;
+    const v = (id) => String($(id)?.value ?? "").trim();
+    if (act === "ok" || act === "pick") {
+      if (act === "pick") {
+        const f = S.found[Number(ds.i)];
+        if (!f) return;
+        $("iec-pr-price").value = String(f.price);
+        $("iec-pr-brand").value = `${f.brand} ${f.title.split(" ")[0]}`.trim();
+        $("iec-pr-store").value = f.store;
+        $("iec-pr-date").value = today();
+        $("iec-pr-url").value = f.url;
+        return;
+      }
+      const price = Number(v("iec-pr-price").replace(",", "."));
+      if (!Number.isFinite(price) || price < 0) return $("iec-pr-price").focus();
+      const entry = { price, brand: v("iec-pr-brand") || undefined, store: v("iec-pr-store") || undefined, date: v("iec-pr-date") || today(), url: v("iec-pr-url") || undefined, status: "reportado", desc: ed.desc };
+      for (const k of Object.keys(entry)) if (entry[k] === undefined) delete entry[k];
+      if ($("iec-pr-list")?.checked) {
+        const r = await window.jwsim.bomSave?.(ed.bom, entry);
+        if (r?.error) return showPathMsg(r.error);
+        S.listVer = (S.listVer ?? 0) + 1;
+      }
+      window.JwsimScene?.setBomPrice?.(ed.bom, entry);
+      closeEdit();
+      return;
+    }
+    if (act === "clear") {
+      window.JwsimScene?.setBomPrice?.(ed.bom, null);
+      closeEdit();
+      return;
+    }
+    if (act === "choose" || act === "new") {
+      const l = await window.jwsim.bomChoose?.(act === "new");
+      if (!l) return;
+      S.listVer = (S.listVer ?? 0) + 1;
+      showPathMsg(l.path.split(/[\\/]/).pop());
+      S.key = "";
+      load();
+      return;
+    }
+    if (act === "search") {
+      const res = $("iec-pr-res");
+      res.textContent = "Buscando…";
+      const r = await window.jwsim.bomSearch?.(v("iec-pr-q"));
+      S.found = r?.results ?? [];
+      if (r?.error) return (res.textContent = `Sin conexión con la tienda (${r.error})`);
+      if (!S.found.length) return (res.textContent = "Sin resultados: pruebe con el código del fabricante.");
+      res.innerHTML = S.found.map((f, i) => `<button data-act="price-pick" data-i="${i}" title="${esc(f.url)}"><b>S/ ${f.price.toFixed(2)}</b> ${f.available ? "" : "<span class='muted'>(sin stock)</span> "}${esc(f.title)}</button>`).join("");
+    }
+  }
+  function showPathMsg(t) {
+    const el = $("iec-pr-path");
+    if (el) el.textContent = t;
+  }
+
   // Borne de un canal del PLC (hoja de bornes): se guarda en el equipo.
   function openBorne(ds, ev) {
     if (window.JwsimScene?.isRunning?.()) return;
@@ -1397,7 +1585,9 @@
       const el = d.target.closest?.(".iec-el[data-key]");
       const rail = d.target.closest?.("[data-rail]");
       const borne = d.target.closest?.("[data-borne]");
-      if (borne) openBorne(borne.dataset, e);
+      const bom = d.target.closest?.("[data-bom]");
+      if (bom) openPrice(bom.dataset, e);
+      else if (borne) openBorne(borne.dataset, e);
       else if (el) openEdit({ key: el.dataset.key }, e);
       else if (rail) openEdit({ rail: rail.dataset.rail }, e);
       else closeEdit();
@@ -1436,6 +1626,7 @@
       if (b.dataset.act.startsWith("force-")) return doForce(b.dataset.act === "force-x" ? null : Number(b.dataset.act.slice(6)));
       if (b.dataset.act === "borne-ok") return saveBorne($("iec-borne-in")?.value);
       if (b.dataset.act === "borne-auto") return saveBorne("");
+      if (b.dataset.act.startsWith("price-")) return priceAct(b.dataset.act.slice(6), b.dataset);
       doEdit(b.dataset.act, Number(b.dataset.i ?? 0));
     });
     window.addEventListener("keydown", (e) => e.key === "Escape" && S.edit && closeEdit());
@@ -1506,6 +1697,11 @@
       // Editando (sin simular) el circuito pudo cambiar: se regenera si hace falta.
       if (!window.JwsimScene?.isRunning?.()) load();
       else if (S.model) draw();
+    },
+    /** Vuelve a generar las hojas quedándose en la misma (precios, lista de precios). */
+    refresh() {
+      S.key = "";
+      if (S.shown) load();
     },
     onSpec() {
       S.key = "";

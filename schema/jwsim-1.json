@@ -276,6 +276,30 @@
             }
           }
         },
+        "bom": {
+          "type": "object",
+          "description": "Lista de materiales del plano IEC: precios escritos para este proyecto, por clave de fila (scene/bom.mjs). Precios en S/ con IGV incluido.",
+          "properties": {
+            "prices": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "price": { "type": "number", "minimum": 0 },
+                  "brand": { "type": "string" },
+                  "store": { "type": "string" },
+                  "date": { "type": "string" },
+                  "url": { "type": "string" },
+                  "status": { "type": "string" },
+                  "desc": { "type": "string" },
+                  "nota": { "type": "string" }
+                },
+                "required": ["price"]
+              }
+            }
+          },
+          "additionalProperties": false
+        },
         "plant3d": {
           "type": "object",
           "description": "Planta 3D armada a mano: rejilla, lugar del tablero y piezas de ambiente sin E/S (barandas, plataformas, cercos, pisos).",

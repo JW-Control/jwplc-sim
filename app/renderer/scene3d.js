@@ -5731,6 +5731,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   g.userData.plate = PLATE;
   const at = new Map();
   const railM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
+  const railRuns = []; // rieles DIN (para la distribución y la lista de materiales)
   const place = (row, y, upY, downY) => {
     let lx = Math.max(0.05, Math.round((PLATE.w - rowW(row)) / 2 / 0.05) * 0.05);
     for (const m of row) {
@@ -5745,6 +5746,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       lx += q25(m.w) + gap;
     }
     if (LAY) return; // el riel va por fila de lo armado a mano
+    railRuns.push({ x1: hx1, x2: hx2, y });
     const rail = box(hx2 - hx1, 0.035, 0.008, railM);
     rail.position.set((hx1 + hx2) / 2, y, zf + 0.004);
     g.add(rail);
@@ -5803,6 +5805,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     for (const r of rows) {
       const x1 = Math.min(...r.items.map((a) => a.cx - a.m.w / 2)) - 0.03;
       const x2 = Math.max(...r.items.map((a) => a.cx + a.m.w / 2)) + 0.03;
+      railRuns.push({ x1, x2, y: r.y });
       const rail = box(x2 - x1, 0.035, 0.008, railM);
       rail.position.set((x1 + x2) / 2, r.y, zf + 0.004);
       g.add(rail);
@@ -6689,6 +6692,20 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     hinge.add(cg);
     return { group: cg, meshes: [tube], plugs, from: w.from, to: w.to, mat: m };
   }
+  // Distribución para el plano: medidas del gabinete y lugar de cada equipo
+  // en la placa y de cada mando en la puerta (m, desde la esquina inferior
+  // izquierda, vista de frente), rieles y canaletas.
+  const X = (x) => +(x + W / 2).toFixed(4);
+  const Yb = (y) => +(y - y0).toFixed(4);
+  g.userData.layout = {
+    W,
+    H,
+    D,
+    plate: [...at].map(([id, a]) => ({ id, x: X(a.cx), y: Yb(a.y), w: +a.m.w.toFixed(4), h: +a.m.h.toFixed(4) })),
+    door: [...doorAt].map(([id, c]) => ({ id, x: +c.cx.toFixed(4), y: +c.cy.toFixed(4), w: c.w ?? 0.03, h: c.h ?? 0.03, round: !c.w })),
+    rails: railRuns.map((r) => ({ x1: X(r.x1), x2: X(r.x2), y: Yb(r.y) })),
+    ducts: [...ductRects.map((r) => ({ x1: X(r.x1), x2: X(r.x2), y1: Yb(r.y1), y2: Yb(r.y2) })), ...(!kit && !bench ? [{ x1: X(vdX - 0.025), x2: X(vdX + 0.025), y1: Yb(yLow - 0.03), y2: Yb(yTop + 0.03) }] : [])],
+  };
   return { group: g, W, D, H, legH, vfds, plcs, contactors, mods, lamps, fuses, hits, controls, glandX, bottom: y0, diagTerms, lock, folio, labJacks, cords, kit, hinge };
 }
 
@@ -8147,6 +8164,7 @@ function frame(now) {
   }
 }
 
+const LAYOUT_CACHE = { key: "", lay: null };
 window.Jwsim3D = {
   /** Vista «Caminar» (primera persona en el edificio del bombeo); ver scene3d-caminar.js. */
   get walk() {
@@ -8489,6 +8507,32 @@ window.Jwsim3D = {
     const v = P.group.localToWorld(new THREE.Vector3(pl.left + x, pl.bottom + y, pl.z)).project(V.camera);
     const r = V.renderer.domElement.getBoundingClientRect();
     return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+  },
+  /**
+   * Distribución del tablero para el plano IEC (medidas, equipos de la placa,
+   * mandos de la puerta, rieles y canaletas). Sale del tablero armado en la
+   * Planta 3D; si todavía no se abrió, se arma aparte (sin dibujarlo).
+   * null en banco de trabajo, laboratorio o máquina externa.
+   */
+  panelLayout(spec) {
+    if (!spec?.devices?.some((d) => d.type === "jwsim/jwplc-basic")) return null;
+    if (V.panel?.group?.userData?.layout) return V.panel.bench || V.panel.kit ? null : V.panel.group.userData.layout;
+    const key = JSON.stringify({ d: spec.devices.map((d) => [d.id, d.type, d.params]), p: spec.plant3d?.panel ?? null });
+    if (LAYOUT_CACHE.key !== key) {
+      let lay = null;
+      try {
+        if (!window.JwsimLab?.kitOf?.(spec) && !spec.plant3d?.banco) {
+          const p = buildPanel(spec, {});
+          lay = p.group.userData.layout ?? null;
+          p.group.traverse((o) => o.geometry?.dispose?.());
+        }
+      } catch {
+        lay = null;
+      }
+      LAYOUT_CACHE.key = key;
+      LAYOUT_CACHE.lay = lay;
+    }
+    return LAYOUT_CACHE.lay;
   },
   /** Para pruebas: rieles y canaletas del tablero armado a mano. */
   boardRails: () => V.panel?.group.userData.board ?? null,

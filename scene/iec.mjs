@@ -19,6 +19,8 @@
 // de referencia de cada tramo: la vista lo pinta energizado mirando los polos
 // del snapshot (`poles["PS1.+V1"]` contiene "PS1+"), sin repetir el análisis.
 
+import { bomRows, bomTotals, priceOf, refsText } from "./bom.mjs";
+
 // Rejilla de la hoja (A4 apaisado de 1100 unidades): franja de filas A–F de
 // 34 y 10 columnas iguales. Cada columna del mando cae en una de la rejilla;
 // la columna 1 queda para los rótulos de las barras (como en los planos).
@@ -390,9 +392,34 @@ export function iecModel(scene, opts = {}) {
       .sort((a, b) => a.id.localeCompare(b.id, "es", { numeric: true }))
       .map((x) => x.cells);
     const ls = ioSheet(io);
+    ls.io = true;
     ls.n = sheets.length + 1;
     ls.id = `h${ls.n}`;
     sheets.push(ls);
+  }
+  // Distribución del tablero (del armado 3D) y lista de materiales con precios.
+  if (opts.layout?.plate?.length) {
+    const ds = layoutSheet(opts.layout);
+    ds.n = sheets.length + 1;
+    ds.id = `h${ds.n}`;
+    sheets.push(ds);
+  }
+  if (opts.bom) {
+    const bom = bomRows(
+      {
+        devices: spec.devices ?? [],
+        wiring: spec.wiring ?? [],
+        params: (d) => scene.devices.get(d.id)?.params ?? d.params ?? {},
+        name: (d) => scene.devices.get(d.id)?.def?.name ?? "",
+        wired: scene.wired,
+      },
+      { layout: opts.layout ?? null },
+    );
+    for (const s of bomSheets(bom, spec.bom?.prices ?? {}, opts.prices ?? {}, !!opts.layout)) {
+      s.n = sheets.length + 1;
+      s.id = `h${s.n}`;
+      sheets.push(s);
+    }
   }
   toPaper(sheets);
   /** Referencia «hoja-FilaColumna» de un punto (como 4-C3), sobre la rejilla. */
@@ -436,7 +463,8 @@ export function iecModel(scene, opts = {}) {
       r.at = at(/** @type {Sheet} */ (sheets.find((x) => x.n === r.sheet)), r.x, r.y);
       r.pt = ptOf(Number(r.x), Number(r.y));
     }
-    sheets[sheets.length - 1].tables = ioTables(io);
+    const ioSh = sheets.find((x) => x.io);
+    if (ioSh) ioSh.tables = ioTables(io);
     linkPlc(sheets, io.rows, at);
   }
   // Contactos libres (sin cables en sus bornes) de los equipos con bobina:
@@ -704,6 +732,77 @@ const IO_CW = [52, 64, 190, 130, 110, 52];
 const SRC_CW = [260, 120];
 const STRIP_CW = [70, 110, 200, 90];
 const FT_NUMS = [1, 2, 3, 4];
+
+const BOM_CW = [26, 38, 32, 318, 168, 104, 64, 72, 150];
+const BOM_X = 56;
+const BOM_ROWS = 34;
+const soles = (v) => v.toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fdate = (d) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d ?? ""));
+  return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : String(d ?? "");
+};
+
+/** Hoja en blanco de lista (tablas), del tamaño de las demás. */
+function listSheet(title, kind = "list") {
+  return /** @type {Sheet} */ ({ n: 0, id: "", kind, title, src: "", srcKind: "", w: 1100, h: 700, cols: 0, colW: COLW, x0: X0, elems: [], blocks: [], wires: [], dots: [], notes: [] });
+}
+
+/**
+ * Lista de materiales: una o más hojas de hasta 30 filas; en la última, los
+ * totales (sin IGV, IGV y con IGV) y de dónde sale cada precio. El precio
+ * unitario se edita con un clic (columna «P. unit.»).
+ */
+function bomSheets(rows, projectPrices, list, fromLayout) {
+  const out = [];
+  const head = ["N°", "Cant.", "Und.", "Descripción", "Marca / código", "Desig.", "P. unit.", "Subtotal", "Fuente del precio"];
+  const cells = rows.map((r, i) => {
+    const p = priceOf(r, projectPrices, list);
+    const src = p ? [p.store || (p.origin === "proyecto" ? "ingresado" : "lista JW"), fdate(p.date), p.status && p.status !== "reportado" ? `(${p.status})` : ""].filter(Boolean).join(" · ") : r.est ? "pendiente · cantidad estimada" : "pendiente";
+    return {
+      cells: [String(i + 1), String(r.qty), r.unit, r.desc, p?.brand ?? "", refsText(r.refs), p ? soles(p.price) : "—", p ? soles(p.price * r.qty) : "—", src],
+      free: !p,
+      at: "",
+      edit: { col: 6, bom: r.key, desc: r.desc, value: p ? String(p.price) : "", brand: p?.brand ?? "", store: p?.store ?? "", date: p?.date ?? "", url: p?.url ?? "" },
+    };
+  });
+  const pages = Math.max(1, Math.ceil(cells.length / BOM_ROWS));
+  const t = bomTotals(rows, projectPrices, list);
+  for (let k = 0; k < pages; k++) {
+    const s = listSheet(`Lista de materiales${pages > 1 ? ` (${k + 1}/${pages})` : ""}`);
+    const part = cells.slice(k * BOM_ROWS, (k + 1) * BOM_ROWS);
+    const tables = [{ title: k ? "" : "Lista de materiales del tablero (precios en S/, IGV incluido)", x: BOM_X, y: 66, cw: BOM_CW, head, rows: part, rowH: 15 }];
+    if (k === pages - 1) {
+      const y = 66 + 20 + 15 * (part.length + 1) + 18;
+      const tot = [
+        ["Total sin IGV", soles(t.net)],
+        [`IGV ${Math.round(0.18 * 100)} %`, soles(t.igv)],
+        ["Total con IGV (desembolso)", soles(t.withIgv)],
+      ];
+      tables.push({ title: "", x: BOM_X + BOM_CW.slice(0, 5).reduce((a, v) => a + v, 0), y: y - 20, cw: [BOM_CW[5] + BOM_CW[6], BOM_CW[7]], head: ["Resumen", "S/"], rows: tot.map((c) => ({ cells: c, free: false, at: "" })), rowH: 15 });
+      const notes = [
+        t.missing ? `${t.missing} ítem(s) sin precio: el total no los incluye.` : "Todos los ítems tienen precio.",
+        `Cantidades de ${fromLayout ? "gabinete, riel, canaleta y " : ""}conductores estimadas${fromLayout ? " del armado 3D" : ""}: revisar antes de comprar.`,
+        "Clic en el precio unitario para escribirlo, buscarlo en una tienda o guardarlo en la lista de precios.",
+      ];
+      notes.forEach((n, i) => tables.push({ title: "", x: BOM_X, y: y + 15 * i, cw: [], head: [], rows: [], rowH: 15, note: n }));
+    }
+    s.tables = tables;
+    s.bom = true;
+    out.push(s);
+  }
+  return out;
+}
+
+/**
+ * Distribución del tablero: vista frontal de la placa (equipos sobre los
+ * rieles, canaletas) y de la puerta (mandos), a escala, con las medidas.
+ * @param {{ W: number, H: number, D: number, plate: any[], door: any[], railsY?: number[], ductsY?: number[], ductX?: number[] }} lay
+ */
+function layoutSheet(lay) {
+  const s = listSheet("Distribución del tablero", "layout");
+  s.layout = lay;
+  return s;
+}
 
 /**
  * Hoja final con la lista de E/S y el plan de bornes (como el folio de
