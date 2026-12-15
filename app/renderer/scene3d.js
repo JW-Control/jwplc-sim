@@ -6146,7 +6146,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const i = i0 - nFront;
     const nCtl = door.length - nFront;
     const cols = bench ? benchCols : Math.max(1, Math.min(4, nCtl));
-    let cx = bench ? ((i % cols) + 0.5) * (W / cols) : Math.max(0.075, Math.min(W - 0.075, q25(((i % cols) + 0.5) * (W / cols))));
+    // Puerta: las columnas dejan libre la franja de la manija (a W − 0,06 m).
+    const doorW = W - 0.1;
+    let cx = bench ? ((i % cols) + 0.5) * (W / cols) : Math.max(0.075, Math.min(W - 0.14, q25(((i % cols) + 0.5) * (doorW / cols))));
     let cy = bench ? yLow - y0 - 0.14 - Math.floor(i / cols) * 0.2 : q25((nFront ? H * 0.72 - LAUNDRY.h / 2 - 0.1 : H * 0.72) - dwinDrop - Math.floor(i / cols) * 0.225);
     if (front) {
       cx = W / 2;
