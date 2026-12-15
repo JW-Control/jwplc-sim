@@ -209,6 +209,12 @@ try {
     await t(([p, q]) => window.Jwsim3D.camera(p, q), [[x + 0.25, y + b + 0.45, z + 1.0], [x - 0.1, y + b + 0.3, z + 0.1]]);
     await sleep(900);
     await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "conjunto.png") });
+    await t(([p, q]) => window.Jwsim3D.camera(p, q), [[x - 0.05, y + b + 0.3, z + 0.65], [x - 0.3, y + b + 0.28, z + 0.15]]);
+    await sleep(900);
+    await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "mazo.png") });
+    await t(([p, q]) => window.Jwsim3D.camera(p, q), [[x + 0.05, y + b + 0.12, z + 0.45], [x + 0.05, y + b + 0.1, z - 0.05]]);
+    await sleep(900);
+    await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "bornera.png") });
   }
   criteria.SIN_ERRORES = { pass: errores.length === 0, detail: errores.join("; ") || "sin errores en la página" };
 } catch (e) {
