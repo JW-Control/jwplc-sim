@@ -172,6 +172,17 @@ export function iecModel(scene, opts = {}) {
       }
     }
   }
+  // Puentes enchufables de las borneras (P1-2, P1-3…): unen bornes vecinos al
+  // mismo potencial, así que son conductor y no un borne más. Cada borne se
+  // dibuja una sola vez (su paso A→B) y el puente queda en la lista de bornes.
+  for (const dev of devs) {
+    if (!/feedthrough$/.test(dev.def.type)) continue;
+    for (const [cid, [a, b]] of Object.entries(dev.el.contacts ?? {})) {
+      if (!/^P\d+-\d+$/.test(cid)) continue;
+      uf.union(`${dev.id}.${a}`, `${dev.id}.${b}`);
+      bridged.add(`${dev.id}.${cid}`);
+    }
+  }
   const net = (t) => uf.find(t);
   const isWired = (t) => scene.wired.has(t);
   // Borne de referencia de un nodo (uno cableado, para leer sus polos).
@@ -353,6 +364,17 @@ export function iecModel(scene, opts = {}) {
   // tamaño A4 apaisado con la misma rejilla (columnas 1–10, filas A–F).
   const io = ioRows(sheets, devs, spec);
   if (io) {
+    // Borneras de paso con sus puentes: el puente no se dibuja como borne en
+    // los circuitos, así que aquí queda dicho qué bornes reparten el potencial.
+    io.strips = devs
+      .filter((d) => /feedthrough$/.test(d.def.type))
+      .map((d) => {
+        const p = spec.devices?.find((x) => x.id === d.id)?.params ?? {};
+        const used = FT_NUMS.filter((k) => scene.wired.has(`${d.id}.${k}A`) || scene.wired.has(`${d.id}.${k}B`));
+        return { id: d.id, cells: [desig(d.id), used.join(", ") || "—", p.puente && p.puente !== "sin puente" ? `${p.puente} (mismo potencial)` : "sin puente", p.color ?? ""] };
+      })
+      .sort((a, b) => a.id.localeCompare(b.id, "es", { numeric: true }))
+      .map((x) => x.cells);
     const ls = ioSheet(io);
     ls.n = sheets.length + 1;
     ls.id = `h${ls.n}`;
@@ -666,6 +688,8 @@ function ioRows(sheets, devs, spec) {
 
 const IO_CW = [52, 64, 190, 130, 110, 52];
 const SRC_CW = [260, 120];
+const STRIP_CW = [70, 110, 200, 90];
+const FT_NUMS = [1, 2, 3, 4];
 
 /**
  * Hoja final con la lista de E/S y el plan de bornes (como el folio de
@@ -681,7 +705,7 @@ function ioSheet(io) {
     src: "",
     srcKind: "",
     w: X0 + IO_CW.reduce((a, v) => a + v, 0) + 60,
-    h: 74 + 3 * 44 + 15 * (n + io.sources.length) + 140,
+    h: 74 + 4 * 44 + 15 * (n + io.sources.length + (io.strips?.length ?? 0)) + 140,
     cols: 0,
     colW: COLW,
     x0: X0,
@@ -708,6 +732,7 @@ function ioTables(io) {
   if (ins.length) add(`Entradas digitales ${desig(io.plc)}`, ["E/S", "Borne", "Función / dispositivo", "Equipo / contacto", "Común", "Ref."], IO_CW, ins.map(rowOf));
   if (outs.length) add(`Salidas digitales ${desig(io.plc)} (relé)`, ["E/S", "Borne", "Función", "Destino / bornes", "COM / NA", "Ref."], IO_CW, outs.map(rowOf));
   if (io.sources.length) add("Fuentes de mando", ["Fuente", "Hojas"], SRC_CW, io.sources.map((c) => ({ cells: c, free: false, at: "" })));
+  if (io.strips?.length) add("Borneras de paso", ["Bornera", "Bornes usados", "Puente", "Color"], STRIP_CW, io.strips.map((c) => ({ cells: c, free: false, at: "" })));
   out.push({ title: "", x: X0, y: y - 12, cw: [], head: [], rows: [], rowH: 15, note: "Clic en un borne para escribirlo. * = propuesto automáticamente por canal (XI entradas, XQ salidas): revisar antes de fabricar." });
   return out;
 }

@@ -8963,3 +8963,4 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
   font-size: 6px;
   fill: var(--iec-soft);
 }
+.iec-pos-on { fill: var(--iec-on); font-weight: 700; }

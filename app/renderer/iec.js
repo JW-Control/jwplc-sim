@@ -127,10 +127,13 @@
     if (!here) return "";
     const dx = 8;
     const x0 = x - 14 - dx * (p.names.length - 1);
+    // En simulación se resalta la posición en que está la manija.
+    const v = devSnap(e.dev)?.outputs?.position;
+    const now = v == null ? null : p.names.length === 3 ? p.names[Math.sign(Number(v)) + 1] : p.names[Number(v) ? 1 : 0];
     let s = "";
     p.names.forEach((n, i) => {
       const px = x0 + i * dx;
-      s += T(px, y - 5, n, "iec-pos");
+      s += T(px, y - 5, n, n === now ? "iec-pos iec-pos-on" : "iec-pos");
       s += n === here ? `<circle class="iec-l iec-fill" cx="${px}" cy="${y}" r="1.8"/>` : L(px, y - 2, px, y + 2);
     });
     return s;

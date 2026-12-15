@@ -3740,6 +3740,15 @@ function screwRow(g, xs, y, z, r = 0.006) {
   }
 }
 /** Placa con texto (plano con textura de lienzo). */
+/**
+ * Manija de un selector según su posición: el de 3 posiciones gira a I
+ * (izquierda, -1), 0 (vertical) o II (derecha, +1); el de 2, a 0 o I.
+ */
+function paintRot(c, v) {
+  const p = Number(v ?? 0) || 0;
+  c.mesh.rotation.z = c.three ? -Math.sign(p) * (Math.PI / 4) : p ? -Math.PI / 4 : Math.PI / 4;
+}
+
 function plate(w, h, text, opts) {
   const sc = screen(w, h, opts);
   sc.paint(text);
@@ -5969,10 +5978,21 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       knob.position.set(0, 0, 0.034);
       const bar = box(0.012, 0.045, 0.02, PM.black);
       bar.position.set(0, 0, 0.05);
-      bar.rotation.z = -0.6;
+      // Posiciones marcadas alrededor de la manija: I-0-II (3 posiciones) u 0-I.
+      const three = t === "selector-3";
+      const marks = three ? [["I", 45], ["0", 0], ["II", -45]] : [["0", 45], ["I", -45]];
+      for (const [txt, deg] of marks) {
+        const a = THREE.MathUtils.degToRad(deg);
+        const m = plate(0.014, 0.011, txt, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 90px sans-serif", px: 96 });
+        // Fuera del marco de 58 mm: las laterales a los costados, el 0 arriba.
+        m.position.set(-Math.sign(a) * 0.039, deg ? 0.031 : 0.04, 0.025);
+        dg.add(m);
+      }
       dg.add(knob, bar);
       hits.push({ mesh: knob, id: d.id }, { mesh: bar, id: d.id });
-      controls.push({ id: d.id, action: "position", kind: "rot", mesh: bar });
+      const ctl = { id: d.id, action: "position", kind: "rot", mesh: bar, three };
+      controls.push(ctl);
+      paintRot(ctl, 0);
     } else {
       const bc = { verde: 0x2fae4f, rojo: 0xd8282d, amarillo: 0xf2cf1d, azul: 0x2f8be0, blanco: 0xf0f2f4, negro: 0x23272d }[d.params?.color];
       // Botón rasante dentro del aro, con su símbolo IEC: «I» marcha, «O» paro.
@@ -8092,7 +8112,7 @@ function frame(now) {
       // Con enclavamiento queda hundido mientras está enclavado.
       const on = !!window.JwsimScene?.actionState?.(c.id, c.action) || (c.latch && !!V.snap?.devices.find((d) => d.id === c.id)?.outputs?.latched);
       if (c.kind === "push") c.mesh.position.z = c.z0 - (on ? 0.007 : 0);
-      else c.mesh.rotation.z = on ? -0.6 : 0.6;
+      else paintRot(c, window.JwsimScene?.actionState?.(c.id, c.action));
     }
     for (const pl of V.panel.plcs) {
       pl.paint?.(running ? "RUN" : "STOP");
