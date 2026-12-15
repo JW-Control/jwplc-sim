@@ -8952,3 +8952,14 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
 .view3d-fault[hidden] {
   display: none;
 }
+
+/* Campo con botón «Elegir…» (paquete de la Pantalla DWIN). */
+.insp-pick {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.insp-pick input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}

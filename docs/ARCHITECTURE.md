@@ -688,7 +688,9 @@ sesión con transmisores se reproduce con la escena, no sin ella.
   (`.jwdwin.json`, formato `jwdwin-screen/1`: páginas y controles ya
   interpretados, memoria inicial, fuentes 0# e imágenes). La escena guarda solo
   la ruta del paquete (parámetro `paquete`, absoluta o relativa a la carpeta
-  del proyecto: `DeviceContext.baseDir`); el paquete no se copia al proyecto
+  del proyecto: `DeviceContext.baseDir`; en el inspector, «Elegir…» abre el
+  explorador y guarda la ruta relativa si el archivo está dentro de esa
+  carpeta); el paquete no se copia al proyecto
   ni a este repositorio. Id y velocidad salen del paquete salvo que se fijen
   a mano. Salidas: `encendida`, `pagina`, `toques`, `aviso`, `problema` y
   `pantalla` (lista con un texto JSON de la vista de la página: así no entra

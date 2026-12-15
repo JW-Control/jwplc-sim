@@ -1466,6 +1466,7 @@ window.updateIoDescriptions = () => {
 };
 /** Proyecto abierto (para el modo Diagnóstico: órdenes de trabajo del .jwsim). */
 window.JwsimProject = () => state.project?.project ?? null;
+window.JwsimProjectFile = () => state.project?.file ?? null;
 
 function renderWatch() {
   watchCells.clear();

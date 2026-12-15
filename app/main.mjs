@@ -4,7 +4,7 @@
 // compilación con jwsim-cli y ciclo de vida del runner (un PLC simulado).
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { spawn } from "node:child_process";
 import { Worker } from "node:worker_threads";
@@ -1744,10 +1744,32 @@ ipcMain.handle("iec:pdf", async (_e, { pages, css, name, size: req }) => {
 // Pantalla DWIN (scene/devices/dwin.mjs): la vista lee el mismo paquete de
 // pantalla que la pieza, con la ruta relativa a la carpeta del proyecto.
 let dwinBaseDir = null;
-ipcMain.handle("dwin:package", (_e, file) => {
-  const path = packagePath(file, dwinBaseDir ?? undefined);
+// Antes de simular la carpeta sale del proyecto abierto en la ventana.
+const dwinBase = (projectFile) => (projectFile ? dirname(projectFile) : (dwinBaseDir ?? undefined));
+ipcMain.handle("dwin:package", (_e, file, projectFile) => {
+  const path = packagePath(file, dwinBase(projectFile));
   if (!/\.json$/i.test(path)) throw new Error("El paquete de pantalla es un .jwdwin.json");
   return readFileSync(path, "utf8");
+});
+
+// «Elegir…» del parámetro `paquete`: dentro de la carpeta del proyecto se
+// guarda la ruta relativa, así el proyecto se puede llevar a otra PC.
+ipcMain.handle("dwin:pickPackage", async (_e, { current, projectFile } = {}) => {
+  const base = dwinBase(projectFile);
+  const start = current ? dirname(packagePath(current, base)) : (base ?? workspaceDir());
+  const r = await dialog.showOpenDialog(win, {
+    title: "Paquete de pantalla DWIN (exportado desde JW DWIN)",
+    defaultPath: existsSync(start) ? start : (base ?? workspaceDir()),
+    properties: ["openFile"],
+    filters: [{ name: "Paquete de pantalla DWIN", extensions: ["json"] }],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const abs = r.filePaths[0];
+  if (base) {
+    const rel = relative(base, abs);
+    if (rel && !rel.startsWith("..") && !isAbsolute(rel)) return rel.split(sep).join("/");
+  }
+  return abs;
 });
 
 ipcMain.handle("scene:act", (_e, { device, action, value }) => {

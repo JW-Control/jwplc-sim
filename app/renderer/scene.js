@@ -1593,6 +1593,9 @@
           if (p.type === "enum") input = `<select data-param="${esc(p.id)}" ${dis}>${p.options.map((o) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
           else if (p.type === "boolean") input = `<input type="checkbox" data-param="${esc(p.id)}" ${v ? "checked" : ""} ${dis}/>`;
           else input = `<input type="${p.type === "number" ? "number" : "text"}" data-param="${esc(p.id)}" value="${esc(v)}" ${dis} placeholder="${esc(p.hint ?? "")}"/>`;
+          // Pantalla DWIN: el paquete se elige con el explorador de archivos.
+          if (dev.type === "jwsim/dwin-hmi" && p.id === "paquete")
+            input = `<div class="insp-pick">${input}<button type="button" class="small" data-dwin-pick="${esc(p.id)}" ${dis} title="Buscar el .jwdwin.json exportado desde JW DWIN">Elegir…</button></div>`;
           const mark = isDef
             ? `<i class="insp-def">por defecto</i>`
             : `<button class="insp-reset" data-reset="${esc(p.id)}" title="Volver al valor por defecto (${esc(p.default)})" ${dis}>↺</button>`;
@@ -2458,8 +2461,8 @@
 
   function wirePointer() {
     const svg = $("scene-svg");
-    // Pantalla DWIN: el paquete terminó de cargar; se redibuja su símbolo.
-    window.addEventListener("jwdwin-ready", () => S.running && render(true));
+    // Pantalla DWIN: paquete cargado (o con error); se redibuja su símbolo, en marcha o no.
+    window.addEventListener("jwdwin-ready", () => render(true));
     // Rueda presionada (o clic derecho): sin desplazamiento automático ni menú.
     svg.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
     svg.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -3125,6 +3128,19 @@
       },
       true,
     );
+    // Pantalla DWIN: «Elegir…» abre el explorador para el paquete de pantalla.
+    $("scene-inspector").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-dwin-pick]");
+      if (!b || b.disabled || S.sel?.kind !== "device") return;
+      const dev = devById(S.sel.id);
+      if (!dev || dev.locked || !window.jwsim?.dwinPickPackage) return;
+      const id = b.dataset.dwinPick;
+      const cur = dev.params?.[id] ?? "";
+      const file = await window.jwsim.dwinPickPackage(cur || null, window.JwsimProjectFile?.() ?? null);
+      if (!file || file === cur) return;
+      window.JwDwinScreen?.reload(file);
+      setParam(dev, id, file);
+    });
     // Volver un parámetro a su valor por defecto; acoplar y separar.
     $("scene-inspector").addEventListener("click", (e) => {
       const r = e.target.closest("[data-reset],[data-mount],[data-unmount]");

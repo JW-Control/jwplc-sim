@@ -21,7 +21,7 @@ async function load(file) {
   const entry = { state: "loading" };
   packages.set(file, entry);
   try {
-    const text = await window.jwsim.dwinPackage(file);
+    const text = await window.jwsim.dwinPackage(file, window.JwsimProjectFile?.() ?? null);
     const pkg = parseScreenPackage(text);
     const images = new Map();
     await Promise.all(
