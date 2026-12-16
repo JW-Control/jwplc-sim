@@ -2419,7 +2419,7 @@ function seguirCable(i) {
   for (const q of ruta) add(new THREE.SphereGeometry(RH, 10, 8), g).position.set(...q);
   const l = r.mazo && g.userData.mazos?.[r.mazo];
   if (l) {
-    l.hi = new THREE.Mesh(new THREE.TubeGeometry(l.curva(), 32, l.radio * 1.15, 8), HI_MAZO);
+    l.hi = new THREE.Mesh(new THREE.TubeGeometry(l.curva(), 48, l.radio * 1.15, 8), HI_MAZO);
     l.hi.renderOrder = 989;
     l.hi.raycast = () => {};
     l.hi.userData.__isHi = true;
@@ -8023,8 +8023,6 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const ang = (enAnillo / (anillo === 1 ? 6 : 12)) * Math.PI * 2 + anillo * 0.3;
         const oy = Math.min(ra, RADIO_ESP - R * 1.1) * Math.cos(ang);
         const oz = Math.min(ra, RADIO_ESP - R * 1.1) * Math.sin(ang);
-        // Para dibujar su salida del espiral a la canaleta del tablero.
-        (doorBundle.salen ??= []).push({ hex, oy, oz });
         // El tramo de AC (tronco de afuera) que dobla hacia la bisagra pasa por
         // encima del tronco de DC.
         const zG = !dc ? Math.min(zT, Z_MAZO - (plan.dc.capas ?? 1) * d - d * 0.4) : zT;
@@ -8039,8 +8037,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           [x, yL, zL],
           [xv, yL, zL],
           ...(Math.abs(zT - zL) > 1e-4 ? [[xv, yL + vy * Math.min(Math.abs(zT - zL), Math.abs(yLoom - yL) * 0.3), zT]] : []),
-          [xv, yLoom - vy * 0.012, zT],
-          [Math.max(BOCA + 0.014, xv - 0.012), yLoom + oy * 0.6, zG],
+          // Baja (o sube) por el tronco hasta la altura de su lugar en el
+          // espiral y dobla a 90° hacia la boca, sin ir y volver.
+          [xv, yLoom + oy, zT],
+          [Math.max(BOCA + 0.014, xv - 0.012), yLoom + oy, zG],
           // Boca del espiral: todos los cables juntos, dentro de su radio,
           // y siguen por adentro del espiral.
           [BOCA + 0.006, yLoom + oy, Z_ESP + oz],
@@ -8232,7 +8232,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           }
           // Hasta el mando: por la canaleta vertical al mazo, la bisagra y la puerta.
           const q = doorAt.get(split(e)[0]);
-          puntas[i] = { x: vdX, y: y0 + loomY, extra: 0.3 + Math.abs(q.cx) + Math.abs(q.cy - loomY), aprox: true };
+          puntas[i] = { x: vdX, y: y0 + loomY + doorBundles[esDC(w) ? "dc" : "ac"].dy, extra: 0.3 + Math.abs(q.cx) + Math.abs(q.cy - loomY), aprox: true };
         } else {
           const k = tbIdx(e);
           tbs[k].hexes.push(hex);
@@ -8411,8 +8411,12 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         // de la puerta, rodea la bisagra y entra a la pared lateral, sin
         // ondas; de ahí derecho a la canaleta vertical.
         const zp = Math.max(zf + 0.09, D / 2 - 0.1);
-        const sw = new THREE.Vector3(-W / 2 + 0.03, yM, zp);
-        const ctl = new THREE.Vector3(-W / 2 + 0.004, yM - 0.002, D / 2 - 0.004);
+        // Entra por delante del marco, ya del lado de adentro de la pared, y
+        // va derecho a la canaleta vertical, donde se mete.
+        const sw = new THREE.Vector3(vdX, yM, zp);
+        // Con la puerta abierta el arco pasa por fuera del marco del gabinete
+        // (no lo atraviesa); al cerrarla se recoge hacia adentro.
+        const ctl = new THREE.Vector3(Math.min(vdX - 0.008, -W / 2 + 0.035), yM - 0.002, D / 2 - 0.004 + 0.03 * k);
         // Sale derecho de la boca, a lo largo de la puerta, antes de doblar.
         const pa = new THREE.Vector3(BOCA - 0.012, loomY + dy, Z_ESP).applyMatrix4(hinge.matrix);
         const arco = [];
@@ -8421,7 +8425,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           const q = pa.clone().multiplyScalar((1 - t) * (1 - t)).addScaledVector(ctl, 2 * t * (1 - t)).addScaledVector(sw, t * t);
           arco.push([q.x, q.y, q.z]);
         }
-        return [[a.x, a.y, a.z], ...arco, [vdX, yM, zf + 0.06]];
+        // Del costado, derecho hasta la canaleta vertical y adentro de ella:
+        // los cables siguen dentro del espiral hasta la canaleta.
+        return [[a.x, a.y, a.z], ...arco, [vdX, yM, zIn + 0.012], [vdX, yM, zIn - 0.004]];
       };
       const spiral = (() => {
         const c = document.createElement("canvas");
@@ -8449,19 +8455,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const radio = EPL ? RADIO_ESP : 0.011;
         const dz = EPL ? -0.004 : -0.053;
         const curva = () => new THREE.CatmullRomCurve3(loomPts(EPL ? b.dy : 0, dz).map((p) => new THREE.Vector3(...p)), false, EPL ? "centripetal" : "catmullrom", 0.3);
-        const m = new THREE.Mesh(new THREE.TubeGeometry(curva(), 32, radio, 8), spiralM);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curva(), 48, radio, 8), spiralM);
         g.add(m);
-        // Cada cable sale del espiral por su punta en el tablero y entra
-        // derecho a la canaleta vertical (no queda cortado en el aire).
-        if (EPL && b.salen?.length) {
-          const fin = loomPts(b.dy, dz).at(-1);
-          for (const q of b.salen) {
-            const x = fin[0] + q.oz;
-            const y = fin[1] + q.oy;
-            const c = curvaTaller([[x, y, fin[2] + 0.012], [x, y, fin[2]], [x, y, zIn - 0.004]], 0.004);
-            g.add(new THREE.Mesh(tuboTaller(c, R * 0.9), wm(q.hex)));
-          }
-        }
         return { m, curva, radio, i, key: b === doorBundles.dc ? "dc" : "ac" };
       });
       loomsAll.push(...looms.map((l) => l.m));
@@ -8470,10 +8465,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       reLoom = () => {
         for (const l of looms) {
           l.m.geometry.dispose();
-          l.m.geometry = new THREE.TubeGeometry(l.curva(), 32, l.radio, 8);
+          l.m.geometry = new THREE.TubeGeometry(l.curva(), 48, l.radio, 8);
           if (l.hi) {
             l.hi.geometry.dispose();
-            l.hi.geometry = new THREE.TubeGeometry(l.curva(), 32, l.radio * 1.15, 8);
+            l.hi.geometry = new THREE.TubeGeometry(l.curva(), 48, l.radio * 1.15, 8);
           }
           if (l.hc) {
             l.hc.geometry.dispose();
