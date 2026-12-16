@@ -1581,7 +1581,7 @@ function setupPicking(canvas) {
     // traverseVisible: un grupo oculto (el candado de bloqueo cuando no está
     // puesto) dejaba sus mallas tapando lo que hay detrás.
     V.root?.traverseVisible((o) => {
-      if (!o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi) return;
+      if (!o.isMesh || o.material?.visible === false || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi) return;
       if (o.material?.transparent && (o.material.opacity ?? 1) < 0.9) return;
       if (o === hit.object || o.parent === hit.object || delMismo(o)) return;
       blockers.push(o);
@@ -1662,7 +1662,7 @@ function setupPicking(canvas) {
     // traverseVisible: un grupo oculto (el candado de bloqueo cuando no está
     // puesto) dejaba sus mallas tapando lo que hay detrás.
     V.root?.traverseVisible((o) => {
-      if (!o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi || cordMeshes.has(o)) return;
+      if (!o.isMesh || o.material?.visible === false || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi || cordMeshes.has(o)) return;
       if (o.material?.visible === false || (o.material?.transparent && (o.material.opacity ?? 1) < 0.9)) return;
       if (o.parent === best.mesh.parent) return;
       blockers.push(o);
@@ -1972,7 +1972,7 @@ function setupPicking(canvas) {
     if (!h) return;
     const tone = h.door || h.folio || running ? hiMats.active : hiMats.idle;
     for (const item of V.hits ?? []) {
-      if (!sameHit(item, h)) continue;
+      if (!sameHit(item, h) || item.zona) continue;
       const hi = ensureHi(item.mesh);
       if (!hi) continue;
       hi.shell.material = tone.shell;
@@ -5701,7 +5701,7 @@ function focusProxy(obj, size = null) {
   if (size) bb.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(...size));
   else
     obj.traverse((o) => {
-      if (!o.isMesh || o.userData?.isLabel) return;
+      if (!o.isMesh || o.material?.visible === false || o.userData?.isLabel) return;
       o.geometry.computeBoundingBox?.();
       if (o.geometry.boundingBox) bb.union(o.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)));
     });
@@ -6050,6 +6050,25 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // Pulsadores de la ficha con su propia zona de clic: TEST (diferencial y
       // guardamotor) y marcha/paro del guardamotor de pulsadores (fijan I u O).
       const propias = new Set();
+      // Zona de clic invisible, algo más grande que la pieza, para mandos
+      // chicos (TEST, perilla): se mueve con el nodo y no se resalta.
+      const zona = (n, min = 0.008) => {
+        const bb = new THREE.Box3();
+        n.traverse((o) => {
+          if (!o.isMesh) return;
+          o.geometry.computeBoundingBox();
+          const mm = new THREE.Matrix4();
+          for (let q = o; q && q !== n; q = q.parent) mm.premultiply(q.matrix);
+          bb.union(o.geometry.boundingBox.clone().applyMatrix4(mm));
+        });
+        if (bb.isEmpty()) return null;
+        const sz = bb.getSize(new THREE.Vector3()), c = bb.getCenter(new THREE.Vector3());
+        const z = new THREE.Mesh(new THREE.BoxGeometry(Math.max(min, sz.x * 1.5), Math.max(min, sz.y * 1.5), sz.z + 0.001), new THREE.MeshBasicMaterial({ visible: false }));
+        z.position.copy(c).add(new THREE.Vector3(0, 0, 0.0005));
+        z.userData.zonaClic = true;
+        n.add(z);
+        return z;
+      };
       const boton = (nombre, act, valor) => {
         const n = m.nodos[nombre];
         if (!n) return null;
@@ -6057,6 +6076,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           railHits.push({ mesh: ms, id: d.id, act, parte: nombre, ...(valor != null ? { valor } : {}) });
           propias.add(ms);
         }
+        const zb = nombre === "boton_test" ? zona(n, 0.007) : null;
+        if (zb) railHits.push({ mesh: zb, id: d.id, act, parte: nombre, zona: true });
         const pm = (ficha.partes_moviles ?? []).find((q) => q.nodo === nombre);
         const rec = (Number(pm?.recorrido_mm) || 1.5) / 1000;
         return { n, z0: n.position.z, act, valor, rec };
@@ -6074,6 +6095,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           railHits.push({ mesh: ms, id: d.id, act: "ajuste", parte: "perilla_ajuste" });
           propias.add(ms);
         }
+        const zp = zona(pa, 0.01);
+        if (zp) railHits.push({ mesh: zp, id: d.id, act: "ajuste", parte: "perilla_ajuste", zona: true });
         // Como todo dial: el mínimo a la izquierda y sube en sentido horario
         // visto de frente (el giro positivo en Z es antihorario), sea cual sea
         // el signo con que la ficha nombre sus extremos.
@@ -9772,6 +9795,16 @@ window.Jwsim3D = {
     const first = ray.intersectObjects(V.hits?.map((x) => x.mesh) ?? [], false)[0];
     const f = first && V.hits.find((x) => x.mesh === first.object);
     return { mando: h ? { id: h.id, act: h.act ?? null, parte: h.parte ?? null } : null, primero: f ? { id: f.id, act: f.act ?? null, parte: f.parte ?? null, d: +first.distance.toFixed(4) } : null, tapa: h ? null : this.queHay(px, py)[0] ?? null };
+  },
+  /** Para pruebas: centros de pantalla (px del lienzo) de la perilla y TEST de un guardamotor. */
+  centrosPartes(id) {
+    V.camera.updateMatrixWorld(true);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return ["perilla_ajuste", "boton_test"].map((p) => {
+      const h = V.hits.find((q) => q.id === id && q.parte === p && !q.zona);
+      const v = new THREE.Box3().setFromObject(h.mesh).getCenter(new THREE.Vector3()).project(V.camera);
+      return [Math.round(((v.x + 1) / 2) * r.width), Math.round(((1 - v.y) / 2) * r.height)];
+    });
   },
   /** Para pruebas: por cada parte clicable de un equipo, si el clic en su centro de pantalla la acciona. */
   partesEn(id) {
