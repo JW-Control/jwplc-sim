@@ -420,8 +420,13 @@ export function iecModel(scene, opts = {}) {
     const plcRung = dc ? rungs.find((r) => r.target.e.lk === "plcpower") : null;
     if (plcRung) {
       const plc = devs.find((d) => d.id === plcRung.target.e.dev);
-      sheets.push(plcSheet(src, plc, { net, rep, isWired, vtxt }));
-      if (plcRung.items.length === 1) rungs.splice(rungs.indexOf(plcRung), 1);
+      // Los bornes de paso que haya en esa bajada (p. ej. -X7) se dibujan en
+      // la misma hoja del PLC: no queda una hoja aparte que repite lo mismo.
+      const via = plcRung.items.slice(0, -1);
+      if (via.every((it) => !it.par && /feedthrough$/.test(it.e.type))) {
+        sheets.push(plcSheet(src, plc, { net, rep, isWired, vtxt, via }));
+        rungs.splice(rungs.indexOf(plcRung), 1);
+      } else sheets.push(plcSheet(src, plc, { net, rep, isWired, vtxt }));
     }
     const groups = dc
       ? [
@@ -654,7 +659,7 @@ export function iecModel(scene, opts = {}) {
  * salidas a relé. Cada borne cableado sale con una flecha que remite a la
  * hoja y columna donde está su circuito.
  */
-function plcSheet(src, plc, { net, rep, isWired, vtxt }) {
+function plcSheet(src, plc, { net, rep, isWired, vtxt, via = [] }) {
   const P = 46; // paso entre bornes
   const yP = RAIL_TOP;
   const yN = RAIL_TOP + 26;
@@ -675,13 +680,44 @@ function plcSheet(src, plc, { net, rep, isWired, vtxt }) {
   const terms = [];
   /** @type {PlcLink[]} */
   const links = [];
+  /** @type {Elem[]} */
+  const elems = [];
   let x = X0 + 70;
   // Bornes que van a un riel de la fuente (COM y alimentación).
   const toRail = (t, tx, label, kind) => {
     const full = `${plc.id}.${t}`;
     terms.push({ x: tx, side: "top", label, kind });
     const y = net(full) === net(src.pos) ? yP : net(full) === net(src.neg) ? yN : null;
-    if (y !== null) {
+    if (y === yP && kind === "pwr" && via.length) {
+      // Del riel al borne del PLC pasando por sus bornes de paso, en orden.
+      const paso = (yBox - yUp) / (via.length + 1);
+      let prev = [yP, rep(src.pos)];
+      via.forEach((it, i) => {
+        const ey = yUp + paso * (i + 0.5) + 20;
+        const el = {
+          key: it.e.key,
+          kind: "contact",
+          dev: it.e.dev,
+          cid: it.e.cid,
+          type: it.e.type,
+          x: tx,
+          y: ey,
+          top: rep(`${it.e.dev}.${it.top}`),
+          bot: rep(`${it.e.dev}.${it.bot}`),
+          tTop: it.top,
+          tBot: it.bot,
+          label: desig(it.e.dev),
+          col: Math.max(0, Math.floor((tx - X0) / COLW)),
+          nc: false,
+          act: null,
+        };
+        elems.push(el);
+        wires.push({ pts: [[tx, prev[0]], [tx, ey - SYM]], rep: prev[1] });
+        prev = [ey + SYM, el.bot];
+      });
+      wires.push({ pts: [[tx, prev[0]], [tx, yBox]], rep: rep(full) });
+      dots.push({ x: tx, y, rep: rep(src.pos) });
+    } else if (y !== null) {
       wires.push({ pts: [[tx, yBox], [tx, y]], rep: rep(full) });
       dots.push({ x: tx, y, rep: rep(full) });
     } else if (isWired(full)) {
@@ -754,7 +790,7 @@ function plcSheet(src, plc, { net, rep, isWired, vtxt }) {
       bot: { y: yN, label: "0 V", rep: rep(src.neg) },
     },
     plc: { dev: plc.id, label: desig(plc.id), name: plc.def?.name ?? "PLC", x: bx, y: yBox, w: bw, h: boxH, terms, links },
-    elems: [],
+    elems,
     blocks: [],
     wires,
     dots,
