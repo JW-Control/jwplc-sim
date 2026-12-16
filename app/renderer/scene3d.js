@@ -4710,8 +4710,7 @@ function libLineal(ficha, largo) {
  * que los genéricos (dinBreaker…): grupo centrado en la caja de la pieza y
  * apoyado en la placa, ancho y alto reales, y `terms` con cada borne del Sim
  * en su lugar de la ficha. La palanca (nodo «maneta» del modelo) sigue al
- * estado; las piezas sin parte móvil llevan un testigo de simulación en el
- * frente (no es parte de la pieza real).
+ * estado. El testigo de simulación usa el anclaje de la ficha cuando existe.
  */
 function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
   const sc = LIB.escenas.get(ficha.modelo?.glb);
@@ -4745,12 +4744,21 @@ function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
   };
   const extra = [];
   let luz = null;
-  if (testigo) {
-    // Testigo de simulación: arriba a la derecha, apoyado en la cara del modelo.
-    const lx = Math.min(c.w / 2 - 0.005, 0.012);
-    const ly = Math.min(c.h / 2 - 0.012, 0.03);
-    luz = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.0035, 0.0012), mat(0x5b6168, { roughness: 0.5 }));
-    luz.position.set(lx, ly, caraZ(lx, ly) + 0.0008);
+  const vista = ficha.testigo_sim;
+  if (testigo && vista?.modo !== "pulsador") {
+    if (vista?.modo === "ventana") {
+      const [ancho, alto] = vista.tam_mm.map((mm) => mm / 1000);
+      const posicion = new THREE.Vector3(...vista.pos_mm).multiplyScalar(0.001).add(inner.position);
+      luz = new THREE.Mesh(new THREE.PlaneGeometry(ancho, alto), mat(vista.apagado_hex ?? 0x5b6168, { roughness: 0.5 }));
+      luz.position.copy(posicion);
+      luz.position.z += 0.00012;
+    } else {
+      // Compatibilidad con las fichas anteriores que carecen de anclaje.
+      const lx = Math.min(c.w / 2 - 0.005, 0.012);
+      const ly = Math.min(c.h / 2 - 0.012, 0.03);
+      luz = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.0035, 0.0012), mat(0x5b6168, { roughness: 0.5 }));
+      luz.position.set(lx, ly, caraZ(lx, ly) + 0.0008);
+    }
     g.add(luz);
     extra.push(luz);
   }
@@ -6021,7 +6029,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const [lo, hi] = String(d.params?.range ?? "").replace(/,/g, ".").match(/[\d.]+/g)?.map(Number) ?? [];
         const aj = Number(String(d.params?.ajuste ?? "").replace(",", "."));
         const f = lo < hi && Number.isFinite(aj) ? Math.min(1, Math.max(0, (aj - lo) / (hi - lo))) : 0.5;
-        const a0 = Number(pq.angulos_deg?.minimo ?? -60), a1 = Number(pq.angulos_deg?.maximo ?? 60);
+        // Como todo dial: el mínimo a la izquierda y sube en sentido horario
+        // visto de frente (el giro positivo en Z es antihorario), sea cual sea
+        // el signo con que la ficha nombre sus extremos.
+        const ex = [Number(pq.angulos_deg?.minimo ?? -60), Number(pq.angulos_deg?.maximo ?? 60)];
+        const a0 = Math.max(...ex), a1 = Math.min(...ex);
         pa.rotation[pq.eje === "x" ? "x" : pq.eje === "y" ? "y" : "z"] = ((a0 + (a1 - a0) * f) * Math.PI) / 180;
       }
       const botones = [boton("boton_test", "test"), boton("boton_marcha", t === "motor-protector" ? "knob" : "lever", true), boton("boton_paro", t === "motor-protector" ? "knob" : "lever", false)].filter(Boolean);
@@ -6053,7 +6065,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const arm = m.nodos.armadura ?? null;
       const pm = (ficha.partes_moviles ?? []).find((q) => q.nodo === "armadura");
       const rec = (Number(pm?.recorrido_mm) || 3) / 1000;
-      contactors.push({ id: d.id, win: m.luz, sign: { paint() {}, plane: nada }, slider: arm ?? new THREE.Object3D(), z0: arm?.position.z ?? 0, on: null, lib: true, rec });
+      contactors.push({ id: d.id, win: m.luz, sign: { paint() {}, plane: nada }, slider: arm ?? new THREE.Object3D(), z0: arm?.position.z ?? 0, on: null, lib: true, rec, apagado: ficha.testigo_sim?.apagado_hex });
       for (const part of m.parts) railHits.push({ mesh: part, id: d.id, act: "push" });
     } else if (t === "relay") {
       // Relé de interfaz: el testigo se enciende con el relé atraído.
@@ -9301,7 +9313,7 @@ function frame(now) {
       const on = !!outOf(k.id).closed;
       if (k.on === on) continue;
       k.on = on;
-      k.win.material.color.setHex(on ? 0x2fd05a : 0x5b6168);
+      k.win.material.color.set(on ? 0x2fd05a : (k.apagado ?? 0x5b6168));
       k.win.material.emissive.setHex(on ? 0x1f8a46 : 0x000000);
       k.sign.paint(on ? "I" : "O");
       if (k.lib) {
