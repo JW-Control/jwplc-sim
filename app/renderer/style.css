@@ -7365,6 +7365,18 @@ body[data-schem="iec"] .scene-float {
   inset: 0;
   pointer-events: none;
 }
+/* Enfocar: viñeta suave en los bordes mientras hay zoom. */
+.view3d-walk-hud::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.45) 100%);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.view3d-walk-hud.zoom::before {
+  opacity: 1;
+}
 .view3d-walk-hud .vw-cross {
   position: absolute;
   left: 50%;

@@ -241,6 +241,19 @@ try {
       await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "selector.png") });
     }
   }
+  // Enfocar al caminar: zoom ×4 con transición y vuelta a la vista normal.
+  const z0 = await t(() => (window.Jwsim3D.walk.start(), window.Jwsim3D.walk.state()));
+  await t(() => window.Jwsim3D.walk.enfocar(true, 4));
+  await sleep(150);
+  const zMid = await t(() => window.Jwsim3D.walk.state().zoom);
+  await sleep(1200);
+  const zIn = await t(() => window.Jwsim3D.walk.state());
+  await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "enfocar.png") });
+  await t(() => window.Jwsim3D.walk.enfocar(false));
+  await sleep(1200);
+  const zOut = await t(() => window.Jwsim3D.walk.state());
+  await t(() => window.Jwsim3D.walk.stop());
+  criteria.ENFOCAR = { pass: zMid > 1.05 && zMid < 3.95 && Math.abs(zIn.zoom - 4) < 0.02 && zIn.fov < z0.fov / 3 && Math.abs(zOut.fov - z0.fov) < 0.05, detail: `fov ${z0.fov.toFixed(1)}° → ${zIn.fov.toFixed(1)}° (×${zIn.zoom.toFixed(2)}, a mitad ×${zMid.toFixed(2)}) → ${zOut.fov.toFixed(1)}°` };
   criteria.SIN_ERRORES = { pass: errores.length === 0, detail: errores.join("; ") || "sin errores en la página" };
 } catch (e) {
   criteria.ERROR = { pass: false, detail: String(e?.stack ?? e) };
