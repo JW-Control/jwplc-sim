@@ -142,10 +142,17 @@ const len = (p) => Math.hypot(p[0], p[1], p[2]);
  * curva suave hasta `fin` (la ranura), a donde llega en la dirección
  * `llega`. Devuelve { puntos: [[x, y, z]…], largo }.
  */
-export function salidaBorne({ pos, sale, fin, llega, recto = 0.01, pasos = 14 }) {
+export function salidaBorne({ pos, sale, fin, llega, recto = 0.01, pasos = 14, orto = false }) {
   const n = len(sale) || 1;
   const e = [sale[0] / n, sale[1] / n, sale[2] / n];
   const p1 = add(pos, e, recto);
+  // Con `orto`: tramos rectos y quiebres de 90° o 45° (sin redondear).
+  if (orto) {
+    const puntos = [pos.slice(), p1, ...tramoRecto(p1, e, fin, llega)];
+    let largo = 0;
+    for (let i = 1; i < puntos.length; i++) largo += len(sub(puntos[i], puntos[i - 1]));
+    return { puntos, largo };
+  }
   const d = len(sub(fin, p1));
   const k = Math.max(0.004, d * 0.42);
   const m = len(llega) || 1;
@@ -160,6 +167,82 @@ export function salidaBorne({ pos, sale, fin, llega, recto = 0.01, pasos = 14 })
   let largo = 0;
   for (let i = 1; i < puntos.length; i++) largo += len(sub(puntos[i], puntos[i - 1]));
   return { puntos, largo };
+}
+
+const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+const unit = (p) => {
+  const n = len(p) || 1;
+  return [p[0] / n, p[1] / n, p[2] / n];
+};
+
+/**
+ * Tramo de un cable como lo tiende un tablerista (y lo dibuja EPLAN): desde
+ * `p` en la dirección `dir` hasta `fin`, a donde llega en la dirección
+ * `llega`, con tramos rectos y quiebres de 90° o 45°. Devuelve las esquinas
+ * (sin `p`), para redondearlas con `esquinas`.
+ */
+export function tramoRecto(p, dir, fin, llega) {
+  const e = unit(dir);
+  const l = unit(llega);
+  const out = [];
+  let q = p;
+  // Dirección distinta de la de llegada: un quiebre a 90° donde se alinea.
+  if (Math.abs(dot(e, l)) < 0.98) {
+    const a = dot(sub(fin, q), e);
+    if (a > 1e-4) {
+      q = add(q, e, a);
+      out.push(q);
+    }
+  }
+  // Lo que falta, de costado a la dirección de llegada: un quiebre a 45°
+  // (o a 90° si no hay largo para la diagonal) y recto hasta el final.
+  const d = sub(fin, q);
+  const ad = dot(d, l);
+  const o = sub(d, [l[0] * ad, l[1] * ad, l[2] * ad]);
+  const no = len(o);
+  if (no > 1e-4) {
+    const a = ad - no;
+    if (a > 0.002) {
+      const q1 = add(q, l, a / 2);
+      out.push(q1, add(add(q1, o), l, no));
+    } else out.push(q, add(q, o));
+  }
+  out.push(fin.slice());
+  return out.filter((v, i, arr) => !i || len(sub(v, arr[i - 1])) > 1e-5);
+}
+
+/**
+ * Esquinas redondeadas: la polilínea `pts` (quiebres en ángulo) con cada
+ * quiebre doblado con radio `r` (como dobla un cable), en puntos.
+ * El radio se achica si el tramo es corto.
+ */
+export function esquinas(pts, r = 0.006, pasos = 6) {
+  const p = pts.filter((v, i, arr) => !i || len(sub(v, arr[i - 1])) > 1e-5);
+  if (p.length < 3) return p.map((v) => v.slice());
+  const out = [p[0].slice()];
+  for (let i = 1; i < p.length - 1; i++) {
+    const a = sub(p[i - 1], p[i]);
+    const b = sub(p[i + 1], p[i]);
+    const la = len(a);
+    const lb = len(b);
+    const cos = dot(a, b) / (la * lb);
+    if (cos < -0.999) {
+      out.push(p[i].slice());
+      continue;
+    }
+    // Recorte de cada lado: lo del radio, sin pasar la mitad del tramo.
+    const ang = Math.acos(Math.max(-1, Math.min(1, cos)));
+    const k = Math.min(r / Math.tan(ang / 2), la / 2, lb / 2);
+    const c1 = add(p[i], unit(a), k);
+    const c2 = add(p[i], unit(b), k);
+    for (let j = 0; j <= pasos; j++) {
+      const t = j / pasos;
+      const u = 1 - t;
+      out.push([0, 1, 2].map((m) => u * u * c1[m] + 2 * u * t * p[i][m] + t * t * c2[m]));
+    }
+  }
+  out.push(p.at(-1).slice());
+  return out.filter((v, i, arr) => !i || len(sub(v, arr[i - 1])) > 1e-6);
 }
 
 /**

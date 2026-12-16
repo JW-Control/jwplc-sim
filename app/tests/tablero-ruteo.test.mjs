@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { camino, diametroCable, entrada, llenado, ranura, redCanaletas, salidaBorne } from "../renderer/tablero-ruteo.mjs";
+import { camino, diametroCable, entrada, esquinas, llenado, ranura, redCanaletas, salidaBorne, tramoRecto } from "../renderer/tablero-ruteo.mjs";
 
 // Peine: tres canaletas horizontales de 30 cm unidas por una vertical a la izquierda.
 const PEINE = [
@@ -81,4 +81,28 @@ test("llenado por canaleta", () => {
   assert.equal(f.H1.cables, 2);
   assert.equal(f.V1.cables, 1);
   cerca(f.H1.llenado, (2 * Math.PI * d * d) / 4 / 0.001369);
+});
+
+test("tramoRecto: salida y llegada paralelas se desvían con un quiebre a 45°", () => {
+  const pts = tramoRecto([0, 0, 0], [0, 1, 0], [0.01, 0.05, 0], [0, 1, 0]);
+  assert.deepEqual(pts.at(-1), [0.01, 0.05, 0]);
+  // Recto, diagonal a 45° (avanza en y lo mismo que se corre en x) y recto.
+  const [a, b] = pts;
+  assert.ok(Math.abs(a[0]) < 1e-9);
+  assert.ok(Math.abs(b[0] - a[0] - (b[1] - a[1])) < 1e-9);
+});
+
+test("tramoRecto: salida de costado dobla a 90° y sigue en la dirección de llegada", () => {
+  const pts = tramoRecto([0, 0, 0], [1, 0, 0], [0.02, 0.03, 0], [0, 1, 0]);
+  assert.deepEqual(pts[0], [0.02, 0, 0]);
+  assert.deepEqual(pts.at(-1), [0.02, 0.03, 0]);
+});
+
+test("esquinas: redondea cada quiebre sin pasar la mitad del tramo y conserva las puntas", () => {
+  const pts = esquinas([[0, 0, 0], [0, 0.05, 0], [0.05, 0.05, 0]], 0.006);
+  assert.deepEqual(pts[0], [0, 0, 0]);
+  assert.deepEqual(pts.at(-1), [0.05, 0.05, 0]);
+  // Ningún punto se sale del ángulo y el doblez empieza 6 mm antes del quiebre.
+  assert.ok(pts.every(([x, y]) => x >= -1e-9 && y <= 0.05 + 1e-9));
+  assert.ok(pts.some(([x, y]) => Math.abs(y - 0.044) < 1e-9 && Math.abs(x) < 1e-9));
 });

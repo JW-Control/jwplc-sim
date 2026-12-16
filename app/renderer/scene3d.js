@@ -15,7 +15,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { buildPiece, footprint, gridAlign, setupArmar } from "./scene3d-armar.js";
 import { bornesPara, borneDe, cajaDe, pendientesDe, piezaPara } from "./biblioteca-piezas.mjs";
-import { camino, diametroCable, entrada, llenado, ranura, redCanaletas, salidaBorne } from "./tablero-ruteo.mjs";
+import { camino, diametroCable, entrada, esquinas, llenado, ranura, redCanaletas, salidaBorne } from "./tablero-ruteo.mjs";
 
 const COL = {
   frame: 0x5b6470, belt: 0x23272d, roller: 0x9aa3ad, piece: 0xf08a24, floor: 0x1b1f24, grid: 0x2c333b,
@@ -1643,7 +1643,7 @@ function setupPicking(canvas) {
         R.proxies.push(m);
       };
       for (const [i, r] of R.cables) {
-        for (const t of r.tubos) prox(new THREE.TubeGeometry(t.c, 24, 0.0045, 5, false), t.padre, i);
+        for (const t of r.tubos) prox(new THREE.TubeGeometry(t.c, Math.max(8, Math.ceil(t.c.getLength() / 0.006)), 0.0045, 5, false), t.padre, i);
         const ruta = r.ruta ?? [];
         for (let k = 1; k < ruta.length; k++) prox(new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(...ruta[k - 1]), new THREE.Vector3(...ruta[k])), 1, 0.004, 5, false), V.panel.group, i);
       }
@@ -2343,6 +2343,20 @@ function setupPicking(canvas) {
  * pasa, y una ficha con de/a, sección, largo y canaletas. `i` es el índice del
  * cable en el esquema; null lo suelta.
  */
+/**
+ * Cable de taller: tramos rectos y quiebres de 90° o 45° (los `pts`), cada
+ * quiebre doblado con radio `r`. Devuelve la curva para TubeGeometry.
+ */
+function curvaTaller(pts, r = 0.006) {
+  const q = esquinas(pts, r).map((v) => new THREE.Vector3(...v));
+  const c = new THREE.CurvePath();
+  for (let k = 1; k < q.length; k++) c.add(new THREE.LineCurve3(q[k - 1], q[k]));
+  return c;
+}
+/** Tubo a lo largo de una curva de taller, con un anillo cada 2 mm (los dobleces salen lisos). */
+function tuboTaller(c, radio) {
+  return new THREE.TubeGeometry(c, Math.max(8, Math.ceil(c.getLength() / 0.002)), radio, 6, false);
+}
 const HI_CABLE = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false });
 const HI_MAZO = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false });
 function seguirCable(i) {
@@ -2375,7 +2389,7 @@ function seguirCable(i) {
     return m;
   };
   const RH = 0.0022;
-  for (const t of r.tubos) add(new THREE.TubeGeometry(t.c, 48, RH, 6, false), t.padre);
+  for (const t of r.tubos) add(tuboTaller(t.c, RH), t.padre);
   // Por las canaletas: tramos rectos con sus esquinas.
   const ruta = r.ruta ?? [];
   for (let k = 1; k < ruta.length; k++) {
@@ -7705,9 +7719,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const j = nth(`ranura:${xs.toFixed(4)},${sg},${duc ? duc.y1.toFixed(3) : p.toY.toFixed(3)}`);
       const fin = [xs + Math.floor(j / 6) * d, p.toY, zIn + 0.008 - (j % 6) * d * 1.05];
       const sale = p.sale ?? [0, sg, 0];
-      const s = salidaBorne({ pos, sale, fin, llega: [0, sg, 0], recto: Math.max(0.008, d * 2.5) });
-      const c = new THREE.CatmullRomCurve3(s.puntos.map((q) => new THREE.Vector3(...q)), false, "centripetal");
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 16, d / 2, 6, false), wm(hex)));
+      const s = salidaBorne({ pos, sale, fin, llega: [0, sg, 0], recto: Math.max(0.008, d * 2.5), orto: true });
+      const c = curvaTaller(s.puntos, Math.max(0.004, d * 2));
+      g.add(new THREE.Mesh(tuboTaller(c, d / 2), wm(hex)));
       traza(c, g);
       const n = Math.hypot(...sale) || 1;
       const pun = cyl(d * 0.62, 0.006, wm(PUNTERA[sec] ?? 0x23272d), 8);
@@ -7960,8 +7974,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           x = x + sale[0] * (0.007 + jl * d);
         }
         const s = sale
-          ? salidaBorne({ pos: [xs, y, z0], sale, fin: [x, yE, z0], llega: [0, sy, 0], recto: 0.004 })
-          : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005 });
+          ? salidaBorne({ pos: [xs, y, z0], sale, fin: [x, yE, z0], llega: [0, sy, 0], recto: 0.004, orto: true })
+          : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005, orto: true });
         const r = 0.01; // radio de cada doblez
         const yLoom = loomY + doorBundle.dy;
         const vy = yLoom > yL ? 1 : -1;
@@ -7976,15 +7990,17 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         // El tramo de AC (tronco de afuera) que dobla hacia la bisagra pasa por
         // encima del tronco de DC.
         const zG = !dc ? Math.min(zT, Z_MAZO - (plan.dc.capas ?? 1) * d - d * 0.4) : zT;
+        // Como lo tiende un tablerista: baja en diagonal (45°) a la cara de
+        // la puerta, recto al canal, quiebre a 90° hacia el tronco y otro
+        // hacia el espiral; cada quiebre doblado con radio.
+        const sE = s.puntos.at(-1);
+        const dz = Math.min(Math.abs(zL - sE[2]), Math.abs(yL - sE[1]) * 0.6);
         const pts = [
           ...s.puntos,
-          [x, yE + sy * 0.006, (z0 + zL) / 2],
-          [x, yL - sy * r, zL],
-          [x - r * 0.29, yL - sy * r * 0.29, zL],
-          [x - r, yL, zL],
-          [xv + r, yL, zL],
-          [xv + r * 0.29, yL + vy * r * 0.29, (zL + zT) / 2],
-          [xv, yL + vy * r, zT],
+          [x, sE[1] + sy * dz, zL],
+          [x, yL, zL],
+          [xv, yL, zL],
+          ...(Math.abs(zT - zL) > 1e-4 ? [[xv, yL + vy * Math.min(Math.abs(zT - zL), Math.abs(yLoom - yL) * 0.3), zT]] : []),
           [xv, yLoom - vy * 0.012, zT],
           [Math.max(BOCA + 0.014, xv - 0.012), yLoom + oy * 0.6, zG],
           // Boca del espiral: todos los cables juntos, dentro de su radio,
@@ -7992,8 +8008,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           [BOCA + 0.006, yLoom + oy, Z_ESP + oz],
           [BOCA - 0.004, yLoom + oy, Z_ESP - 0.004 + oz],
         ];
-        const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
-        hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 64, R * 0.9, 6, false), wm(hex)));
+        const c = curvaTaller(pts, r * 0.7);
+        hinge.add(new THREE.Mesh(tuboTaller(c, R * 0.9), wm(hex)));
         traza(c, hinge);
         // Para los precintos y bases: cada canal y el tronco.
         const ch = doorBundle.canales.get(yCh) ?? { y1: yL, y2: yL, x2: x, zs: zL };
@@ -8058,8 +8074,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const xs = x;
         if (sale) x += sale[0] * (0.007 + nth(`lat:${g.id}|${sale[0]}|${sy}`) * d);
         const s = sale
-          ? salidaBorne({ pos: [xs, y, z0], sale, fin: [x, yE, z0], llega: [0, sy, 0], recto: 0.004 })
-          : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005 });
+          ? salidaBorne({ pos: [xs, y, z0], sale, fin: [x, yE, z0], llega: [0, sy, 0], recto: 0.004, orto: true })
+          : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005, orto: true });
         mark(g === ga ? eA : eB, hinge, xs, y, z0 - 0.004);
         return { pts: s.puntos, x, sy, yE, z0 };
       };
@@ -8068,22 +8084,21 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const lb = mismo ? la : lane(gb);
       const A = sal(ga, la.yL);
       const B = sal(gb, lb.yL);
-      const baja = (S, yL, zL) => [[S.x, S.yE + S.sy * 0.006, (S.z0 + zL) / 2], [S.x, yL - S.sy * r, zL]];
+      // Baja en diagonal (45°) a la cara de la puerta y recto hasta el canal.
+      const baja = (S, yL, zL) => {
+        const e = S.pts.at(-1);
+        const dz = Math.min(Math.abs(zL - e[2]), Math.abs(yL - e[1]) * 0.6);
+        return [[S.x, e[1] + S.sy * dz, zL], [S.x, yL, zL]];
+      };
       let medio;
       if (mismo) {
-        const dir = Math.sign(B.x - A.x) || 1;
-        medio = [...baja(A, la.yL, la.zL), [A.x + dir * r, la.yL, la.zL], [B.x - dir * r, la.yL, la.zL], ...baja(B, la.yL, la.zL).reverse()];
+        medio = [...baja(A, la.yL, la.zL), ...baja(B, la.yL, la.zL).reverse()];
       } else {
         const xv = Math.min(la.xv, lb.xv);
-        const vy = Math.sign(lb.yL - la.yL);
         medio = [
           ...baja(A, la.yL, la.zL),
-          [A.x - r, la.yL, la.zL],
-          [xv + r, la.yL, la.zL],
-          [xv, la.yL + vy * r, la.zT],
-          [xv, lb.yL - vy * r, la.zT],
-          [xv + r, lb.yL, lb.zL],
-          [B.x - r, lb.yL, lb.zL],
+          [xv, la.yL, la.zT],
+          [xv, lb.yL, la.zT],
           ...baja(B, lb.yL, lb.zL).reverse(),
         ];
         const tr = bun.tronco;
@@ -8094,8 +8109,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         tr.zs = Math.min(tr.zs, la.zT);
       }
       const pts = [...A.pts, ...medio, ...[...B.pts].reverse()];
-      const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
-      hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 96, R * 0.9, 6, false), wm(hex)));
+      const c = curvaTaller(pts, r * 0.7);
+      hinge.add(new THREE.Mesh(tuboTaller(c, R * 0.9), wm(hex)));
       traza(c, hinge);
       if (EPL) tendidos.push({ w, local: c.getLength() });
       for (const [g, l, S] of [[ga, la, A], [gb, lb, B]]) {
