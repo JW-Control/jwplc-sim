@@ -1643,7 +1643,7 @@ function setupPicking(canvas) {
         R.proxies.push(m);
       };
       for (const [i, r] of R.cables) {
-        for (const t of r.tubos) prox(new THREE.TubeGeometry(t.c, Math.max(8, Math.ceil(t.c.getLength() / 0.006)), 0.0045, 5, false), t.padre, i);
+        for (const t of r.tubos) prox(new THREE.TubeGeometry(t.c, Math.max(8, Math.ceil(t.c.getLength() / 0.006)), 0.006, 5, false), t.padre, i);
         const ruta = r.ruta ?? [];
         for (let k = 1; k < ruta.length; k++) prox(new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(...ruta[k - 1]), new THREE.Vector3(...ruta[k])), 1, 0.004, 5, false), V.panel.group, i);
       }
@@ -1655,16 +1655,10 @@ function setupPicking(canvas) {
     // Primero los tubos propios de cada cable (salidas de borne, puerta), luego su camino por la canaleta.
     const hit = rayCable.intersectObjects(R.proxies, false)[0];
     if (!hit) return null;
-    const blockers = [];
-    V.panel.group.traverseVisible((o) => {
-      if (!o.isMesh || o.userData?.__proxy != null || o.userData?.__isHi || o.userData?.isLabel || o.material?.visible === false) return;
-      if (o.material?.transparent && (o.material.opacity ?? 1) < 0.9) return;
-      blockers.push(o);
-    });
-    const n = new THREE.Vector3();
-    const block = ray.intersectObjects(blockers, false).find((b) => !b.face || n.copy(b.face.normal).transformDirection(b.object.matrixWorld).dot(ray.ray.direction) < 0);
-    // El propio cable (horneado con el resto) queda a menos de un tubo de distancia.
-    if (block && block.distance < hit.distance - 0.008) return null;
+    // Con la puerta cerrada no se ve el interior. Con la puerta abierta, el
+    // cable se elige aunque pase por detrás de la tapa de una canaleta o de
+    // un equipo (como en EPLAN): al tablero sin simulación no se lo acciona.
+    if (V.panel.group.userData.door && !V.doorOpen) return null;
     return hit.object.userData.__proxy;
   };
   V.cableAt = (clientX, clientY) => cableHit({ clientX, clientY });
@@ -2126,6 +2120,15 @@ function setupPicking(canvas) {
       canvas.style.cursor = "pointer";
       return;
     }
+    // Gabinete mural: un cable bajo el puntero (y ningún mando) se puede seguir.
+    const wcH = !walkLock && !V.diagOn && !(window.JwsimScene?.running?.() && pick(e)) ? cableHit(e) : null;
+    if (wcH != null) {
+      setHighlight(null);
+      const cb = V.panel?.group.userData.cableado?.cables.find((x) => x.i === wcH);
+      showTip(e, `Cable ${cb ? `${cb.de} → ${cb.a}` : ""} · clic para seguirlo${V.cableSel === wcH ? " (otro clic lo suelta)" : ""}`);
+      canvas.style.cursor = "pointer";
+      return;
+    }
     const t = termHit(e);
     // Solo se resalta el borne bajo el mouse.
     if (V.hoverTerm && V.hoverTerm !== t?.mesh) {
@@ -2255,9 +2258,16 @@ function setupPicking(canvas) {
       // Gabinete mural: clic (sin arrastrar) en un cable lo sigue; en otro
       // lado, lo suelta. Arrastrando sigue girando la vista. Con la simulación
       // en marcha, los mandos tienen prioridad.
-      if (!e.__walk && (!h || !Sc?.running?.())) {
+      // En Caminar cuenta el cable bajo la mira, con un solo clic.
+      if (!h || !Sc?.running?.()) {
         const wc = cableHit(e);
-        if (wc != null || V.cableSel != null) {
+        if (e.__walk) {
+          if (wc != null) {
+            e.stopImmediatePropagation();
+            seguirCable(wc === V.cableSel ? null : wc);
+            return;
+          }
+        } else if (wc != null || V.cableSel != null) {
           const x0 = e.clientX, y0 = e.clientY;
           const up = (u) => {
             window.removeEventListener("pointerup", up);
@@ -7728,7 +7738,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       pun.position.set(pos[0] + (sale[0] / n) * 0.003, pos[1] + (sale[1] / n) * 0.003, pos[2] + (sale[2] / n) * 0.003);
       pun.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(sale[0] / n, sale[1] / n, sale[2] / n));
       g.add(pun);
-      return { x: xs, y: duc ? (duc.y1 + duc.y2) / 2 : p.toY, extra: s.largo };
+      return { x: xs, y: duc ? (duc.y1 + duc.y2) / 2 : p.toY, extra: s.largo, fin };
     };
     // Bornes donde se apoyan las puntas del multímetro (modo Diagnóstico).
     const mark = (end, parent, x, y, z) => {
@@ -8259,11 +8269,14 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         // Camino del cable por dentro de las canaletas, de punta a punta.
         if (!rastro.has(wi)) rastro.set(wi, { tubos: [], ruta: null, mazo: null });
         const zR = zIn - 0.006;
-        const ruta = [[pts[0].x, pts[0].y], [A.x, A.y], ...c.puntos, [B.x, B.y], [pts[1].x, pts[1].y]].map(([x, y]) => [x, y, zR]);
+        // Cada punta empalma con el final de la salida del borne (en la ranura),
+        // así el resaltado se ve de corrido de borne a borne.
+        const cabo = (q) => (q.fin ? [q.fin, [q.fin[0], q.y, zR]] : [[q.x, q.y, zR]]);
+        const ruta = [...cabo(pts[0]), ...[[A.x, A.y], ...c.puntos, [B.x, B.y]].map(([x, y]) => [x, y, zR]), ...cabo(pts[1]).reverse()];
         puntas.forEach((q, k) => {
           if (q?.tb != null) (k ? ruta.push.bind(ruta) : ruta.unshift.bind(ruta))([pts[k].x, tbY, zR]);
         });
-        rastro.get(wi).ruta = ruta.filter((q, k, a) => !k || Math.hypot(q[0] - a[k - 1][0], q[1] - a[k - 1][1]) > 1e-4);
+        rastro.get(wi).ruta = ruta.filter((q, k, a) => !k || Math.hypot(q[0] - a[k - 1][0], q[1] - a[k - 1][1], q[2] - a[k - 1][2]) > 1e-4);
         cables.push({ i: wi, de: w.from, a: w.to, seccion: sec, largo: +(c.largo + A.d + B.d + pts[0].extra + pts[1].extra).toFixed(3), canaletas: c.tramos.map((t) => t.id), d: diametroCable(sec), tramos: c.tramos, color: API?.wireColorName?.(w) ?? w.color ?? "", ...(pts.some((q) => q.aprox) ? { aprox: true } : {}), ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rv?.avisos.length ? { avisos: rv.avisos.map((a) => a.texto) } : {}) });
       }
       // Sección útil de la canaleta: la de la ficha o, sin ficha, su interior.
