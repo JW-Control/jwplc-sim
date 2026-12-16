@@ -5811,6 +5811,85 @@ const JACK_HALO = {
  * muestra el estado de las salidas Q1…Q4.
  */
 const LAUNDRY = { w: 0.16, h: 0.13, win: { w: 0.0778, h: 0.048, y: 0.0191 } };
+/**
+ * Bornes 3D de una variante del controlador (placa externa privada,
+ * placa.json "controladores" … "bornes3d"): se piden una vez por nombre y,
+ * al llegar, la planta se vuelve a armar.
+ */
+const CTRL3D = new Map();
+function bornes3dDe(nombre) {
+  if (!nombre || !window.jwsim?.sceneBornes3d) return null;
+  if (CTRL3D.has(nombre)) return CTRL3D.get(nombre) || null;
+  CTRL3D.set(nombre, null);
+  window.jwsim
+    .sceneBornes3d(nombre)
+    .then((b) => {
+      if (!b) return;
+      CTRL3D.set(nombre, b);
+      V.sig = null;
+      if (V.visible) window.Jwsim3D?.show(true);
+    })
+    .catch(() => {});
+  return null;
+}
+/**
+ * Regletas enchufables (verde, paso de la ficha) en el canto del cuerpo del
+ * controlador de la tapa. Devuelve { borne: [x, y, z, arriba, sale] } en
+ * coordenadas del frente (x a la derecha visto desde afuera, y arriba, z
+ * hacia afuera de la puerta).
+ */
+function laundryBornes(g, b3) {
+  const { w, h } = LAUNDRY;
+  const hb = (h - 0.02) / 2;
+  const wb = (w - 0.02) / 2;
+  const SAL = 0.011; // lo que sobresale el bloque del cuerpo
+  const PROF = 0.014; // fondo del bloque
+  // Pegado a la tapa trasera del cuerpo: los tornillos se ven y se aprietan
+  // desde adentro del tablero.
+  const zc = -0.05 + PROF / 2 + 0.002;
+  const verde = mat(0x2f9e57, { roughness: 0.55 });
+  const tornillo = mat(0xc9ced4, { metalness: 0.6, roughness: 0.35 });
+  const hueco = mat(0x16301f, { roughness: 0.9 });
+  const terms = {};
+  for (const r of b3.regletas ?? []) {
+    const n = r.bornes.length;
+    const paso = r.paso_mm / 1000;
+    const horiz = r.lado === "arriba" || r.lado === "abajo";
+    const sg = r.lado === "arriba" || r.lado === "derecha" ? 1 : -1;
+    // Centro del primer tornillo, a lo largo del canto.
+    const a0 = horiz ? -w / 2 + r.desde_mm / 1000 : h / 2 - r.desde_mm / 1000;
+    const dirA = horiz ? 1 : -1;
+    const largo = n * paso;
+    const mid = a0 + dirA * (largo - paso) / 2;
+    const borde = horiz ? hb : wb;
+    const blk = box(horiz ? largo : SAL + 0.004, horiz ? SAL + 0.004 : largo, PROF, verde);
+    if (horiz) blk.position.set(mid, sg * (borde + SAL / 2 - 0.002), zc);
+    else blk.position.set(sg * (borde + SAL / 2 - 0.002), mid, zc);
+    g.add(blk);
+    r.bornes.forEach((tid, i) => {
+      const a = a0 + dirA * i * paso;
+      // Tornillo hacia atrás (se aprieta desde adentro del tablero) y la
+      // entrada del cable hacia afuera del canto.
+      const sc = cyl(paso * 0.32, 0.0015, tornillo, 12);
+      sc.rotation.x = Math.PI / 2;
+      const ent = box(horiz ? paso * 0.6 : 0.0006, horiz ? 0.0006 : paso * 0.6, PROF * 0.45, hueco);
+      const pe = borde + SAL - 0.0017;
+      if (horiz) {
+        sc.position.set(a, sg * (borde + SAL / 2 - 0.002), zc - PROF / 2 - 0.0007);
+        ent.position.set(a, sg * pe, zc + 0.001);
+      } else {
+        sc.position.set(sg * (borde + SAL / 2 - 0.002), a, zc - PROF / 2 - 0.0007);
+        ent.position.set(sg * pe, a, zc + 0.001);
+      }
+      g.add(sc, ent);
+      if (!tid) return;
+      const pos = horiz ? [a, sg * (borde + SAL), zc + 0.001] : [sg * (borde + SAL), a, zc + 0.001];
+      const sale = horiz ? [0, sg, 0] : [sg, 0, 0];
+      terms[tid] = [...pos, horiz ? sg > 0 : a >= 0, sale];
+    });
+  }
+  return terms;
+}
 const laundryMaskTex = new Map();
 /** Frente genérico (lienzo 1024 × 832, la ventana queda transparente). */
 function laundryGenericMask() {
@@ -6858,6 +6937,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if (front) {
       const m = laundryFront(d, { firmware: laundryPlc(d) });
       dg.add(m.group);
+      // Variante con bornes 3D (placa externa): regletas reales en el canto
+      // del cuerpo y los cables llegan a cada tornillo.
+      const b3 = laundryPlc(d) && !bench ? bornes3dDe(d.params?.frente) : null;
+      if (b3) doorAt.get(d.id).terms = laundryBornes(m.group, b3);
       mods.push({ id: d.id, update: m.update, live: m.live });
       return;
     }
@@ -7594,7 +7677,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     }
     const doorEnd = (end, hex, dc = false) => {
       const doorBundle = doorBundles[dc ? "dc" : "ac"];
-      const { id, p, up, ks, lt, x, y, fi, arriba, yCh } = geoPuerta(end);
+      const { id, p, up, ks, lt, y, fi, arriba, yCh } = geoPuerta(end);
+      let { x } = geoPuerta(end);
       const k = EPL && !bench ? doorBundle.n++ : doorWires;
       doorWires++;
       // Cada cable con su propio carril, a más de un diámetro del vecino (si no,
@@ -7628,11 +7712,18 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const fr = plan[dc ? "dc" : "ac"].franjas?.get(kCh) ?? { x: 0.03, cols: 3 };
         const xv = fr.x + (kc % fr.cols) * d;
         const zT = Z_MAZO - Math.floor(kc / fr.cols) * d;
-        const z0 = lt ? lt[2] - 0.004 : -0.05;
+        // Borne de entrada lateral (regleta enchufable del controlador): el
+        // cable sale por el canto; si no, recto hacia atrás del borne.
+        const sale = lt?.[4] ?? null;
+        const z0 = lt ? (sale ? lt[2] : lt[2] - 0.004) : -0.05;
         const sy = yL > y ? 1 : -1;
         // Canto del mando por donde sale el cable (por detrás de su cuerpo).
         const yE = p.cy + sy * (hh / 2 + 0.003);
-        const s = salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005 });
+        const xs = x;
+        x = sale ? x + sale[0] * 0.008 : x;
+        const s = sale
+          ? salidaBorne({ pos: [xs, y, z0], sale, fin: [x, yE, z0], llega: [0, sy, 0], recto: 0.004 })
+          : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005 });
         const r = 0.01; // radio de cada doblez
         const yLoom = loomY + doorBundle.dy;
         const vy = yLoom > yL ? 1 : -1;
@@ -7667,7 +7758,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         tr.y2 = Math.max(tr.y2, yL, yLoom);
         tr.zs = Math.min(tr.zs, zT);
         doorBundle.rows = Math.max(doorBundle.rows, 1);
-        mark(end, hinge, x, y, z0 - 0.004);
+        mark(end, hinge, xs, y, z0 - 0.004);
         return id;
       }
       // Banco: el cable sube por detrás del mando hasta la canaleta de abajo del riel.

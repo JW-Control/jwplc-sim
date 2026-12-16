@@ -1731,6 +1731,10 @@ ipcMain.handle("scene:frenteLocal", (_e, nombre) => {
   return `data:image/png;base64,${readFileSync(f).toString("base64")}`;
 });
 
+// Bornes 3D de una variante de controlador (placa.json "controladores" …
+// "bornes3d"); null si no trae.
+ipcMain.handle("scene:bornes3d", (_e, nombre) => (typeof nombre === "string" ? externalControllers()[nombre]?.bornes3d ?? null : null));
+
 // Análisis de la escena sin simular (al editar): estado en t = 0, avisos del
 // cableado y fallas inmediatas (p. ej. un cortocircuito directo).
 ipcMain.handle("scene:analyze", async (_e, spec) => {

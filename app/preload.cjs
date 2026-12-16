@@ -147,6 +147,7 @@ contextBridge.exposeInMainWorld("jwsim", {
   sceneBoardSvg: (uso) => ipcRenderer.invoke("scene:boardSvg", uso),
   biblioteca: () => ipcRenderer.invoke("biblioteca:leer"),
   sceneFrenteLocal: (tipo) => ipcRenderer.invoke("scene:frenteLocal", tipo),
+  sceneBornes3d: (tipo) => ipcRenderer.invoke("scene:bornes3d", tipo),
   onSceneBoardChanged: on("scene:boardChanged"),
   sceneSymbols: () => ipcRenderer.invoke("scene:symbols"),
   sceneAnalyze: (spec) => ipcRenderer.invoke("scene:analyze", spec),
