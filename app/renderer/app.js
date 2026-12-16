@@ -774,17 +774,34 @@ function wireTftZoom() {
   let k = 0;
   let raf = 0;
   let src = $("tft");
+  // DWIN: escala libre (llena la ventana; +/−, rueda del mouse). ST7789: entera.
+  const dwin = () => src !== $("tft");
+  let z = 0;
+  const fit = () => Math.min((innerWidth * 0.96) / src.width, (innerHeight - 70) / src.height);
   const kMax = () => {
     const dpr = window.devicePixelRatio || 1;
     return Math.max(1, Math.floor(Math.min((innerWidth * 0.94 * dpr) / src.width, ((innerHeight - 90) * dpr) / src.height)));
   };
   const size = () => {
+    if (dwin()) {
+      z = Math.min(4, Math.max(0.25, z || fit()));
+      Object.assign(cv.style, { width: `${src.width * z}px`, height: `${src.height * z}px`, imageRendering: "auto" });
+      $("tft-zoom-scale").textContent = `${Math.round(z * 100)} % · ${src.width}×${src.height} px`;
+      $("tft-zoom-minus").disabled = z <= 0.25;
+      $("tft-zoom-plus").disabled = z >= 4;
+      return;
+    }
     const dpr = window.devicePixelRatio || 1;
     k = Math.min(Math.max(1, k || kMax()), kMax());
-    Object.assign(cv.style, { width: `${(src.width * k) / dpr}px`, height: `${(src.height * k) / dpr}px` });
+    Object.assign(cv.style, { width: `${(src.width * k) / dpr}px`, height: `${(src.height * k) / dpr}px`, imageRendering: "" });
     $("tft-zoom-scale").textContent = `${k}× · ${src.width * k}×${src.height * k} px`;
     $("tft-zoom-minus").disabled = k <= 1;
     $("tft-zoom-plus").disabled = k >= kMax();
+  };
+  const zoomBy = (f) => {
+    if (dwin()) z *= f;
+    else k += f > 1 ? 1 : -1;
+    size();
   };
   const step = () => {
     if (cv.width !== src.width || cv.height !== src.height) {
@@ -796,9 +813,10 @@ function wireTftZoom() {
   };
   const open = () => {
     src = boardDwin.visible() ?? $("tft");
-    cv.style.cursor = src === $("tft") ? "" : "pointer";
+    cv.style.cursor = dwin() ? "pointer" : "";
     box.hidden = false;
     k = 0;
+    z = 0;
     size();
     cancelAnimationFrame(raf);
     step();
@@ -811,15 +829,24 @@ function wireTftZoom() {
   };
   // La DWIN ampliada también se toca.
   cv.addEventListener("pointerdown", (e) => {
-    if (src === $("tft")) return;
+    if (!dwin()) return;
     const r = cv.getBoundingClientRect();
     boardDwin.touchAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
   });
+  // Rueda del mouse sobre la pantalla: acercar / alejar.
+  cv.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+    },
+    { passive: false },
+  );
   $("tft").addEventListener("dblclick", open);
   $("tft-zoom-open").addEventListener("click", open);
   $("tft-zoom-close").addEventListener("click", close);
-  $("tft-zoom-minus").addEventListener("click", () => ((k -= 1), size()));
-  $("tft-zoom-plus").addEventListener("click", () => ((k += 1), size()));
+  $("tft-zoom-minus").addEventListener("click", () => zoomBy(1 / 1.25));
+  $("tft-zoom-plus").addEventListener("click", () => zoomBy(1.25));
   box.addEventListener("click", (e) => e.target === box && close());
   window.addEventListener("resize", () => !box.hidden && size());
 }

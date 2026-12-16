@@ -1215,14 +1215,14 @@ button.io.on {
   inset: 0;
   z-index: 1000;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  overflow: auto;
   background: rgba(8, 10, 12, 0.82);
 }
 .tft-zoom[hidden] {
   display: none;
 }
 .tft-zoom-box {
+  margin: auto; /* centrada; si es más grande que la ventana, se desplaza */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1240,6 +1240,11 @@ button.io.on {
   outline: 2px solid var(--accent);
 }
 .tft-zoom-bar {
+  position: sticky;
+  bottom: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(8, 10, 12, 0.85);
   display: flex;
   align-items: center;
   gap: 8px;
