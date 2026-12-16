@@ -779,7 +779,7 @@ function wireTftZoom() {
   const DWIN_ZOOM_MAX = 1.37;
   const dwin = () => src !== $("tft");
   let z = 0;
-  const fit = () => Math.min((innerWidth * 0.96) / src.width, (innerHeight - 70) / src.height);
+  const fit = () => Math.min((innerWidth * 0.96) / src.width, (innerHeight - 90) / src.height);
   const kMax = () => {
     const dpr = window.devicePixelRatio || 1;
     return Math.max(1, Math.floor(Math.min((innerWidth * 0.94 * dpr) / src.width, ((innerHeight - 90) * dpr) / src.height)));

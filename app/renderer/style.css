@@ -1223,6 +1223,7 @@ button.io.on {
 }
 .tft-zoom-box {
   margin: auto; /* centrada; si es más grande que la ventana, se desplaza */
+  padding-bottom: 56px; /* lugar de la barra fija */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1240,8 +1241,13 @@ button.io.on {
   outline: 2px solid var(--accent);
 }
 .tft-zoom-bar {
-  position: sticky;
-  bottom: 6px;
+  /* Fija abajo al centro: no se mueve al acercar o alejar (un clic donde
+     estaba el botón caería afuera y cerraría la vista). */
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
   padding: 4px 10px;
   border-radius: 6px;
   background: rgba(8, 10, 12, 0.85);
@@ -9120,4 +9126,10 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
   border-radius: 50%;
   background: var(--accent);
   vertical-align: middle;
+}
+#tft-zoom-scale {
+  /* Ancho fijo: los botones no se corren al cambiar el porcentaje. */
+  min-width: 170px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
