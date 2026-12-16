@@ -6042,11 +6042,14 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       m.update = (o) => {
         const k = o?.on !== false ? "I" : o?.tripped ? "T" : "O";
         if (k === state) return;
+        // Chasquido al cerrar o abrir (no al cargar la escena).
+        if (state !== null && (k === "I") !== (state === "I")) window.JwsimSound?.click("breaker", k === "I");
         state = k;
         m.maneta(k === "I");
         m.testigo(k === "I" ? 0xd8282d : k === "T" ? 0xf2cf1d : 0x2fae4f);
       };
       m.update({ on: true });
+      state = null; // el primer estado de la simulación no suena
       // Pulsadores de la ficha con su propia zona de clic: TEST (diferencial y
       // guardamotor) y marcha/paro del guardamotor de pulsadores (fijan I u O).
       const propias = new Set();

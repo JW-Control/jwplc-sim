@@ -33,7 +33,9 @@
     return ctx;
   }
 
-  // kind: "relay" (clic agudo y corto) o "contactor" (golpe grave); on: atrae o suelta.
+  // kind: "relay" (clic agudo y corto), "contactor" (golpe grave) o "breaker"
+  // (chasquido seco de la palanca o los pulsadores de un guardamotor o
+  // termomagnético al cerrar o abrir); on: atrae/cierra o suelta/abre.
   function click(kind = "relay", on = true) {
     if (!enabled) return;
     const now = performance.now();
@@ -44,21 +46,35 @@
       const a = audio();
       const t = a.currentTime;
       const heavy = kind === "contactor";
+      const snap = kind === "breaker";
       const src = a.createBufferSource();
       src.buffer = noise;
       const bp = a.createBiquadFilter();
       bp.type = "bandpass";
-      bp.frequency.value = heavy ? 1400 : 3200;
-      bp.Q.value = heavy ? 1.2 : 2.5;
+      bp.frequency.value = heavy ? 1400 : snap ? 2300 : 3200;
+      bp.Q.value = heavy ? 1.2 : snap ? 1.6 : 2.5;
       const g = a.createGain();
-      const peak = (heavy ? 0.5 : 0.28) * (on ? 1 : 0.55);
-      const dur = heavy ? 0.035 : 0.012;
+      const peak = (heavy ? 0.5 : snap ? 0.6 : 0.28) * (on ? 1 : 0.75);
+      const dur = heavy ? 0.035 : snap ? 0.022 : 0.012;
       g.gain.setValueAtTime(0.0001, t);
       g.gain.exponentialRampToValueAtTime(peak, t + 0.001);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       src.connect(bp).connect(g).connect(a.destination);
       src.start(t);
       src.stop(t + dur + 0.01);
+      if (snap) {
+        // Golpe corto del mecanismo de disparo.
+        const o = a.createOscillator();
+        const og = a.createGain();
+        o.frequency.setValueAtTime(on ? 420 : 320, t);
+        o.frequency.exponentialRampToValueAtTime(140, t + 0.025);
+        og.gain.setValueAtTime(0.0001, t);
+        og.gain.exponentialRampToValueAtTime(0.3, t + 0.001);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+        o.connect(og).connect(a.destination);
+        o.start(t);
+        o.stop(t + 0.04);
+      }
       if (heavy && on) {
         // Cuerpo del golpe del contactor.
         const o = a.createOscillator();
