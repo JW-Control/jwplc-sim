@@ -7480,7 +7480,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // entradas, PT100, RS-485) y otro de alterna (salidas, pilotos,
     // zumbador), separados para no llevar DC junto a AC.
     const nuevoMazo = (dy) => ({ rows: 0, n: 0, dy, canales: new Map(), tronco: { x1: 1, x2: 0, y1: 9, y2: -9, zs: 0 } });
-    const doorBundles = { ac: nuevoMazo(0), dc: nuevoMazo(-0.03) };
+    const doorBundles = { ac: nuevoMazo(0.011), dc: nuevoMazo(-0.011) };
     // Plano del primer carril: sobre la cara interior de la puerta, apoyado
     // en bases adhesivas.
     const Z_CARA = -0.012;
@@ -7504,9 +7504,14 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // Gabinete mural: el mazo baja a la bisagra por debajo de la última fila
     // de mandos, así todos los cables bajan por el tronco en el mismo sentido
     // (sin cruces ni nudos al doblar hacia la bisagra).
+    // Gabinete mural: el mazo cruza la bisagra a media altura de la puerta
+    // (como en los tableros reales: el lazo trabaja menos al abrir), por el
+    // hueco entre filas de mandos más cercano al centro.
     if (EPL && !bench && doorAt.size) {
       const f = filasPuerta();
-      loomY = Math.max(0.07, f[f.length - 1].bot - 0.07);
+      const huecos = f.slice(1).map((r, i) => (f[i].bot + r.top) / 2);
+      const centro = H / 2;
+      loomY = huecos.length ? huecos.reduce((a, b) => (Math.abs(b - centro) < Math.abs(a - centro) ? b : a)) : centro;
     }
     const DC_END = /\.(24VDC|M0|M1|I\d+_\d+|PT\d+_\d+|RS485_\w+|\+V\d?|-V\d?)$/;
     const esDC = (w) => {
@@ -7514,21 +7519,82 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       if (pid && base(devOfId.get(pid)?.type) === "power-24vdc") return true;
       return [w.from, w.to].some((e) => DC_END.test(e) || base(devOfId.get(split(e)[0])?.type) === "power-24vdc");
     };
-    const doorEnd = (end, hex, dc = false) => {
-      const doorBundle = doorBundles[dc ? "dc" : "ac"];
+    // Dónde está el borne de un mando de la puerta y por qué canal sale.
+    const geoPuerta = (end) => {
       const [id, tid] = split(end);
       const p = doorAt.get(id);
       const t = API?.terminalOf?.(end);
-      const fx = t ? t.fx : 0.5;
+      // Borne sin posición en el símbolo (p. ej. PT100 de una variante del
+      // controlador): repartidos por el canto en el orden de sus bornes, no
+      // todos al mismo punto.
+      const tids = t ? null : tidsOf(id);
+      const fx = t ? t.fx : (Math.max(0, tids.indexOf(tid)) + 0.5) / Math.max(1, tids.length);
       const up = t ? t.side === "t" : true;
       const ks = p.s ?? 1; // mando a escala (gabinete mural)
       const hw = (p.w ?? 0.044 * ks) * (p.w ? 0.8 : 1);
-      // Con ficha de la biblioteca: el borne real, detrás de la puerta.
+      // Con ficha de la biblioteca (o bornes 3D de la variante del
+      // controlador): el borne real, detrás de la puerta.
       const lt = p.terms?.[tid] ?? null;
       const x = lt ? p.cx + lt[0] : p.cx - hw / 2 + fx * hw;
       // Equipo sin ficha con caja (PLC de la puerta): el borne en el canto de
       // la caja, por fuera; si no, el cable salía de adentro y la atravesaba.
       const y = lt ? p.cy + lt[1] : p.cy + (up ? 1 : -1) * (p.h ? (EPL && !bench ? p.h / 2 + 0.002 : p.h / 2 - 0.01) : 0.026 * ks);
+      let fi = 0;
+      let yCh = 0;
+      let arriba = up;
+      if (EPL && !bench) {
+        const filas = filasPuerta();
+        fi = filas.reduce((bi, f, i) => (Math.abs(f.cy - p.cy) < Math.abs(filas[bi].cy - p.cy) ? i : bi), 0);
+        const fila = filas[fi];
+        arriba = lt ? (lt[3] ?? lt[1]) >= 0 : up;
+        yCh = arriba
+          ? fi > 0 ? (filas[fi - 1].bot + fila.top) / 2 : fila.top + 0.022
+          : fi < filas.length - 1 ? (fila.bot + filas[fi + 1].top) / 2 : fila.bot - 0.022;
+      }
+      return { id, tid, p, t, up, ks, hw, lt, x, y, fi, arriba, yCh };
+    };
+    // Gabinete mural: plan de los troncos junto a la bisagra. Cada canal
+    // horizontal tiene su franja; los canales más lejos del mazo van más
+    // cerca de la bisagra, así el que llega después no cruza a los que ya
+    // pasan. Todo cabe entre la bisagra y la primera columna de mandos.
+    const d2 = R * 2 * 1.15;
+    const plan = { ac: new Map(), dc: new Map() };
+    if (EPL && !bench && doorAt.size) {
+      for (const w of spec.wiring ?? []) {
+        if (!w?.from || !w?.to) continue;
+        for (const e of [w.from, w.to]) {
+          const id = split(e)[0];
+          if (!doorAt.has(id) || at.has(id) || at.has(devOfId.get(id)?.mount)) continue;
+          const b = plan[esDC(w) ? "dc" : "ac"];
+          const k = Math.round(geoPuerta(e).yCh * 1000);
+          b.set(k, (b.get(k) ?? 0) + 1);
+        }
+      }
+      const libre = Math.min(...[...doorAt.values()].map((q) => q.cx - (q.w ?? 0.05 * (q.s ?? 1)) / 2)) - 0.006;
+      const X0 = 0.016;
+      const GAPB = 0.005;
+      const orden = (b) => [...b.keys()].sort((a, c) => Math.abs(c / 1000 - loomY) - Math.abs(a / 1000 - loomY));
+      let maxCols = 3;
+      const ancho = (mc) => [...plan.ac.values(), ...plan.dc.values()].reduce((s, n) => s + Math.min(mc, n), 0) * d2 + GAPB;
+      while (maxCols > 1 && X0 + ancho(maxCols) > libre) maxCols--;
+      let x = X0;
+      for (const nombre of ["ac", "dc"]) {
+        const b = plan[nombre];
+        const franjas = new Map();
+        let capas = 0;
+        for (const k of orden(b)) {
+          const cols = Math.min(maxCols, b.get(k));
+          franjas.set(k, { x, cols });
+          capas = Math.max(capas, Math.ceil(b.get(k) / cols));
+          x += cols * d2;
+        }
+        plan[nombre] = { franjas, capas };
+        x += GAPB;
+      }
+    }
+    const doorEnd = (end, hex, dc = false) => {
+      const doorBundle = doorBundles[dc ? "dc" : "ac"];
+      const { id, p, up, ks, lt, x, y, fi, arriba, yCh } = geoPuerta(end);
       const k = EPL && !bench ? doorBundle.n++ : doorWires;
       doorWires++;
       // Cada cable con su propio carril, a más de un diámetro del vecino (si no,
@@ -7550,26 +7616,18 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         // corre por un canal horizontal entre filas de mandos hasta el tronco
         // vertical junto a la bisagra; DC y AC en carriles y troncos aparte.
         const dc = doorBundle === doorBundles.dc;
-        const d = R * 2 * 1.15;
-        const filas = filasPuerta();
+        const d = d2;
         const hh = p.h ?? 0.05 * ks;
-        const fi = filas.reduce((bi, f, i) => (Math.abs(f.cy - p.cy) < Math.abs(filas[bi].cy - p.cy) ? i : bi), 0);
-        const fila = filas[fi];
-        const arriba = lt ? lt[1] >= 0 : up;
-        const yCh = arriba
-          ? fi > 0 ? (filas[fi - 1].bot + fila.top) / 2 : fila.top + 0.022
-          : fi < filas.length - 1 ? (fila.bot + filas[fi + 1].top) / 2 : fila.bot - 0.022;
-        const kc = nth(`canal:${dc ? "dc" : "ac"}:${Math.round(yCh * 1000)}`);
+        const kCh = Math.round(yCh * 1000);
+        const kc = nth(`canal:${dc ? "dc" : "ac"}:${kCh}`);
         const sgL = dc ? -1 : 1; // AC sobre el centro del canal, DC bajo él
         const yL = yCh + sgL * (0.004 + (kc % 3) * d);
         const zL = Z_MAZO - Math.floor(kc / 3) * d;
-        // Tronco: cada canal tiene su franja (el de más arriba, junto a la
-        // bisagra; los de abajo, más afuera), así el que dobla hacia abajo no
-        // cruza a los que ya bajan. DC al lado de AC, sin mezclarse.
-        const nCh = filas.length + 1;
-        const ci = arriba ? fi : fi + 1;
-        const xv = 0.03 + (dc ? nCh * 3 * d + 0.012 : 0) + ci * 3 * d + (kc % 3) * d;
-        const zT = Z_MAZO - Math.floor(kc / 3) * d;
+        // Tronco: la franja del canal (ver plan); varias columnas y, si no
+        // alcanzan, capas hacia adentro.
+        const fr = plan[dc ? "dc" : "ac"].franjas?.get(kCh) ?? { x: 0.03, cols: 3 };
+        const xv = fr.x + (kc % fr.cols) * d;
+        const zT = Z_MAZO - Math.floor(kc / fr.cols) * d;
         const z0 = lt ? lt[2] - 0.004 : -0.05;
         const sy = yL > y ? 1 : -1;
         // Canto del mando por donde sale el cable (por detrás de su cuerpo).
@@ -7578,6 +7636,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const r = 0.01; // radio de cada doblez
         const yLoom = loomY + doorBundle.dy;
         const vy = yLoom > yL ? 1 : -1;
+        // El tramo de DC que dobla hacia la bisagra pasa por encima del tronco de AC.
+        const zG = dc ? Math.min(zT, Z_MAZO - (plan.ac.capas ?? 1) * d - d * 0.4) : zT;
         const pts = [
           ...s.puntos,
           [x, yE + sy * 0.006, (z0 + zL) / 2],
@@ -7588,7 +7648,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           [xv + r * 0.29, yL + vy * r * 0.29, (zL + zT) / 2],
           [xv, yL + vy * r, zT],
           [xv, yLoom - vy * 0.012, zT],
-          [Math.max(0.012, xv - 0.025), yLoom, zT],
+          [Math.max(0.012, xv - 0.012), yLoom, zG],
+          [0.012, yLoom, zG],
         ];
         const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
         hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 64, R * 0.9, 6, false), wm(hex)));
@@ -7823,7 +7884,21 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         // Con la puerta cerrándose, el mazo se recoge hacia adentro.
         const k = Math.max(0, Math.min(1, -hinge.rotation.y / 1.7));
         const comba = 0.03 + 0.05 * k;
-        return [[a.x, a.y, a.z], [a2.x, a2.y, a2.z], [-W / 2 + 0.03 + (1 - k) * 0.03, y0 + loomY + dy - comba, D / 2 - 0.04 - (1 - k) * 0.06 + dz], [-W / 2 + 0.035, y0 + loomY + dy, zf + 0.12], [vdX, y0 + loomY + dy, zf + 0.07]];
+        if (!EPL) return [[a.x, a.y, a.z], [a2.x, a2.y, a2.z], [-W / 2 + 0.03 + (1 - k) * 0.03, y0 + loomY + dy - comba, D / 2 - 0.04 - (1 - k) * 0.06 + dz], [-W / 2 + 0.035, y0 + loomY + dy, zf + 0.12], [vdX, y0 + loomY + dy, zf + 0.07]];
+        // Gabinete mural: lazo en U horizontal, a la misma altura en la puerta
+        // y en la pared lateral (sujeto con un soporte), y de ahí derecho a
+        // la canaleta vertical. Los dos mazos uno sobre otro, sin cruzarse.
+        const yM = y0 + loomY + dy;
+        const b = new THREE.Vector3(-0.006, loomY + dy, Z_MAZO + dz - 0.012).applyMatrix4(hinge.matrix);
+        const zp = Math.max(zf + 0.09, D / 2 - 0.1);
+        return [
+          [a.x, a.y, a.z],
+          [b.x, b.y, b.z],
+          [-W / 2 + 0.022 + (1 - k) * 0.02, yM - 0.012 - 0.02 * k, (b.z + zp) / 2 + 0.01],
+          [-W / 2 + 0.03, yM, zp],
+          [-W / 2 + 0.03 + Math.max(0.01, (vdX + W / 2 - 0.03) * 0.5), yM, zf + 0.075],
+          [vdX, yM, zf + 0.06],
+        ];
       };
       const spiral = (() => {
         const c = document.createElement("canvas");
@@ -7850,7 +7925,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const looms = (conMazo.length ? conMazo : [doorBundles.ac]).map((b, i) => {
         const radio = EPL ? 0.0085 : 0.011;
         const dz = EPL ? -0.004 : -0.053;
-        const curva = () => new THREE.CatmullRomCurve3(loomPts(EPL ? b.dy : 0, dz).map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
+        const curva = () => new THREE.CatmullRomCurve3(loomPts(EPL ? b.dy : 0, dz).map((p) => new THREE.Vector3(...p)), false, EPL ? "centripetal" : "catmullrom", 0.3);
         const m = new THREE.Mesh(new THREE.TubeGeometry(curva(), 32, radio, 8), spiralM);
         g.add(m);
         return { m, curva, radio, i };
