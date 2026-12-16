@@ -473,6 +473,76 @@ export function iecModel(scene, opts = {}) {
     ls.id = `h${ls.n}`;
     sheets.push(ls);
   }
+  // Diagrama de bornes (como el de EPLAN): una tabla por regleta con cada
+  // borne, sus dos tornillos, a dónde va cada cable, el puente, el potencial
+  // y dónde está en los planos.
+  const regletas = devs.filter((d) => /feedthrough$/.test(d.def.type) && FT_NUMS.some((k) => scene.wired.has(`${d.id}.${k}A`) || scene.wired.has(`${d.id}.${k}B`)));
+  if (regletas.length) {
+    /** Nombre del potencial de un nodo (riel o barra de las hojas). */
+    const pot = new Map();
+    for (const sh of sheets) {
+      for (const r of [sh.rails?.top, sh.rails?.bot].filter(Boolean)) if (r.rep && !pot.has(net(r.rep))) pot.set(net(r.rep), r.label);
+      for (const b of sh.bus ?? []) if (b.rep && !pot.has(net(b.rep))) pot.set(net(b.rep), b.label);
+    }
+    /** Dónde aparece el borne en los planos: se llena con la rejilla (ver toPaper). */
+    const donde = (x, n) => ({ dondeBorne: [x, String(n)] });
+    const cables = spec.wiring ?? [];
+    const rows = [];
+    for (const d of regletas.sort((a, b) => natural(a.id, b.id))) {
+      const p = spec.devices?.find((x) => x.id === d.id)?.params ?? {};
+      const grupos = ftGroupsOf(p.puente);
+      const filas = [];
+      for (const k of FT_NUMS) {
+        const g = grupos.find((q) => q.includes(k));
+        const ladoDe = (lado) =>
+          cables
+            .filter((w) => w.from === `${d.id}.${k}${lado}` || w.to === `${d.id}.${k}${lado}`)
+            .map((w) => ({ a: (w.from === `${d.id}.${k}${lado}` ? w.to : w.from).replace(".", ":"), color: w.color ?? "", sec: w.seccion ? `${String(w.seccion).replace(".", ",")}` : "" }));
+        const A = ladoDe("A");
+        const B = ladoDe("B");
+        if (!A.length && !B.length) continue;
+        const n = Math.max(A.length, B.length, 1);
+        for (let i = 0; i < n; i++) {
+          const a = A[i];
+          const b = B[i];
+          filas.push({
+            cells: [
+              i ? "" : String(k),
+              a ? a.a : "",
+              a ? [a.color, a.sec && `${a.sec} mm²`].filter(Boolean).join(" ") : "",
+              i ? "" : g ? `● ${g.join("-")}` : "",
+              b ? b.a : "",
+              b ? [b.color, b.sec && `${b.sec} mm²`].filter(Boolean).join(" ") : "",
+              i ? "" : pot.get(net(`${d.id}.${k}A`)) ?? "",
+              i ? "" : donde(d.id, k),
+            ],
+            free: false,
+            at: "",
+          });
+        }
+      }
+      rows.push({ id: d.id, puente: p.puente ?? "sin puente", color: p.color ?? "gris", filas });
+    }
+    const head = ["Borne", "Tornillo A (arriba) → a", "Cable", "Puente", "Tornillo B (abajo) → a", "Cable", "Potencial", "En planos"];
+    const cw = [44, 170, 110, 80, 170, 110, 70, 230];
+    let sh = null;
+    let y = 0;
+    for (const r of rows) {
+      const alto = 20 + 15 * (r.filas.length + 1) + 18;
+      if (!sh || y + alto > 66 + 15 * BOM_ROWS) {
+        sh = listSheet("Diagrama de bornes");
+        sh.tables = [];
+        sh.n = sheets.length + 1;
+        sh.id = `h${sh.n}`;
+        sheets.push(sh);
+        y = 66;
+      }
+      sh.tables.push({ title: `${desig(r.id)} · bornes de paso ${r.color} · puente ${r.puente}`, x: BOM_X, y, cw, head, rows: r.filas, rowH: 15 });
+      y += alto;
+    }
+    const partes = sheets.filter((x) => x.title === "Diagrama de bornes");
+    if (partes.length > 1) partes.forEach((x, i) => (x.title = `Diagrama de bornes (${i + 1}/${partes.length})`));
+  }
   // Distribución del tablero (del armado 3D) y lista de materiales con precios.
   if (opts.layout?.plate?.length) {
     const ds = layoutSheet(opts.layout);
@@ -507,6 +577,21 @@ export function iecModel(scene, opts = {}) {
   toPaper(sheets);
   /** Referencia «hoja-FilaColumna» de un punto (como 4-C3), sobre la rejilla. */
   const at = (s, x, y) => `${s.n}-${String.fromCharCode(64 + gridRow(s, y))}${gridCol(s, x)}`;
+  // Diagrama de bornes: dónde aparece cada borne en los planos («3-C2»).
+  for (const sh of sheets) {
+    for (const t of sh.tables ?? []) {
+      for (const r of t.rows) {
+        r.cells = r.cells.map((c) => {
+          if (!c?.dondeBorne) return c;
+          const [x, n] = c.dondeBorne;
+          return sheets
+            .flatMap((q) => q.elems.filter((e) => e.dev === x && String(e.cid) === n).map((e) => at(q, e.x, e.y)))
+            .filter((v, i, a) => a.indexOf(v) === i)
+            .join(", ") || "—";
+        });
+      }
+    }
+  }
   /** @type {Map<string, { cid: string, nc: boolean, at: string, pt: string }[]>} */
   const contactsOf = new Map();
   /** @type {Map<string, { at: string, pt: string }>} */
@@ -815,6 +900,8 @@ const IO_CW = [52, 64, 190, 130, 110, 52];
 const SRC_CW = [260, 120];
 const STRIP_CW = [70, 110, 200, 90];
 const FT_NUMS = [1, 2, 3, 4];
+/** Grupos del puente de una bornera de paso («1-2 y 3-4» → [[1,2],[3,4]]). */
+const ftGroupsOf = (b) => (b && b !== "sin puente" ? String(b).split(" y ").map((g) => g.split("-").map(Number)) : []);
 
 const BOM_CW = [26, 38, 32, 318, 168, 104, 64, 72, 150];
 const BOM_X = 56;
