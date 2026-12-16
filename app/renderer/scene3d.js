@@ -2364,10 +2364,11 @@ function curvaTaller(pts, r = 0.006) {
   return c;
 }
 /** Tubo a lo largo de una curva de taller, con un anillo cada 2 mm (los dobleces salen lisos). */
-function tuboTaller(c, radio) {
-  return new THREE.TubeGeometry(c, Math.max(8, Math.ceil(c.getLength() / 0.002)), radio, 6, false);
+function tuboTaller(c, radio, lados = 6) {
+  return new THREE.TubeGeometry(c, Math.max(8, Math.ceil(c.getLength() / 0.002)), radio, lados, false);
 }
-const HI_CABLE = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false });
+// Opaco: con transparencia, donde dos tramos se pisan se veía un corte más oscuro.
+const HI_CABLE = new THREE.MeshBasicMaterial({ color: 0xff2d2d, depthTest: false, depthWrite: false });
 const HI_MAZO = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false });
 function seguirCable(i) {
   V.cableSel = i ?? null;
@@ -2399,15 +2400,22 @@ function seguirCable(i) {
     return m;
   };
   const RH = 0.0022;
-  for (const t of r.tubos) add(tuboTaller(t.c, RH), t.padre);
+  // Cada tramo con sus puntas cerradas (una bolita del mismo grosor): sin
+  // bocas huecas ni cortes en los empalmes con el camino por la canaleta.
+  const bola = (v, padre, rr) => add(new THREE.SphereGeometry(rr, 10, 8), padre).position.copy(v);
+  for (const t of r.tubos) {
+    add(tuboTaller(t.c, RH, 8), t.padre);
+    bola(t.c.getPoint(0), t.padre, RH);
+    bola(t.c.getPoint(1), t.padre, RH);
+  }
   // Por las canaletas: tramos rectos con sus esquinas.
   const ruta = r.ruta ?? [];
   for (let k = 1; k < ruta.length; k++) {
     const a = new THREE.Vector3(...ruta[k - 1]);
     const b = new THREE.Vector3(...ruta[k]);
-    add(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, RH * 1.2, 6, false), g);
+    add(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, RH, 8, false), g);
   }
-  for (const q of ruta.slice(1, -1)) add(new THREE.SphereGeometry(RH * 1.2, 8, 6), g).position.set(...q);
+  for (const q of ruta) add(new THREE.SphereGeometry(RH, 10, 8), g).position.set(...q);
   const l = r.mazo && g.userData.mazos?.[r.mazo];
   if (l) {
     l.hi = new THREE.Mesh(new THREE.TubeGeometry(l.curva(), 32, l.radio * 1.15, 8), HI_MAZO);
