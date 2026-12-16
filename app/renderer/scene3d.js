@@ -7563,14 +7563,14 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // entradas, PT100, RS-485) y otro de alterna (salidas, pilotos,
     // zumbador), separados para no llevar DC junto a AC.
     const nuevoMazo = (dy) => ({ rows: 0, n: 0, boca: 0, dy, canales: new Map(), tronco: { x1: 1, x2: 0, y1: 9, y2: -9, zs: 0 } });
-    const doorBundles = { ac: nuevoMazo(0.0125), dc: nuevoMazo(-0.0125) };
+    const doorBundles = { ac: nuevoMazo(-0.0125), dc: nuevoMazo(0.0125) };
     // Plano del primer carril: sobre la cara interior de la puerta, apoyado
     // en bases adhesivas.
     const Z_CARA = -0.012;
     const Z_MAZO = Z_CARA - R - 0.0035;
     // Espiral del mazo (gabinete mural): boca junto a la bisagra, eje y radio.
     // Distancia mínima del mazo al doblez de la puerta (canto, burlete).
-    const MARGEN_DOBLEZ = 0.035;
+    const MARGEN_DOBLEZ = 0.042;
     const BOCA = 0.026;
     const RADIO_ESP = 0.0095;
     const Z_ESP = Z_MAZO - 0.006;
@@ -7636,9 +7636,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         fi = filas.reduce((bi, f, i) => (Math.abs(f.cy - p.cy) < Math.abs(filas[bi].cy - p.cy) ? i : bi), 0);
         const fila = filas[fi];
         arriba = lt ? (typeof lt[3] === "boolean" ? lt[3] : lt[1] >= 0) : up;
-        // Regleta lateral: el cable va hacia el lado del espiral (el camino
-        // más corto), no siempre hacia arriba.
-        if (lt?.[4] && lt[4][0] !== 0) arriba = p.cy + lt[1] < loomY;
+        // Regleta lateral (PT100 del controlador): sube al canal de arriba y va
+        // con el resto de la continua (24 V, entradas), como en un tablero real.
+        if (lt?.[4] && lt[4][0] !== 0) arriba = true;
         yCh = arriba
           ? fi > 0 ? (filas[fi - 1].bot + fila.top) / 2 : fila.top + 0.022
           : fi < filas.length - 1 ? (fila.bot + filas[fi + 1].top) / 2 : fila.bot - 0.022;
@@ -7672,7 +7672,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const ancho = (mc) => [...plan.ac.values(), ...plan.dc.values()].reduce((s, n) => s + Math.min(mc, n), 0) * d2 + GAPB;
       while (maxCols > 1 && X0 + ancho(maxCols) > libre) maxCols--;
       let x = X0;
-      for (const nombre of ["ac", "dc"]) {
+      // DC junto a la bisagra (su espiral va arriba), AC por fuera (abajo):
+      // así los que bajan a cada espiral no se cruzan en la boca.
+      for (const nombre of ["dc", "ac"]) {
         const b = plan[nombre];
         const franjas = new Map();
         let capas = 0;
@@ -7756,8 +7758,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const ang = (enAnillo / (anillo === 1 ? 6 : 12)) * Math.PI * 2 + anillo * 0.3;
         const oy = Math.min(ra, RADIO_ESP - R * 1.1) * Math.cos(ang);
         const oz = Math.min(ra, RADIO_ESP - R * 1.1) * Math.sin(ang);
-        // El tramo de DC que dobla hacia la bisagra pasa por encima del tronco de AC.
-        const zG = dc ? Math.min(zT, Z_MAZO - (plan.ac.capas ?? 1) * d - d * 0.4) : zT;
+        // El tramo de AC (tronco de afuera) que dobla hacia la bisagra pasa por
+        // encima del tronco de DC.
+        const zG = !dc ? Math.min(zT, Z_MAZO - (plan.dc.capas ?? 1) * d - d * 0.4) : zT;
         const pts = [
           ...s.puntos,
           [x, yE + sy * 0.006, (z0 + zL) / 2],
