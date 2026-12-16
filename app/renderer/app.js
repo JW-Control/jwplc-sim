@@ -565,6 +565,12 @@ async function placeBoard() {
   // Una tarjeta externa sin zócalo (#sd en su dibujo) no tiene microSD. Las
   // entradas, el buzzer y «Ampliar pantalla» (TFT o DWIN) siguen.
   $("sd-slot").style.display = !externa || svg.querySelector("#plcart-sd") ? "" : "none";
+  // PWR, RUN y ERR son los LED del frente del JWPLC Basic; la tarjeta de una
+  // placa externa (p. ej. la JWPLC Laundry) no los tiene. BUZ sigue.
+  for (const id of ["led-pwr", "led-run", "led-err"]) {
+    const show = !externa || svg.querySelector(`#plcart-${id}`);
+    for (const el of [$(id), $(id).nextElementSibling]) el.style.display = show ? "" : "none";
+  }
   if (tft) {
     // data-recorte="x y w h": solo esa parte del canvas de 320×170 cae en el
     // recuadro (el canvas se agranda y se recorta con clip-path).
