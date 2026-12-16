@@ -2431,7 +2431,8 @@ function seguirCable(i) {
     const fin = ruta.length ? [ruta[0], ruta.at(-1)].sort((a, b) => pe.distanceTo(new THREE.Vector3(...a)) - pe.distanceTo(new THREE.Vector3(...b)))[0] : null;
     l.hilo = () => {
       const pts = l.curva().getPoints(60);
-      if (fin) pts.push(new THREE.Vector3(...fin));
+      // Sale del espiral derecho hacia la placa y entra a la canaleta.
+      if (fin) pts.push(new THREE.Vector3(pe.x, pe.y, fin[2]), new THREE.Vector3(...fin));
       return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, "centripetal"), 120, RH, 8, false);
     };
     l.hc = new THREE.Mesh(l.hilo(), HI_CABLE);
@@ -8022,6 +8023,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const ang = (enAnillo / (anillo === 1 ? 6 : 12)) * Math.PI * 2 + anillo * 0.3;
         const oy = Math.min(ra, RADIO_ESP - R * 1.1) * Math.cos(ang);
         const oz = Math.min(ra, RADIO_ESP - R * 1.1) * Math.sin(ang);
+        // Para dibujar su salida del espiral a la canaleta del tablero.
+        (doorBundle.salen ??= []).push({ hex, oy, oz });
         // El tramo de AC (tronco de afuera) que dobla hacia la bisagra pasa por
         // encima del tronco de DC.
         const zG = !dc ? Math.min(zT, Z_MAZO - (plan.dc.capas ?? 1) * d - d * 0.4) : zT;
@@ -8448,6 +8451,17 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const curva = () => new THREE.CatmullRomCurve3(loomPts(EPL ? b.dy : 0, dz).map((p) => new THREE.Vector3(...p)), false, EPL ? "centripetal" : "catmullrom", 0.3);
         const m = new THREE.Mesh(new THREE.TubeGeometry(curva(), 32, radio, 8), spiralM);
         g.add(m);
+        // Cada cable sale del espiral por su punta en el tablero y entra
+        // derecho a la canaleta vertical (no queda cortado en el aire).
+        if (EPL && b.salen?.length) {
+          const fin = loomPts(b.dy, dz).at(-1);
+          for (const q of b.salen) {
+            const x = fin[0] + q.oz;
+            const y = fin[1] + q.oy;
+            const c = curvaTaller([[x, y, fin[2] + 0.012], [x, y, fin[2]], [x, y, zIn - 0.004]], 0.004);
+            g.add(new THREE.Mesh(tuboTaller(c, R * 0.9), wm(q.hex)));
+          }
+        }
         return { m, curva, radio, i, key: b === doorBundles.dc ? "dc" : "ac" };
       });
       loomsAll.push(...looms.map((l) => l.m));
