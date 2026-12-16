@@ -1900,14 +1900,25 @@ function setupPicking(canvas) {
     p.needsUpdate = true;
     return g;
   };
+  const cajaHi = (src) => {
+    src.computeBoundingBox();
+    const bb = src.boundingBox;
+    if (!bb || bb.isEmpty()) return null;
+    const sz = bb.getSize(new THREE.Vector3()).addScalar(0.002);
+    const c = bb.getCenter(new THREE.Vector3());
+    return new THREE.BoxGeometry(sz.x, sz.y, sz.z).translate(c.x, c.y, c.z);
+  };
   const ensureHi = (mesh) => {
     if (!mesh?.geometry) return null;
     if (!mesh.userData.__hi) {
-      const shell = new THREE.Mesh(makeOutlineGeo(mesh.geometry), hiMats.active.shell);
+      // Modelos de la biblioteca (mallas con mucho detalle): caja de la pieza,
+      // no la malla inflada (que se ve corrida e hinchada).
+      const caja = mesh.userData.hiCaja ? cajaHi(mesh.geometry) : null;
+      const shell = new THREE.Mesh(caja ?? makeOutlineGeo(mesh.geometry), hiMats.active.shell);
       shell.userData.__isHi = true;
       shell.raycast = () => {};
       shell.renderOrder = 18;
-      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 24), hiMats.active.edge);
+      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(caja ?? mesh.geometry, 24), hiMats.active.edge);
       lines.userData.__isHi = true;
       lines.scale.setScalar(1.006);
       lines.raycast = () => {};
@@ -4682,7 +4693,10 @@ function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
   // Partes móviles con nombre (pulsadores, armadura del contactor…), según la ficha.
   const nodos = {};
   inner.traverse((o) => {
-    if (o.isMesh) meshes.push(o);
+    if (o.isMesh) {
+      meshes.push(o);
+      o.userData.hiCaja = true; // resaltado con la caja de la pieza
+    }
     if (o.userData?.jwsim?.rol === "maneta") man = o;
     const rol = o.userData?.jwsim?.rol;
     if (rol && rol !== "borne" && o.name) nodos[o.name] = o;
@@ -5899,6 +5913,23 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const m = libModel(d, ficha, tidsOf(d.id), { testigo: t !== "breaker" && t !== "power-230vac", rotulo });
     if (!m) return null;
     libUsed.push({ id: d.id, pieza: ficha.id, pendientes: m.pendientes });
+    // Contacto auxiliar lateral del guardamotor (13-14, 21-22) si se cablea:
+    // la pieza de la biblioteca montada a su lado, como en el tablero real.
+    const auxTids = t === "motor-protector" ? tidsOf(d.id).filter((k) => /^(13|14|21|22)$/.test(k)) : [];
+    const auxF = auxTids.length ? LIB.piezas.find((f) => f.montaje?.tipo === "lateral" && f.montaje?.anfitrion === ficha.id && f.modelo?.glb) : null;
+    const am = auxF ? libModel(d, auxF, auxTids) : null;
+    if (am) {
+      const aw = am.w;
+      const izq = auxF.montaje.lado !== "derecho";
+      for (const ch of m.group.children) ch.position.x += izq ? aw / 2 : -aw / 2;
+      for (const tm of Object.values(m.terms)) tm[0] += izq ? aw / 2 : -aw / 2;
+      am.group.position.x = izq ? -m.w / 2 : m.w / 2;
+      m.group.add(am.group);
+      for (const [k, tm] of Object.entries(am.terms)) m.terms[k] = [tm[0] + am.group.position.x, ...tm.slice(1)];
+      m.w += aw;
+      m.aux = auxF.id;
+      libUsed.push({ id: `${d.id}+aux`, pieza: auxF.id, pendientes: am.pendientes, de: d.id });
+    }
     if (corte) {
       // Palanca arriba = cerrado; testigo como la ventanita IEC (rojo = cerrado, verde = abierto).
       let state = null;
@@ -6373,6 +6404,29 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       a.y = PLATE.bottom + Number(xy[1]) + a.m.h / 2;
       a.m.group.position.set(a.cx, a.y, zf);
     }
+    // Gabinete mural: si en una fila dos equipos se pisan (p. ej. el guardamotor
+    // ahora lleva su contacto auxiliar al lado), se corren a la derecha lo justo,
+    // en el mismo orden. El layout guardado no cambia.
+    if (COMPACT0) {
+      const conLay = [...at.values()].filter((a) => Array.isArray(LAY[[...at].find(([, b]) => b === a)?.[0]])).sort((p, q) => p.cx - p.m.w / 2 - (q.cx - q.m.w / 2));
+      const corridos = [];
+      for (let i = 0; i < conLay.length; i++) {
+        const a = conLay[i];
+        for (let j = 0; j < i; j++) {
+          const b = conLay[j];
+          if (Math.abs(b.y - a.y) >= 0.05) continue;
+          const solape = b.cx + b.m.w / 2 + 0.0005 - (a.cx - a.m.w / 2);
+          if (solape > 0) {
+            a.cx += solape;
+            a.m.group.position.x = a.cx;
+            corridos.push(a);
+          }
+        }
+      }
+      const fuera = corridos.filter((a) => a.cx + a.m.w / 2 > PLATE.left + PLATE.w);
+      if (corridos.length) g.userData.corridos = corridos.length;
+      if (fuera.length) g.userData.overflow = [...(g.userData.overflow ?? []), `${fuera.length} equipo(s) no entran en su fila: reordene el tablero`];
+    }
     // Filas: equipos con el centro a menos de 5 cm; un riel DIN por fila,
     // canaletas arriba, entre filas (si hay lugar) y abajo.
     // Gabinete mural: la bornera de salida puede ir en su propio riel
@@ -6404,7 +6458,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // Abajo queda la bornera de salida (hasta yTb + 4 cm): la canaleta de abajo va sobre ella.
     // En el gabinete mural la bornera va en el último riel y la canaleta queda al pie.
     const tbTop = COMPACT ? PLATE.bottom : yTb + 0.04;
-    if (COMPACT && loBot - tbTop < need) g.userData.overflow = [...(g.userData.overflow ?? []), `sin lugar para la canaleta de abajo (${Math.round((loBot - tbTop) * 1000)} mm de ${Math.round(DS * 1000 + 10)})`];
+    // Si la fila de abajo es solo la bornera de salida, sus cables de campo
+    // bajan derecho al prensaestopa: no hace falta canaleta debajo.
+    const soloX0Abajo = COMPACT && rows.length > 1 && rows[rows.length - 1].items.every((a) => a.strip);
+    if (COMPACT && !soloX0Abajo && loBot - tbTop < need) g.userData.overflow = [...(g.userData.overflow ?? []), `sin lugar para la canaleta de abajo (${Math.round((loBot - tbTop) * 1000)} mm de ${Math.round(DS * 1000 + 10)})`];
     if (loBot - tbTop >= need) ducts.push(COMPACT ? PLATE.bottom + DS / 2 + 0.005 : Math.max(tbTop + 0.035, loBot - 0.05));
     if (COMPACT && ducts.length) {
       vdBox.y1 = Math.min(...ducts);

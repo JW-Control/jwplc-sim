@@ -246,11 +246,12 @@ try {
   await t(() => window.Jwsim3D.walk.enfocar(true, 4));
   await sleep(150);
   const zMid = await t(() => window.Jwsim3D.walk.state().zoom);
-  await sleep(1200);
+  // La transición va por cuadros: con pocos FPS (xvfb) tarda más.
+  await until(() => t(() => Math.abs(window.Jwsim3D.walk.state().zoom - 4) < 0.02), 4000);
   const zIn = await t(() => window.Jwsim3D.walk.state());
   await win.locator("#view3d-canvas").screenshot({ path: join(OUT, "enfocar.png") });
   await t(() => window.Jwsim3D.walk.enfocar(false));
-  await sleep(1200);
+  await until(() => t((f) => Math.abs(window.Jwsim3D.walk.state().fov - f) < 0.05, z0.fov), 4000);
   const zOut = await t(() => window.Jwsim3D.walk.state());
   await t(() => window.Jwsim3D.walk.stop());
   criteria.ENFOCAR = { pass: zMid > 1.05 && zMid < 3.95 && Math.abs(zIn.zoom - 4) < 0.02 && zIn.fov < z0.fov / 3 && Math.abs(zOut.fov - z0.fov) < 0.05, detail: `fov ${z0.fov.toFixed(1)}° → ${zIn.fov.toFixed(1)}° (×${zIn.zoom.toFixed(2)}, a mitad ×${zMid.toFixed(2)}) → ${zOut.fov.toFixed(1)}°` };
