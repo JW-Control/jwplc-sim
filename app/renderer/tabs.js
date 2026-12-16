@@ -121,8 +121,18 @@
     const dst = $("mini-tft").getContext("2d");
     const leds = [...document.querySelectorAll("#mini-plc [data-led]")];
     const step = () => {
-      const src = $("tft");
-      if (src) dst.drawImage(src, 0, 0, 320, 170);
+      // Con la pantalla DWIN en la tarjeta (placa externa), esa; si no, la TFT.
+      const dw = $("plc-dwin");
+      if (dw && !dw.hidden && dw.width) {
+        const k = Math.min(320 / dw.width, 170 / dw.height);
+        const w = dw.width * k, h = dw.height * k;
+        dst.fillStyle = "#06080a";
+        dst.fillRect(0, 0, 320, 170);
+        dst.drawImage(dw, (320 - w) / 2, (170 - h) / 2, w, h);
+      } else {
+        const src = $("tft");
+        if (src) dst.drawImage(src, 0, 0, 320, 170);
+      }
       for (const i of leds) i.classList.toggle("on", !!$(i.dataset.led)?.classList.contains("on"));
       miniRaf = requestAnimationFrame(step);
     };

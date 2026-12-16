@@ -2559,7 +2559,7 @@ function rebuild(spec) {
     const kit = window.JwsimLab?.kitOf?.(spec) ?? null;
     const bench = kit ? true : spec.plant3d?.banco ?? (!plant.length && spec.devices.every((d) => BENCH_OK.test(d.type)));
     // Placa externa con máquina propia: la máquina, de pie en el piso, en vez del tablero.
-    const maq = BOARD.ready && BOARD.maquina && !kit ? maquinaExterna(spec.devices.find((d) => d.type === "jwsim/jwplc-basic")?.id ?? "plc") : null;
+    const maq = BOARD.ready && BOARD.maquina && !kit ? maquinaExterna(spec.devices.find((d) => d.type === "jwsim/jwplc-basic")?.id ?? "plc", spec) : null;
     const panel = maq ?? buildPanel(spec, { bench, kit });
     panel.bench = maq ? false : bench;
     panel.group.position.set(panel.W / 2, 0, 0);
@@ -4603,6 +4603,8 @@ function loadMaquina(svg, vw, vh) {
   const t = svg.querySelector("#tft");
   const rc = (t?.getAttribute("data-recorte") ?? "").split(/[\s,]+/).map(Number);
   const [vx, vy] = svg.getAttribute("viewBox").split(/\s+/).map(Number);
+  // Pantalla táctil DWIN en el frente (opcional): <rect id="dwin" data-dwin="HMI1">.
+  const dw = svg.querySelector("#dwin");
   const keys = [...svg.querySelectorAll(".tecla")].map((k) => {
     const r = k.querySelector("rect");
     return { sig: k.dataset.btn, x: Number(r.getAttribute("x")) - vx, y: Number(r.getAttribute("y")) - vy, w: Number(r.getAttribute("width")), h: Number(r.getAttribute("height")) };
@@ -4617,6 +4619,7 @@ function loadMaquina(svg, vw, vh) {
     maquina: { w: w > 0 ? w : 0.6, h: h > 0 ? h : 0.85, d: d > 0 ? d : 0.6 },
     svg, vw, vh, keys, canvas: c,
     tft: t ? { x: Number(t.getAttribute("x")) - vx, y: Number(t.getAttribute("y")) - vy, w: Number(t.getAttribute("width")), h: Number(t.getAttribute("height")) } : null,
+    dwin: dw ? { id: dw.getAttribute("data-dwin") || "", x: Number(dw.getAttribute("x")) - vx, y: Number(dw.getAttribute("y")) - vy, w: Number(dw.getAttribute("width")), h: Number(dw.getAttribute("height")) } : null,
     recorte: rc.length === 4 && rc.every(Number.isFinite) ? rc : [0, 0, 320, 170],
     tex: null, pintando: false, otra: false,
   });
@@ -4676,7 +4679,7 @@ window.jwsim?.onSceneBoardChanged?.(() => {
   }
 });
 /** La máquina de una placa externa: cuerpo, frente pintado, pantalla en vivo y teclas. */
-function maquinaExterna(id) {
+function maquinaExterna(id, spec) {
   const B = BOARD;
   const M = B.maquina;
   const g = new THREE.Group();
@@ -4714,8 +4717,45 @@ function maquinaExterna(id) {
     g.add(m);
     return { mesh: m, id: k.sig, key: k.sig };
   });
-  const mods = [{ id, live: [], update: () => tex && window.JwsimScene?.running?.() && (tex.needsUpdate = true) }];
-  return { group: g, W: M.w, D: M.d, H, legH: 0, bottom: 0, bench: false, maquina: true, vfds: [], plcs: [], contactors: [], mods, lamps: [], fuses: [], hits, controls: [], diagTerms: [], folio: [], labJacks: [], cords: [] };
+  // Pantalla táctil DWIN de la escena en el hueco #dwin del frente (la del
+  // data-dwin o la primera): se pinta y se toca como la de la puerta del tablero.
+  const dwins = [];
+  const D = B.dwin;
+  const dd = D ? (spec?.devices ?? []).find((d) => d.type === "jwsim/dwin-hmi" && (!D.id || d.id === D.id)) : null;
+  if (D && dd && D.w > 0 && D.h > 0) {
+    const file = String(dd.params?.paquete ?? "");
+    const px = window.JwDwinScreen?.size(file) ?? { width: 800, height: 480 };
+    const c = document.createElement("canvas");
+    c.width = px.width;
+    c.height = px.height;
+    const dtex = new THREE.CanvasTexture(c);
+    dtex.colorSpace = THREE.SRGBColorSpace;
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(D.w * S, D.h * S), new THREE.MeshBasicMaterial({ map: dtex, toneMapped: false }));
+    screen.position.set(X(D.x + D.w / 2), Y(D.y + D.h / 2), zF + 0.001);
+    g.add(screen);
+    hits.push({ mesh: screen, id: dd.id, dwin: { file, w: px.width, h: px.height } });
+    let last = null;
+    dwins.push({
+      id: dd.id,
+      screen,
+      update(o) {
+        const view = o.encendida && Array.isArray(o.pantalla) ? o.pantalla[0] : "";
+        const key = `${view}|${window.JwDwinScreen ? 1 : 0}`;
+        if (key === last) return;
+        const painted = view ? window.JwDwinScreen?.paintInto(c, file, view) : false;
+        if (!painted) {
+          const x = c.getContext("2d");
+          x.setTransform(1, 0, 0, 1, 0, 0);
+          x.fillStyle = "#06080a";
+          x.fillRect(0, 0, c.width, c.height);
+        }
+        last = painted || !view ? key : null;
+        dtex.needsUpdate = true;
+      },
+    });
+  }
+  const mods = [{ id, live: dwins.map((d) => d.screen), update: () => tex && window.JwsimScene?.running?.() && (tex.needsUpdate = true) }];
+  return { group: g, W: M.w, D: M.d, H, legH: 0, bottom: 0, bench: false, maquina: true, vfds: [], plcs: [], contactors: [], mods, lamps: [], fuses: [], hits, controls: [], diagTerms: [], folio: [], labJacks: [], cords: [], dwins };
 }
 /** Recorte [y1, y2] (px del dibujo) de la textura del frente, en un plano. */
 function boardSlice(S, y1, y2, z) {

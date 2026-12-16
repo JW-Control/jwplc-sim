@@ -652,8 +652,10 @@
         const sx = 20;
         const sy = top + Math.round((h - top - 34 - sh) / 2);
         const url = o.encendida && view ? S?.image(file, view) : null;
+        // Un paquete que no carga deja la pantalla apagada aunque haya 24 V:
+        // se muestra el problema y no «SIN ALIMENTACIÓN».
         const msg = !o.encendida
-          ? (window.JwsimScene?.running?.() ? "SIN ALIMENTACIÓN" : `DWIN ${esc(p.pulgadas ?? "7")} pulg.`)
+          ? (window.JwsimScene?.running?.() ? (o.problema ? "PAQUETE NO ENCONTRADO" : "SIN ALIMENTACIÓN") : `DWIN ${esc(p.pulgadas ?? "7")} pulg.`)
           : o.problema ?? S?.status(file) ?? "";
         const name = file.split(/[\\/]/).pop();
         return (

@@ -419,6 +419,77 @@ function buildBoard() {
   placeBoard().catch((e) => consoleWrite(`[placa] ${e.message}\n`, "sys"));
 }
 
+// Pantalla DWIN de la escena dibujada en la tarjeta de una placa externa: se
+// repinta con cada vista nueva de la pieza y se toca ahí mismo.
+const boardDwin = (() => {
+  let cv = null;
+  let want = null; // null = sin hueco; "" = la primera DWIN; "HMI1" = esa
+  let last = "";
+  let timer = null;
+  const dev = () => {
+    const spec = window.JwsimScene?.specForView?.();
+    return (spec?.devices ?? []).find((d) => d.type === "jwsim/dwin-hmi" && (!want || d.id === want)) ?? null;
+  };
+  const view = (d) => {
+    const o = window.JwsimScene?.stateOf?.(d.id)?.outputs ?? {};
+    return o.encendida && Array.isArray(o.pantalla) ? o.pantalla[0] : "";
+  };
+  const paint = () => {
+    if (!cv || cv.hidden || !cv.isConnected) return;
+    const d = dev();
+    const file = String(d?.params?.paquete ?? "");
+    const v = d ? view(d) : "";
+    const px = window.JwDwinScreen?.size(file) ?? { width: 800, height: 480 };
+    const key = `${file}|${v}|${px.width}`;
+    if (key === last) return;
+    if (cv.width !== px.width || cv.height !== px.height) Object.assign(cv, { width: px.width, height: px.height });
+    const ok = v ? window.JwDwinScreen?.paintInto(cv, file, v) : false;
+    if (!ok) {
+      const x = cv.getContext("2d");
+      x.setTransform(1, 0, 0, 1, 0, 0);
+      x.fillStyle = "#06080a";
+      x.fillRect(0, 0, cv.width, cv.height);
+    }
+    // Mientras carga el paquete se reintenta.
+    last = ok || !v ? key : "";
+  };
+  const canvas = () => {
+    if (cv) return cv;
+    cv = document.createElement("canvas");
+    cv.id = "plc-dwin";
+    cv.className = "screen";
+    cv.title = "Pantalla táctil DWIN (clic = toque)";
+    cv.style.position = "absolute";
+    cv.style.cursor = "pointer";
+    cv.addEventListener("pointerdown", (e) => {
+      const d = dev();
+      if (!d || !window.JwsimScene?.running?.()) return;
+      const r = cv.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width) * cv.width;
+      const y = ((e.clientY - r.top) / r.height) * cv.height;
+      window.JwDwinScreen?.touch(String(d.params?.paquete ?? ""), view(d), x, y, (val) => window.JwsimScene.act(d.id, "toque", val));
+    });
+    $("plc-stage").appendChild(cv);
+    return cv;
+  };
+  return {
+    canvas,
+    show(id) {
+      want = id;
+      last = "";
+      if (id === null) {
+        if (cv) cv.hidden = true;
+        clearInterval(timer);
+        timer = null;
+        return;
+      }
+      canvas().hidden = false;
+      timer ??= setInterval(paint, 100);
+      paint();
+    },
+  };
+})();
+
 // Lo que se acomoda según el dibujo actual (fit lo lee; placeBoard lo cambia
 // al pasar del JWPLC Basic a la tarjeta de una placa externa y viceversa).
 const plcView = { vw: 1, vh: 1, ready: false };
@@ -481,14 +552,24 @@ async function placeBoard() {
   const place = (el, x, y, w, h) =>
     Object.assign(el.style, { left: `${((x - vx) / vw) * 100}%`, top: `${((y - vy) / vh) * 100}%`, width: `${(w / vw) * 100}%`, height: `${(h / vh) * 100}%` });
   const tft = svg.querySelector("#plcart-tft");
-  // data-recorte="x y w h": solo esa parte del canvas de 320×170 cae en el
-  // recuadro (el canvas se agranda y se recorta con clip-path).
-  const rc = (tft.getAttribute("data-recorte") ?? "").split(/[\s,]+/).map(Number);
-  const [rx, ry, rw, rh] = rc.length === 4 && rc.every(Number.isFinite) ? rc : [0, 0, 320, 170];
-  const [tx, ty, tw, th] = ["x", "y", "width", "height"].map((k) => num(tft, k));
-  const sx = tw / rw, sy = th / rh;
-  place($("tft"), tx - rx * sx, ty - ry * sy, 320 * sx, 170 * sy);
-  $("tft").style.clipPath = rw === 320 && rh === 170 ? "" : `inset(${(ry / 170) * 100}% ${((320 - rx - rw) / 320) * 100}% ${((170 - ry - rh) / 170) * 100}% ${(rx / 320) * 100}%)`;
+  // Una tarjeta externa puede no tener pantalla de la placa (p. ej. solo la
+  // pantalla DWIN): entonces el canvas de la TFT se oculta.
+  $("tft").hidden = !tft;
+  if (tft) {
+    // data-recorte="x y w h": solo esa parte del canvas de 320×170 cae en el
+    // recuadro (el canvas se agranda y se recorta con clip-path).
+    const rc = (tft.getAttribute("data-recorte") ?? "").split(/[\s,]+/).map(Number);
+    const [rx, ry, rw, rh] = rc.length === 4 && rc.every(Number.isFinite) ? rc : [0, 0, 320, 170];
+    const [tx, ty, tw, th] = ["x", "y", "width", "height"].map((k) => num(tft, k));
+    const sx = tw / rw, sy = th / rh;
+    place($("tft"), tx - rx * sx, ty - ry * sy, 320 * sx, 170 * sy);
+    $("tft").style.clipPath = rw === 320 && rh === 170 ? "" : `inset(${(ry / 170) * 100}% ${((320 - rx - rw) / 320) * 100}% ${((170 - ry - rh) / 170) * 100}% ${(rx / 320) * 100}%)`;
+  }
+  // Pantalla táctil DWIN de la escena en la tarjeta (hueco #dwin, data-dwin =
+  // id del equipo; sin él, la primera pantalla DWIN de la escena).
+  const dw = svg.querySelector("#plcart-dwin");
+  boardDwin.show(dw ? dw.getAttribute("data-dwin") || "" : null);
+  if (dw) place(boardDwin.canvas(), num(dw, "x"), num(dw, "y"), num(dw, "width"), num(dw, "height"));
   for (const key of document.querySelectorAll("#keypad .key")) {
     const r = svg.querySelector(`.tecla[data-btn="${key.dataset.btn}"] rect`);
     key.hidden = !r;

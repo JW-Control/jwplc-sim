@@ -14,7 +14,9 @@
 //
 // "tarjeta" (opcional): frente de la placa para la pestaña Placa, en vez del
 // JWPLC Basic: un SVG con #tft [data-recorte] y .tecla[data-btn] > rect (las
-// teclas que no estén se ocultan). Las entradas I0 van en una tira aparte.
+// teclas que no estén se ocultan; sin #tft no se muestra la pantalla de la
+// placa). Las entradas I0 van en una tira aparte. Con #dwin [data-dwin=HMI1]
+// la pantalla táctil DWIN de la escena se ve en vivo y se toca en ese hueco.
 //
 // "buzzer" (opcional): GPIO del buzzer de la placa (el JWPLC Basic usa el 26);
 // la interfaz hace sonar ese pin y prende el LED BUZ.
@@ -29,6 +31,9 @@
 //   #tft [data-recorte="x y w h"]         pantalla en vivo (recorte opcional
 //                                         del canvas de 320×170 de la app)
 //   .tecla[data-btn=BTN_…] > rect         teclas (clic = tecla de la placa)
+//   #dwin [data-dwin=HMI1]                pantalla táctil DWIN de la escena
+//                                         (pieza «Pantalla DWIN») en vivo y
+//                                         tocable en ese hueco
 //   [data-senal=Q0_0|I0_1|…]              recibe data-on="1"/"0" con la señal
 //   [data-texto=nombre]                   recibe el valor de esa variable
 // "controladores" (opcional): variantes del controlador de la escena (el
