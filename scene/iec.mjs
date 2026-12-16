@@ -942,7 +942,7 @@ function plcSheetBornera(src, plc, { net, rep, isWired, vtxt, via, ctl, wiring }
         if (nombres) terms[terms.length - 1].label = nombres[i];
       });
       const x2 = x + (r.bornes.length - 1) * P;
-      const tit = nombres ? `Salidas a relé · ${nombres[0]} (${nombres[1]}–${nombres[4]}) · sin uso` : titulo(r.bornes);
+      const tit = nombres ? `Sin uso · ${nombres[0]}` : titulo(r.bornes);
       groups.push({ side, x1, x2, title: tit, free: r.bornes.every((b) => !b) });
       x = x2 + P + GAP;
     }
@@ -1033,7 +1033,8 @@ function linkPlc(sheets, rows, at) {
   for (const s of sheets) for (const e of s.elems) if (e.com && e.ref) deCom.set(e.com, [e.ref, e.refPt]);
   for (const s of sheets) for (const e of s.elems) if (e.com && !e.ref && deCom.has(e.com)) [e.ref, e.refPt] = deCom.get(e.com);
   // Común que llega por un puente desde otro (COM1 desde COM0): remite a su
-  // borne en el módulo, donde se ve el puente.
+  // borne en el módulo, donde se ve el puente (el texto queda corto para no
+  // montarse sobre la columna vecina).
   for (const s of sheets)
     for (const e of s.elems) {
       if (!e.com || e.ref) continue;
@@ -1042,8 +1043,6 @@ function linkPlc(sheets, rows, at) {
       const by = ps.plc.y + (t.side === "top" ? 0 : ps.plc.h);
       e.ref = at(ps, t.x, by);
       e.refPt = ptOf(t.x, by);
-      const pu = (ps.plc.bridges ?? []).find((b) => b.label.endsWith(`–${e.com}`));
-      if (pu) e.com = `${e.com} (puente de ${pu.label.split(" ")[1].split("–")[0]})`;
     }
 }
 

@@ -223,6 +223,6 @@ test("iec: controlador de placa externa con su bornera (COM compartidos, PT100, 
   assert.equal(ps.plc.name, "Ctl 7P");
   assert.equal(ps.plc.bridges.length, 1, "puente COM0 → COM1");
   const outs = m.sheets.flatMap((x) => x.elems).filter((e) => e.act === "plc");
-  assert.deepEqual([...new Set(outs.map((e) => e.com))].sort(), ["COM0", "COM1 (puente de COM0)"]);
+  assert.deepEqual([...new Set(outs.map((e) => e.com))].sort(), ["COM0", "COM1"]);
   assert.ok(outs.every((e) => e.ref), "cada COM remite al módulo");
 });
