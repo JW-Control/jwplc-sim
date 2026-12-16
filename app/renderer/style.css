@@ -9058,3 +9058,23 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
   padding: 1px 4px;
   border-bottom: 1px solid var(--border, #8884);
 }
+
+/* Equipo elegido en la lista de componentes: todas sus partes en el plano. */
+.iec-el.picked {
+  filter: drop-shadow(0 0 2.5px var(--accent)) drop-shadow(0 0 1px var(--accent));
+}
+.iec-el.picked .iec-hitbox {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.iec-sheets .seg.has-pick::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}

@@ -4191,6 +4191,8 @@
         }
       }
       if (edit) window.JwsimScenePane?.openProps?.();
+      // En la vista IEC se resaltan todas sus partes (y lo que lleva acoplado).
+      window.JwsimIec?.pick?.([id, ...guestsOf(id).map((g) => g.id)]);
       render();
       return true;
     },
