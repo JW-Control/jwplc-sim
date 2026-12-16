@@ -7087,7 +7087,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   g.add(hinge);
   // Puerta (para armar a mano los mandos): su grupo y medidas; origen abajo a la izquierda, cara exterior en z = 0,011.
   // Mazo de la puerta (se rehace al abrir o cerrar la puerta).
-  let loom = null;
+  const loomsAll = [];
   let reLoom = () => {};
   if (!bench) {
     g.userData.door = {
@@ -7479,7 +7479,28 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // Mazos de la puerta (gabinete mural): uno de corriente continua (24 VDC,
     // entradas, PT100, RS-485) y otro de alterna (salidas, pilotos,
     // zumbador), separados para no llevar DC junto a AC.
-    const doorBundles = { ac: { x: 0, rows: 0, cols: 0, n: 0, dx: 0, dy: 0, dz: 0 }, dc: { x: 0, rows: 0, cols: 0, n: 0, dx: 0.032, dy: -0.034, dz: -0.006 } };
+    const nuevoMazo = (dy) => ({ rows: 0, n: 0, dy, canales: new Map(), tronco: { x1: 1, x2: 0, y1: 9, y2: -9, zs: 0 } });
+    const doorBundles = { ac: nuevoMazo(0), dc: nuevoMazo(-0.03) };
+    // Plano del primer carril: sobre la cara interior de la puerta, apoyado
+    // en bases adhesivas.
+    const Z_CARA = -0.012;
+    const Z_MAZO = Z_CARA - R - 0.0035;
+    // Filas de mandos de la puerta (por altura), de arriba abajo.
+    let filasCache = null;
+    const filasPuerta = () => {
+      if (filasCache) return filasCache;
+      const filas = [];
+      for (const q of doorAt.values()) {
+        const hq = q.h ?? 0.05 * (q.s ?? 1);
+        const f = filas.find((r) => Math.abs(r.cy - q.cy) < 0.04);
+        if (f) {
+          f.top = Math.max(f.top, q.cy + hq / 2);
+          f.bot = Math.min(f.bot, q.cy - hq / 2);
+        } else filas.push({ cy: q.cy, top: q.cy + hq / 2, bot: q.cy - hq / 2 });
+      }
+      filasCache = filas.sort((a, b) => b.cy - a.cy);
+      return filasCache;
+    };
     const DC_END = /\.(24VDC|M0|M1|I\d+_\d+|PT\d+_\d+|RS485_\w+|\+V\d?|-V\d?)$/;
     const esDC = (w) => {
       const pid = rvOf(w)?.proteccion?.id;
@@ -7515,25 +7536,62 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // radio y se suma al mazo de la puerta, peinado en filas de 4 a la
       // altura de la bisagra; el mazo corre hacia la bisagra con precintos.
       if (EPL && !bench) {
-        // Mazo: horizontal bajo los mandos hasta cerca de la bisagra y luego
-        // vertical por el borde de la bisagra hasta el espiral.
+        // Como en un tablero real: nada cuelga. El cable sale del borne hacia
+        // el canto del mando, se apoya en la cara interior de la puerta y
+        // corre por un canal horizontal entre filas de mandos hasta el tronco
+        // vertical junto a la bisagra; DC y AC en carriles y troncos aparte.
+        const dc = doorBundle === doorBundles.dc;
         const d = R * 2 * 1.15;
-        const col = k % 4;
-        const row = Math.floor(k / 4);
-        if (doorBundle.yH == null) doorBundle.yH = Math.max(loomY + 0.06, Math.min(...[...doorAt.values()].filter((q) => !q.w).map((q) => q.cy)) - 0.045) + doorBundle.dy;
-        const yc = doorBundle.yH - row * d;
-        const zc = -0.042 + doorBundle.dz - col * d;
-        const xv = 0.045 + doorBundle.dx + row * d;
+        const filas = filasPuerta();
+        const hh = p.h ?? 0.05 * ks;
+        const fi = filas.reduce((bi, f, i) => (Math.abs(f.cy - p.cy) < Math.abs(filas[bi].cy - p.cy) ? i : bi), 0);
+        const fila = filas[fi];
+        const arriba = lt ? lt[1] >= 0 : up;
+        const yCh = arriba
+          ? fi > 0 ? (filas[fi - 1].bot + fila.top) / 2 : fila.top + 0.022
+          : fi < filas.length - 1 ? (fila.bot + filas[fi + 1].top) / 2 : fila.bot - 0.022;
+        const kc = nth(`canal:${dc ? "dc" : "ac"}:${Math.round(yCh * 1000)}`);
+        const sgL = dc ? -1 : 1; // AC sobre el centro del canal, DC bajo él
+        const yL = yCh + sgL * (0.004 + (kc % 3) * d);
+        const zL = Z_MAZO - Math.floor(kc / 3) * d;
+        const xv = (dc ? 0.078 : 0.042) + (k % 3) * d;
+        const zT = Z_MAZO - Math.floor(k / 3) * d;
         const z0 = lt ? lt[2] - 0.004 : -0.05;
-        const xf = Math.max(xv + 0.03, x - 0.02);
-        const s = salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [xf, yc, zc], llega: [-1, 0, 0], recto: 0.008 });
-        const r = 0.012; // radio del doblez hacia abajo
-        const pts = [...s.puntos, [xv + r, yc, zc], [xv + r * 0.29, yc - r * 0.29, zc], [xv, yc - r, zc], [xv, loomY + 0.01, zc], [0.04, loomY, zc]];
+        const sy = yL > y ? 1 : -1;
+        // Canto del mando por donde sale el cable (por detrás de su cuerpo).
+        const yE = p.cy + sy * (hh / 2 + 0.003);
+        const s = salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005 });
+        const r = 0.01; // radio de cada doblez
+        const yLoom = loomY + doorBundle.dy;
+        const vy = yLoom > yL ? 1 : -1;
+        const pts = [
+          ...s.puntos,
+          [x, yE + sy * 0.006, (z0 + zL) / 2],
+          [x, yL - sy * r, zL],
+          [x - r * 0.29, yL - sy * r * 0.29, zL],
+          [x - r, yL, zL],
+          [xv + r, yL, zL],
+          [xv + r * 0.29, yL + vy * r * 0.29, (zL + zT) / 2],
+          [xv, yL + vy * r, zT],
+          [xv, yLoom - vy * 0.012, zT],
+          [Math.max(0.012, xv - 0.025), yLoom, zT],
+        ];
         const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
-        hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 40, R * 0.9, 6, false), wm(hex)));
-        doorBundle.x = Math.max(doorBundle.x, xf);
-        doorBundle.rows = Math.max(doorBundle.rows, row + 1);
-        doorBundle.cols = Math.max(doorBundle.cols, col + 1);
+        hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 64, R * 0.9, 6, false), wm(hex)));
+        // Para los precintos y bases: cada canal y el tronco.
+        const ch = doorBundle.canales.get(yCh) ?? { y1: yL, y2: yL, x2: x, zs: zL };
+        ch.y1 = Math.min(ch.y1, yL);
+        ch.y2 = Math.max(ch.y2, yL);
+        ch.x2 = Math.max(ch.x2, x - r);
+        ch.zs = Math.min(ch.zs, zL);
+        doorBundle.canales.set(yCh, ch);
+        const tr = doorBundle.tronco;
+        tr.x1 = Math.min(tr.x1, xv);
+        tr.x2 = Math.max(tr.x2, xv);
+        tr.y1 = Math.min(tr.y1, yL, yLoom);
+        tr.y2 = Math.max(tr.y2, yL, yLoom);
+        tr.zs = Math.min(tr.zs, zT);
+        doorBundle.rows = Math.max(doorBundle.rows, 1);
         mark(end, hinge, x, y, z0 - 0.004);
         return id;
       }
@@ -7717,34 +7775,42 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if ((tbs.length || !bench) && !lineal(libRiel, Math.max(0.01, tr2 - tr1), (tr1 + tr2) / 2, tbY)) g.add(tbRail);
     // Mazo de la puerta: manguera en espiral desde el borde de la bisagra
     // hasta la canaleta vertical.
+    // Precintos cada 7 cm sobre bases adhesivas, en cada canal y en el tronco
+    // de cada mazo de la puerta.
+    const baseM = mat(0xe9ecef, { roughness: 0.7 });
     for (const doorBundle of Object.values(doorBundles)) {
       if (!EPL || !doorBundle.rows) continue;
-      // Precintos cada 6 cm alrededor de cada mazo de la puerta.
-      const d = R * 2 * 1.15;
-      const hy = (doorBundle.rows * d) / 2 + 0.002;
-      const hz = (doorBundle.cols * d) / 2 + 0.002;
-      const yc = doorBundle.yH - ((doorBundle.rows - 1) / 2) * d;
-      const xc = 0.045 + doorBundle.dx + ((doorBundle.rows - 1) / 2) * d;
-      const zc = -0.042 + doorBundle.dz - ((doorBundle.cols - 1) / 2) * d;
-      const tie = (px, py, vertical) => {
+      const tie = (px, py, sy, sz, zc, vertical) => {
         const t = new THREE.Mesh(new THREE.TorusGeometry(1, 0.08, 4, 16), PM.black);
         t.rotation.set(vertical ? Math.PI / 2 : 0, vertical ? 0 : Math.PI / 2, 0);
-        t.scale.set(vertical ? hy : hz, vertical ? hz : hy, 0.01);
+        t.scale.set(vertical ? sy : sz, vertical ? sz : sy, 0.01);
         t.position.set(px, py, zc);
-        hinge.add(t);
+        const b = box(0.014, 0.014, 0.0025, baseM);
+        b.position.set(px, py, Z_MAZO + R + 0.0013);
+        hinge.add(t, b);
       };
-      for (let x = xc + 0.04; x < doorBundle.x - 0.01; x += 0.06) tie(x, yc, false);
-      for (let y = yc - 0.04; y > loomY + 0.03; y -= 0.06) tie(xc, y, true);
+      const tr = doorBundle.tronco;
+      for (const [, c] of doorBundle.canales) {
+        const yc = (c.y1 + c.y2) / 2;
+        const zc = (Z_MAZO + c.zs) / 2;
+        for (let x = tr.x2 + 0.04; x < c.x2 - 0.01; x += 0.07) tie(x, yc, (c.y2 - c.y1) / 2 + R + 0.002, (Z_MAZO - c.zs) / 2 + R + 0.002, zc, false);
+      }
+      const xc = (tr.x1 + tr.x2) / 2;
+      const zc = (Z_MAZO + tr.zs) / 2;
+      for (let y = tr.y1 + 0.03; y < tr.y2 - 0.02; y += 0.07) tie(xc, y, (tr.x2 - tr.x1) / 2 + R + 0.002, (Z_MAZO - tr.zs) / 2 + R + 0.002, zc, true);
     }
     if (doorWires && !bench) {
-      const loomPts = () => {
+      // Un espiral por mazo (DC aparte de AC): sale del borde de la puerta,
+      // baja en U por la bisagra (sin tirar al abrir) y sube a la canaleta.
+      const loomPts = (dy, dz) => {
         hinge.updateMatrix();
-        const a = new THREE.Vector3(0.04, loomY, -0.065).applyMatrix4(hinge.matrix);
+        const a = new THREE.Vector3(0.012, loomY + dy, Z_MAZO + dz).applyMatrix4(hinge.matrix);
+        const a2 = new THREE.Vector3(-0.012, loomY + dy - 0.03, Z_MAZO + dz).applyMatrix4(hinge.matrix);
         // Con la puerta cerrándose, el mazo se recoge hacia adentro.
         const k = Math.max(0, Math.min(1, -hinge.rotation.y / 1.7));
-        return [[a.x, a.y, a.z], [-W / 2 + 0.03 + (1 - k) * 0.03, y0 + loomY, D / 2 - 0.04 - (1 - k) * 0.06], [-W / 2 + 0.035, y0 + loomY, zf + 0.12], [vdX, y0 + loomY, zf + 0.07]];
+        const comba = 0.03 + 0.05 * k;
+        return [[a.x, a.y, a.z], [a2.x, a2.y, a2.z], [-W / 2 + 0.03 + (1 - k) * 0.03, y0 + loomY + dy - comba, D / 2 - 0.04 - (1 - k) * 0.06 + dz], [-W / 2 + 0.035, y0 + loomY + dy, zf + 0.12], [vdX, y0 + loomY + dy, zf + 0.07]];
       };
-      const pts = loomPts();
       const spiral = (() => {
         const c = document.createElement("canvas");
         c.width = 64;
@@ -7765,13 +7831,22 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         t.repeat.set(1, 20);
         return t;
       })();
-      const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
-      loom = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.011, 8), new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 }));
-      g.add(loom);
+      const spiralM = new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 });
+      const conMazo = Object.values(doorBundles).filter((b) => b.rows || !EPL);
+      const looms = (conMazo.length ? conMazo : [doorBundles.ac]).map((b, i) => {
+        const radio = EPL ? 0.0085 : 0.011;
+        const dz = EPL ? -0.004 : -0.053;
+        const curva = () => new THREE.CatmullRomCurve3(loomPts(EPL ? b.dy : 0, dz).map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curva(), 32, radio, 8), spiralM);
+        g.add(m);
+        return { m, curva, radio, i };
+      });
+      loomsAll.push(...looms.map((l) => l.m));
       reLoom = () => {
-        const c = new THREE.CatmullRomCurve3(loomPts().map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
-        loom.geometry.dispose();
-        loom.geometry = new THREE.TubeGeometry(c, 24, 0.011, 8);
+        for (const l of looms) {
+          l.m.geometry.dispose();
+          l.m.geometry = new THREE.TubeGeometry(l.curva(), 32, l.radio, 8);
+        }
       };
     }
   }
@@ -7805,7 +7880,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const live = [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live), ...dwins.map((s) => s.screen)];
   // La puerta se hornea aparte (gira entera al abrir y cerrar).
   if (!bench) bakeStatic(hinge, cabDoor ? [cabDoor, ...live] : live);
-  bakeStatic(g, [hinge, loom, ...libFijo, ...(cabSc ? [cabSc] : []), ...live]);
+  bakeStatic(g, [hinge, ...loomsAll, ...libFijo, ...(cabSc ? [cabSc] : []), ...live]);
   if (!bench) {
     g.userData.folioAnim = {
       set(k) {
