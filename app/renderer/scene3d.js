@@ -2429,8 +2429,17 @@ function seguirCable(i) {
     const c0 = l.curva();
     const pe = c0.getPoint(1);
     const fin = ruta.length ? [ruta[0], ruta.at(-1)].sort((a, b) => pe.distanceTo(new THREE.Vector3(...a)) - pe.distanceTo(new THREE.Vector3(...b)))[0] : null;
+    const hingeG = g.userData.rastro?.hinge;
     l.hilo = () => {
-      const pts = l.curva().getPoints(60);
+      let pts = l.curva().getPoints(60);
+      // Empieza donde termina el cable en la puerta (su lugar dentro del
+      // espiral) y se junta con el centro del espiral más adelante: sin escalón.
+      if (r.boca && hingeG) {
+        hingeG.updateMatrix();
+        const b0 = new THREE.Vector3(...r.boca).applyMatrix4(hingeG.matrix);
+        const p0 = pts[0];
+        pts = [b0, ...pts.filter((p) => p.distanceTo(p0) > 0.012)];
+      }
       // Sale del espiral derecho hacia la placa y entra a la canaleta.
       if (fin) pts.push(new THREE.Vector3(pe.x, pe.y, fin[2]), new THREE.Vector3(...fin));
       return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, "centripetal"), 120, RH, 8, false);
@@ -8014,7 +8023,6 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005, orto: true });
         const r = 0.01; // radio de cada doblez
         const yLoom = loomY + doorBundle.dy;
-        const vy = yLoom > yL ? 1 : -1;
         // Lugar del cable dentro del espiral: centro y anillos alrededor.
         const kb = doorBundle.boca++;
         const anillo = kb === 0 ? 0 : kb <= 6 ? 1 : 2;
@@ -8023,12 +8031,18 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const ang = (enAnillo / (anillo === 1 ? 6 : 12)) * Math.PI * 2 + anillo * 0.3;
         const oy = Math.min(ra, RADIO_ESP - R * 1.1) * Math.cos(ang);
         const oz = Math.min(ra, RADIO_ESP - R * 1.1) * Math.sin(ang);
+        // Altura final del cable en el tronco: la de su lugar en el espiral
+        // (hacia ahí baja o sube, sin pasarse y volver).
+        const yB = yLoom + oy;
+        const vy = yB > yL ? 1 : -1;
         // El tramo de AC (tronco de afuera) que dobla hacia la bisagra pasa por
         // encima del tronco de DC.
         const zG = !dc ? Math.min(zT, Z_MAZO - (plan.dc.capas ?? 1) * d - d * 0.4) : zT;
         // Como lo tiende un tablerista: baja en diagonal (45°) a la cara de
         // la puerta, recto al canal, quiebre a 90° hacia el tronco y otro
         // hacia el espiral; cada quiebre doblado con radio.
+        const zE = Z_ESP + oz;
+        const boca = [BOCA - 0.004, yB, zE - 0.004];
         const sE = s.puntos.at(-1);
         const dz = Math.min(Math.abs(zL - sE[2]), Math.abs(yL - sE[1]) * 0.6);
         const pts = [
@@ -8036,19 +8050,23 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           [x, sE[1] + sy * dz, zL],
           [x, yL, zL],
           [xv, yL, zL],
-          ...(Math.abs(zT - zL) > 1e-4 ? [[xv, yL + vy * Math.min(Math.abs(zT - zL), Math.abs(yLoom - yL) * 0.3), zT]] : []),
+          ...(Math.abs(zT - zL) > 1e-4 && Math.abs(yB - yL) > 0.004 ? [[xv, yL + vy * Math.min(Math.abs(zT - zL), Math.abs(yB - yL) * 0.3), zT]] : []),
           // Baja (o sube) por el tronco hasta la altura de su lugar en el
-          // espiral y dobla a 90° hacia la boca, sin ir y volver.
-          [xv, yLoom + oy, zT],
-          [Math.max(BOCA + 0.014, xv - 0.012), yLoom + oy, zG],
+          // espiral y dobla a 90° hacia la boca. Hacia la boca va siempre en
+          // un solo sentido (x y z sin ir y volver): así no hace rulo.
+          [xv, yB, zT],
+          ...(xv - (BOCA + 0.006) > 0.012 ? [[(xv + BOCA + 0.006) / 2, yB, Math.min(Math.max(zG, Math.min(zT, zE)), Math.max(zT, zE))]] : []),
           // Boca del espiral: todos los cables juntos, dentro de su radio,
           // y siguen por adentro del espiral.
-          [BOCA + 0.006, yLoom + oy, Z_ESP + oz],
-          [BOCA - 0.004, yLoom + oy, Z_ESP - 0.004 + oz],
+          [BOCA + 0.006, yB, zE],
+          boca,
         ];
         const c = curvaTaller(pts, r * 0.7);
         hinge.add(new THREE.Mesh(tuboTaller(c, R * 0.9), wm(hex)));
         traza(c, hinge);
+        // Punta en la boca (en la puerta): ahí empalma el hilo del resaltado
+        // que sigue por dentro del espiral.
+        if (wCur != null && rastro.has(wCur)) rastro.get(wCur).boca = boca;
         // Para los precintos y bases: cada canal y el tronco.
         const ch = doorBundle.canales.get(yCh) ?? { y1: yL, y2: yL, x2: x, zs: zL };
         ch.y1 = Math.min(ch.y1, yL);
