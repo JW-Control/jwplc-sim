@@ -1569,14 +1569,34 @@ function setupPicking(canvas) {
     const hit = r.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
     if (!hit) return null;
     // Evita accionar o resaltar mandos tapados por la puerta cerrada, la trasera del tablero o un muro.
+    // Las piezas del mismo equipo (su contacto auxiliar, testigo o rótulo)
+    // no tapan sus propios mandos: el guardamotor con el auxiliar al costado
+    // no se podía accionar mirando de lado.
+    const hid = V.hits.find((h) => h.mesh === hit.object)?.id;
+    const delMismo = (o) => {
+      for (let q = o; q; q = q.parent) if (q.userData?.panelDev != null || q.userData?.doorDev != null) return (q.userData.panelDev ?? q.userData.doorDev) === hid;
+      return false;
+    };
     const blockers = [];
-    V.root?.traverse((o) => {
-      if (!o.visible || !o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi) return;
+    // traverseVisible: un grupo oculto (el candado de bloqueo cuando no está
+    // puesto) dejaba sus mallas tapando lo que hay detrás.
+    V.root?.traverseVisible((o) => {
+      if (!o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi) return;
       if (o.material?.transparent && (o.material.opacity ?? 1) < 0.9) return;
-      if (o === hit.object || o.parent === hit.object) return;
+      if (o === hit.object || o.parent === hit.object || delMismo(o)) return;
       blockers.push(o);
     });
-    const block = r.intersectObjects(blockers, false)[0];
+    // Solo tapa una cara que mira a la cámara: con materiales de dos caras
+    // (modelos GLB) el rayo que sale desde dentro de una pieza (p. ej. caminando
+    // pegado a la puerta abierta) chocaba con su cara de atrás.
+    // Tampoco tapa lo que queda más cerca que el plano de recorte de la cámara
+    // (no se dibuja): pegado a la puerta abierta, su canto invisible bloqueaba
+    // los guardamotores del extremo.
+    const n = new THREE.Vector3();
+    const fwd = V.camera.getWorldDirection(new THREE.Vector3());
+    const camP = V.camera.getWorldPosition(new THREE.Vector3());
+    const dibujado = (b) => n.copy(b.point).sub(camP).dot(fwd) > V.camera.near;
+    const block = r.intersectObjects(blockers, false).find((b) => dibujado(b) && (!b.face || n.copy(b.face.normal).transformDirection(b.object.matrixWorld).dot(r.ray.direction) < 0));
     if (block && block.distance < hit.distance - 0.005) return null;
     return V.hits.find((h) => h.mesh === hit.object) ?? null;
   };
@@ -1639,8 +1659,10 @@ function setupPicking(canvas) {
     const dist = ray.ray.origin.distanceTo(wp);
     const cordMeshes = new Set((V.panel?.cords ?? []).flatMap((c) => [...c.meshes, ...(c.plugs ?? []).map((q) => q.mesh)]));
     const blockers = [];
-    V.root?.traverse((o) => {
-      if (!o.visible || !o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi || cordMeshes.has(o)) return;
+    // traverseVisible: un grupo oculto (el candado de bloqueo cuando no está
+    // puesto) dejaba sus mallas tapando lo que hay detrás.
+    V.root?.traverseVisible((o) => {
+      if (!o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi || cordMeshes.has(o)) return;
       if (o.material?.visible === false || (o.material?.transparent && (o.material.opacity ?? 1) < 0.9)) return;
       if (o.parent === best.mesh.parent) return;
       blockers.push(o);
@@ -1660,6 +1682,8 @@ function setupPicking(canvas) {
   tip.className = "view3d-tip";
   tip.hidden = true;
   canvas.parentElement?.appendChild(tip);
+  // Nombre de la parte de un equipo de la biblioteca (gana sobre la acción).
+  const PARTE3D = { boton_marcha: "pulsador de marcha (I)", boton_paro: "pulsador de paro (O)", boton_test: "TEST", perilla_ajuste: "perilla de ajuste (clic: sube un paso)" };
   const ACT3D = { lever: "palanca", knob: "perilla", ajuste: "perilla de ajuste (clic: sube un paso)", push: "empujador manual", r1: "perilla rango T1", t1: "perilla ajuste T1", r2: "perilla rango T2", t2: "perilla ajuste T2", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
   const showTip = (e, msg, warn = false) => {
     const r = canvas.parentElement.getBoundingClientRect();
@@ -1870,7 +1894,7 @@ function setupPicking(canvas) {
   const sameHit = (a, b) =>
     !!a &&
     !!b &&
-    (a === b || (a.door && b.door) || (a.folio && b.folio) || (!a.door && !b.door && !a.folio && !b.folio && a.id === b.id && a.act === b.act && a.key === b.key));
+    (a === b || (a.door && b.door) || (a.folio && b.folio) || (!a.door && !b.door && !a.folio && !b.folio && a.id === b.id && a.act === b.act && a.key === b.key && (a.parte ?? null) === (b.parte ?? null)));
   const makeOutlineGeo = (src) => {
     const g = src.clone();
     g.computeBoundingBox();
@@ -1934,7 +1958,7 @@ function setupPicking(canvas) {
   };
   const setHighlight = (h) => {
     const running = !!window.JwsimScene?.running?.();
-    const key = h ? `${h.door ? "door" : h.folio ? "folio" : h.id}|${h.act ?? ""}|${h.key ?? ""}|${running ? 1 : 0}` : "";
+    const key = h ? `${h.door ? "door" : h.folio ? "folio" : h.id}|${h.act ?? ""}|${h.key ?? ""}|${h.parte ?? ""}|${running ? 1 : 0}` : "";
     if (key === (V.hiKey ?? "")) return;
     V.hiKey = key;
     for (const m of V.hiMeshes ?? []) {
@@ -2067,7 +2091,7 @@ function setupPicking(canvas) {
       let msg = "";
       if (ph?.folio || (!t && folioHit(e))) msg = "Clic: abrir planos del tablero";
       else if (ph?.door) msg = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
-      else if (ph && !running) msg = `${ph.id}${ph.act ? ` · ${ACT3D[ph.act] ?? ph.act}` : ""} · Inicia la simulación para accionar`;
+      else if (ph && !running) msg = `${ph.id}${ph.act ? ` · ${ph.etq ?? PARTE3D[ph.parte] ?? ACT3D[ph.act] ?? ph.act}` : ""} · Inicia la simulación para accionar`;
       if (msg) {
         const r = canvas.parentElement.getBoundingClientRect();
         tip.textContent = msg;
@@ -6009,6 +6033,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       for (const [k, tm] of Object.entries(am.terms)) m.terms[k] = [tm[0] + am.group.position.x, ...tm.slice(1)];
       m.w += aw;
       m.aux = auxF.id;
+      m.auxMallas = am.meshes ?? [];
       libUsed.push({ id: `${d.id}+aux`, pieza: auxF.id, pendientes: am.pendientes, de: d.id });
     }
     if (corte) {
@@ -6029,7 +6054,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const n = m.nodos[nombre];
         if (!n) return null;
         for (const ms of m.mallasDe(n)) {
-          railHits.push({ mesh: ms, id: d.id, act, ...(valor != null ? { valor } : {}) });
+          railHits.push({ mesh: ms, id: d.id, act, parte: nombre, ...(valor != null ? { valor } : {}) });
           propias.add(ms);
         }
         const pm = (ficha.partes_moviles ?? []).find((q) => q.nodo === nombre);
@@ -6046,7 +6071,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const f = lo < hi && Number.isFinite(aj) ? Math.min(1, Math.max(0, (aj - lo) / (hi - lo))) : 0.5;
         // Clic en la perilla: sube el ajuste un paso del rango (al máximo vuelve al mínimo).
         for (const ms of m.mallasDe(pa)) {
-          railHits.push({ mesh: ms, id: d.id, act: "ajuste" });
+          railHits.push({ mesh: ms, id: d.id, act: "ajuste", parte: "perilla_ajuste" });
           propias.add(ms);
         }
         // Como todo dial: el mínimo a la izquierda y sube en sentido horario
@@ -6089,7 +6114,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         };
       }
       mods.push({ id: d.id, update: m.update, live: m.live });
-      for (const part of m.parts) if (!propias.has(part)) railHits.push({ mesh: part, id: d.id, act: t === "motor-protector" ? "knob" : "lever" });
+      // Cuerpo (y el contacto auxiliar montado al costado): todo el equipo.
+      const etq = t === "motor-protector" && botones.length ? "guardamotor (clic: marcha/paro)" : undefined;
+      for (const part of [...m.parts, ...(m.auxMallas ?? [])]) if (!propias.has(part)) railHits.push({ mesh: part, id: d.id, act: t === "motor-protector" ? "knob" : "lever", ...(etq ? { etq } : {}) });
     } else if (t === "contactor") {
       // Mismo indicador que el contactor genérico: el testigo se enciende al
       // cerrar y la armadura de la ficha (nodo «armadura») se hunde.
@@ -9732,8 +9759,33 @@ window.Jwsim3D = {
     return ray.intersectObjects(V.scene.children, true).slice(0, 4).map((h) => {
       const cad = [];
       for (let o = h.object; o && cad.length < 10; o = o.parent) cad.push(`${o.name || o.type}${o.userData && Object.keys(o.userData).length ? JSON.stringify(o.userData).slice(0, 80) : ""}`);
-      return { d: +h.distance.toFixed(3), mat: h.object.material?.name, color: h.object.material?.color?.getHexString(), cad };
+      const mt = h.object.material;
+      return { d: +h.distance.toFixed(3), mat: mt?.name, color: mt?.color?.getHexString(), side: mt?.side, transp: mt?.transparent, op: mt?.opacity, cw: mt?.colorWrite, vis: h.object.visible, frente: h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld).dot(ray.ray.direction) < 0 : null, cad };
     });
+  },
+  /** Para pruebas: mando que el clic accionaría en ese punto de la pantalla (o null), y qué lo tapa. */
+  mandoEn(px, py) {
+    const r = V.renderer.domElement.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((px / r.width) * 2 - 1, -(py / r.height) * 2 + 1), V.camera);
+    const h = V.pickRay?.(ray);
+    const first = ray.intersectObjects(V.hits?.map((x) => x.mesh) ?? [], false)[0];
+    const f = first && V.hits.find((x) => x.mesh === first.object);
+    return { mando: h ? { id: h.id, act: h.act ?? null, parte: h.parte ?? null } : null, primero: f ? { id: f.id, act: f.act ?? null, parte: f.parte ?? null, d: +first.distance.toFixed(4) } : null, tapa: h ? null : this.queHay(px, py)[0] ?? null };
+  },
+  /** Para pruebas: por cada parte clicable de un equipo, si el clic en su centro de pantalla la acciona. */
+  partesEn(id) {
+    V.camera.updateMatrixWorld(true);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    const out = [];
+    for (const h of V.hits ?? []) {
+      if (h.id !== id) continue;
+      const v = new THREE.Box3().setFromObject(h.mesh).getCenter(new THREE.Vector3()).project(V.camera);
+      if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1 || v.z > 1) { out.push({ parte: h.parte ?? h.act, fuera: true }); continue; }
+      const m = this.mandoEn(((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height);
+      out.push({ parte: h.parte ?? h.act, ok: m.mando?.id === id && (m.mando.parte ?? m.mando.act) === (h.parte ?? h.act), da: m.mando ? `${m.mando.id}/${m.mando.parte ?? m.mando.act}` : null, bloq: m.bloq });
+    }
+    return out;
   },
   /** Para pruebas: centro de un equipo del tablero o de la puerta en coordenadas del mundo (m). */
   puntoDe(id) {

@@ -31,6 +31,7 @@ const REACH = 2.6; // distancia para accionar un mando
 const ZOOM_MIN = 2;
 const ZOOM_MAX = 8;
 const ZOOM_TAU = 0.12; // s: constante de la transición entre la vista normal y el zoom
+const PARTE = { boton_marcha: "pulsador de marcha (I)", boton_paro: "pulsador de paro (O)", boton_test: "TEST", perilla_ajuste: "perilla de ajuste (clic: sube un paso)" };
 const ACT = { lever: "palanca", knob: "perilla", push: "empujador manual", r1: "perilla rango T1", t1: "perilla ajuste T1", r2: "perilla rango T2", t2: "perilla ajuste T2", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
 
 export function setupCaminar({ V, host, canvas }) {
@@ -565,8 +566,8 @@ export function setupCaminar({ V, host, canvas }) {
     if (cd) tg.textContent = `Clic: elegir el cable ${cd.from} → ${cd.to} (Supr lo quita)`;
     else if (h?.door) tg.textContent = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
     else if (h?.folio) tg.textContent = "Clic: abrir planos del tablero";
-    else if (h && !run) tg.textContent = `${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : ""} · Inicia la simulación para accionar`;
-    else if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
+    else if (h && !run) tg.textContent = `${h.id}${h.act ? ` · ${h.etq ?? PARTE[h.parte] ?? ACT[h.act] ?? h.act}` : ""} · Inicia la simulación para accionar`;
+    else if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${h.etq ?? PARTE[h.parte] ?? ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
     tg.classList.toggle("warn", !!h && !h.door && !h.folio && !run);
     $("vw-where").textContent = where(model);
     return true;
