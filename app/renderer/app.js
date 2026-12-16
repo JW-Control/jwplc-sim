@@ -774,7 +774,9 @@ function wireTftZoom() {
   let k = 0;
   let raf = 0;
   let src = $("tft");
-  // DWIN: escala libre (llena la ventana; +/−, rueda del mouse). ST7789: entera.
+  // DWIN: escala libre (llena la ventana; +/−, rueda del mouse) hasta 137 %:
+  // más grande ya se ve borrosa. ST7789: entera.
+  const DWIN_ZOOM_MAX = 1.37;
   const dwin = () => src !== $("tft");
   let z = 0;
   const fit = () => Math.min((innerWidth * 0.96) / src.width, (innerHeight - 70) / src.height);
@@ -784,11 +786,11 @@ function wireTftZoom() {
   };
   const size = () => {
     if (dwin()) {
-      z = Math.min(4, Math.max(0.25, z || fit()));
+      z = Math.min(DWIN_ZOOM_MAX, Math.max(0.25, z || fit()));
       Object.assign(cv.style, { width: `${src.width * z}px`, height: `${src.height * z}px`, imageRendering: "auto" });
       $("tft-zoom-scale").textContent = `${Math.round(z * 100)} % · ${src.width}×${src.height} px`;
       $("tft-zoom-minus").disabled = z <= 0.25;
-      $("tft-zoom-plus").disabled = z >= 4;
+      $("tft-zoom-plus").disabled = z >= DWIN_ZOOM_MAX - 1e-6;
       return;
     }
     const dpr = window.devicePixelRatio || 1;
