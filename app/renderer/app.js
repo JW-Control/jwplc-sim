@@ -453,6 +453,14 @@ const boardDwin = (() => {
     // Mientras carga el paquete se reintenta.
     last = ok || !v ? key : "";
   };
+  // Toque en (fx, fy), fracciones 0..1 de la pantalla (también desde la vista ampliada).
+  const touchAt = (fx, fy) => {
+    const d = dev();
+    if (!d || !cv || !window.JwsimScene?.running?.()) return;
+    window.JwDwinScreen?.touch(String(d.params?.paquete ?? ""), view(d), fx * cv.width, fy * cv.height, (val) =>
+      window.JwsimScene.act(d.id, "toque", val),
+    );
+  };
   const canvas = () => {
     if (cv) return cv;
     cv = document.createElement("canvas");
@@ -462,18 +470,17 @@ const boardDwin = (() => {
     cv.style.position = "absolute";
     cv.style.cursor = "pointer";
     cv.addEventListener("pointerdown", (e) => {
-      const d = dev();
-      if (!d || !window.JwsimScene?.running?.()) return;
       const r = cv.getBoundingClientRect();
-      const x = ((e.clientX - r.left) / r.width) * cv.width;
-      const y = ((e.clientY - r.top) / r.height) * cv.height;
-      window.JwDwinScreen?.touch(String(d.params?.paquete ?? ""), view(d), x, y, (val) => window.JwsimScene.act(d.id, "toque", val));
+      touchAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
     });
     $("plc-stage").appendChild(cv);
     return cv;
   };
   return {
     canvas,
+    touchAt,
+    // Lienzo visible de la DWIN en la placa (la vista ampliada la copia).
+    visible: () => (cv && !cv.hidden && cv.isConnected ? cv : null),
     show(id) {
       want = id;
       last = "";
@@ -757,31 +764,39 @@ function fitTftRendering(canvas) {
 }
 window.JwsimTft = { fitRendering: fitTftRendering };
 
-// Pantalla ampliada a escala entera: k×k píxeles físicos por píxel del
-// ST7789, sin bordes desparejos (para mirar de cerca o grabar un video).
+// Pantalla ampliada a escala entera: k×k píxeles físicos por píxel de la
+// pantalla (ST7789 de la placa o, si la tarjeta la muestra, la DWIN), sin
+// bordes desparejos (para mirar de cerca o grabar un video).
 function wireTftZoom() {
   const box = $("tft-zoom");
   const cv = $("tft-zoom-canvas");
   const ctx = cv.getContext("2d");
   let k = 0;
   let raf = 0;
+  let src = $("tft");
   const kMax = () => {
     const dpr = window.devicePixelRatio || 1;
-    return Math.max(1, Math.floor(Math.min((innerWidth * 0.94 * dpr) / 320, ((innerHeight - 90) * dpr) / 170)));
+    return Math.max(1, Math.floor(Math.min((innerWidth * 0.94 * dpr) / src.width, ((innerHeight - 90) * dpr) / src.height)));
   };
   const size = () => {
     const dpr = window.devicePixelRatio || 1;
     k = Math.min(Math.max(1, k || kMax()), kMax());
-    Object.assign(cv.style, { width: `${(320 * k) / dpr}px`, height: `${(170 * k) / dpr}px` });
-    $("tft-zoom-scale").textContent = `${k}× · ${320 * k}×${170 * k} px`;
+    Object.assign(cv.style, { width: `${(src.width * k) / dpr}px`, height: `${(src.height * k) / dpr}px` });
+    $("tft-zoom-scale").textContent = `${k}× · ${src.width * k}×${src.height * k} px`;
     $("tft-zoom-minus").disabled = k <= 1;
     $("tft-zoom-plus").disabled = k >= kMax();
   };
   const step = () => {
-    ctx.drawImage($("tft"), 0, 0);
+    if (cv.width !== src.width || cv.height !== src.height) {
+      Object.assign(cv, { width: src.width, height: src.height });
+      size();
+    }
+    ctx.drawImage(src, 0, 0);
     raf = requestAnimationFrame(step);
   };
   const open = () => {
+    src = boardDwin.visible() ?? $("tft");
+    cv.style.cursor = src === $("tft") ? "" : "pointer";
     box.hidden = false;
     k = 0;
     size();
@@ -794,6 +809,12 @@ function wireTftZoom() {
     cancelAnimationFrame(raf);
     $("tft").focus();
   };
+  // La DWIN ampliada también se toca.
+  cv.addEventListener("pointerdown", (e) => {
+    if (src === $("tft")) return;
+    const r = cv.getBoundingClientRect();
+    boardDwin.touchAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  });
   $("tft").addEventListener("dblclick", open);
   $("tft-zoom-open").addEventListener("click", open);
   $("tft-zoom-close").addEventListener("click", close);
