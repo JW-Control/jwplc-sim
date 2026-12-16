@@ -203,7 +203,8 @@ test("iec: controlador de placa externa con su bornera (COM compartidos, PT100, 
         { lado: "abajo", desde_mm: 5, paso_mm: 5.08, bornes: ["Q0_0.1", "Q0_0.2", "Q0_1.2", "Q0_2.2", "Q0_3.2"] },
         { lado: "abajo", desde_mm: 40, paso_mm: 5.08, bornes: ["Q0_4.1", "Q0_4.2", "Q0_5.2", "Q0_6.2", "Q0_7.2"] },
         { lado: "derecha", desde_mm: 30, paso_mm: 5.08, bornes: ["PT1_1", "PT1_2", "PT1_3", "PT1_4"] },
-        { lado: "izquierda", desde_mm: 60, paso_mm: 5.08, bornes: ["A", "B"] },
+        { lado: "izquierda", desde_mm: 60, paso_mm: 5.08, bornes: ["RS485_A", "RS485_B"] },
+        { lado: "abajo", desde_mm: 80, paso_mm: 5.08, bornes: [null, null, null, null, null] },
       ],
     },
   };
@@ -216,11 +217,12 @@ test("iec: controlador de placa externa con su bornera (COM compartidos, PT100, 
   const m = iecModel(s, { controlador: { ...ctl, nombre: "Ctl 7P" } });
   const ps = m.sheets.find((x) => x.kind === "plc");
   const labels = ps.plc.terms.map((t) => t.label);
-  for (const l of ["24VDC", "M0", "M1", "I0.0", "COM0", "Q0.0", "Q0.3", "COM1", "Q0.7", "A", "B"]) assert.ok(labels.includes(l), `borne ${l}`);
-  assert.equal(labels.filter((l) => /COM/.test(l)).length, 2, "un COM por grupo, no uno por salida");
+  for (const l of ["24VDC", "M0", "M1", "I0.0", "COM0", "Q0.0", "Q0.3", "COM1", "Q0.7", "A", "B", "COM2", "Q1.3"]) assert.ok(labels.includes(l), `borne ${l}`);
+  assert.equal(labels.filter((l) => /COM/.test(l)).length, 3, "un COM por grupo, no uno por salida");
   assert.ok(ps.plc.groups.some((g) => g.title === "PT100 1") && ps.plc.groups.some((g) => g.title === "RS-485"));
   assert.equal(ps.plc.name, "Ctl 7P");
   assert.equal(ps.plc.bridges.length, 1, "puente COM0 → COM1");
   const outs = m.sheets.flatMap((x) => x.elems).filter((e) => e.act === "plc");
-  assert.deepEqual([...new Set(outs.map((e) => e.com))].sort(), ["COM0", "COM1"]);
+  assert.deepEqual([...new Set(outs.map((e) => e.com))].sort(), ["COM0", "COM1 (puente de COM0)"]);
+  assert.ok(outs.every((e) => e.ref), "cada COM remite al módulo");
 });

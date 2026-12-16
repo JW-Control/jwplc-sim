@@ -837,6 +837,7 @@ function plcSheetBornera(src, plc, { net, rep, isWired, vtxt, via, ctl, wiring }
     if ((m = /^Q(\d)_(\d)\.2$/.exec(b))) return `Q${m[1]}.${m[2]}`;
     if ((m = /^I(\d)_(\d)$/.exec(b))) return `I${m[1]}.${m[2]}`;
     if ((m = /^PT(\d)_(\d)$/.exec(b))) return m[2];
+    if ((m = /^RS485_(\w+)$/i.exec(b))) return m[1];
     return b;
   };
   const titulo = (bs) => {
@@ -848,7 +849,7 @@ function plcSheetBornera(src, plc, { net, rep, isWired, vtxt, via, ctl, wiring }
       const ks = n.filter((b) => /^Q\d_\d\.2$/.test(b)).map((b) => `Q${b[1]}.${b[3]}`);
       return `Salidas a relé${c ? ` · COM${comDe.get(Number(c[3]))}` : ""}${ks.length ? ` (${ks[0]}–${ks.at(-1)})` : ""}`;
     }
-    if (n.some((b) => /^(A|B)$/.test(b))) return "RS-485";
+    if (n.some((b) => /^(RS485_)?(A|B)$/i.test(b))) return "RS-485";
     if (n.some((b) => /^24V/.test(b))) return "Alimentación";
     return n.length ? "" : "Sin uso";
   };
@@ -923,13 +924,26 @@ function plcSheetBornera(src, plc, { net, rep, isWired, vtxt, via, ctl, wiring }
     else if ((m = /^Q(\d)_(\d)\.1$/.exec(b))) links.push({ x: tx, y: yL, dir: side === "top" ? "up" : "down", key: `${plc.id}.Q${m[1]}_${m[2]}`, part: "com", io: `Q${m[1]}.${m[2]}`, com: etiqueta(b), at: "", desc: "" });
     else links.push({ x: tx, y: yL, dir: side === "top" ? "up" : "down", key: full, at: "", desc: otroLado(full) });
   };
+  // Regletas de salida sin bornes en la escena (p. ej. Q1.x del controlador,
+  // que el Sim todavía no maneja): se nombran COMn + Q1.k como en el equipo.
+  let libres = 0;
   const fila = (lista, side, P, GAP) => {
     let x = X0 + 70;
     for (const r of lista) {
       const x1 = x;
-      r.bornes.forEach((b, i) => borne(b, x + i * P, side));
+      let nombres = null;
+      if (side === "bot" && r.bornes.every((b) => !b) && r.bornes.length === 5) {
+        const c = comunes.length + libres;
+        nombres = [`COM${c}`, ...[0, 1, 2, 3].map((k) => `Q1.${libres * 4 + k}`)];
+        libres++;
+      }
+      r.bornes.forEach((b, i) => {
+        borne(b, x + i * P, side);
+        if (nombres) terms[terms.length - 1].label = nombres[i];
+      });
       const x2 = x + (r.bornes.length - 1) * P;
-      groups.push({ side, x1, x2, title: titulo(r.bornes), free: r.bornes.every((b) => !b) });
+      const tit = nombres ? `Salidas a relé · ${nombres[0]} (${nombres[1]}–${nombres[4]}) · sin uso` : titulo(r.bornes);
+      groups.push({ side, x1, x2, title: tit, free: r.bornes.every((b) => !b) });
       x = x2 + P + GAP;
     }
     return x - P - GAP;
@@ -1018,6 +1032,19 @@ function linkPlc(sheets, rows, at) {
   const deCom = new Map();
   for (const s of sheets) for (const e of s.elems) if (e.com && e.ref) deCom.set(e.com, [e.ref, e.refPt]);
   for (const s of sheets) for (const e of s.elems) if (e.com && !e.ref && deCom.has(e.com)) [e.ref, e.refPt] = deCom.get(e.com);
+  // Común que llega por un puente desde otro (COM1 desde COM0): remite a su
+  // borne en el módulo, donde se ve el puente.
+  for (const s of sheets)
+    for (const e of s.elems) {
+      if (!e.com || e.ref) continue;
+      const t = ps.plc.terms.find((x) => x.label === e.com);
+      if (!t) continue;
+      const by = ps.plc.y + (t.side === "top" ? 0 : ps.plc.h);
+      e.ref = at(ps, t.x, by);
+      e.refPt = ptOf(t.x, by);
+      const pu = (ps.plc.bridges ?? []).find((b) => b.label.endsWith(`–${e.com}`));
+      if (pu) e.com = `${e.com} (puente de ${pu.label.split(" ")[1].split("–")[0]})`;
+    }
 }
 
 /**
