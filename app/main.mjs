@@ -1752,7 +1752,12 @@ ipcMain.handle("scene:analyze", async (_e, spec, projectFile) => {
 ipcMain.handle("scene:iec", async (_e, { spec, title, layout }) => {
   try {
     const prices = readList(listPath(themeCfgFile())).items;
-    return iecModel(new Scene(spec, { registry: await registry() }), { title, layout: layout ?? null, prices, bom: true });
+    // Controlador de una placa externa (p. ej. otra bornera que la del Basic):
+    // el plano dibuja sus bornes reales.
+    const frente = (spec?.devices ?? []).find((d) => d.type === "jwsim/jwplc-basic")?.params?.frente;
+    const ctl = typeof frente === "string" ? externalControllers()[frente] : null;
+    const controlador = ctl ? { ...ctl, nombre: frente } : null;
+    return iecModel(new Scene(spec, { registry: await registry() }), { title, layout: layout ?? null, prices, bom: true, controlador });
   } catch (err) {
     return { error: err.message, sheets: [] };
   }

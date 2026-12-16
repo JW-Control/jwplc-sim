@@ -187,3 +187,42 @@ test("iec: lista de materiales agrupada, con precios del proyecto y de la lista"
   // Sin opción, el modelo no cambia (la lista de E/S sigue al final).
   assert.ok(!iecModel(new Scene(sc)).sheets.some((s) => s.bom));
 });
+
+test("iec: controlador de placa externa con su bornera (COM compartidos, PT100, RS-485, puentes)", async () => {
+  const { conVariantes } = await import("../devices/jwplc-basic.mjs");
+  const { Registry } = await import("../devices/index.mjs");
+  const { scene } = await import("./helpers.mjs");
+  const reg = new Registry();
+  const ctl = {
+    comunes: [[0, 1, 2, 3], [4, 5, 6, 7]],
+    pt100: 2,
+    bornes3d: {
+      regletas: [
+        { lado: "arriba", desde_mm: 10, paso_mm: 5.08, bornes: ["24VDC", "M0"] },
+        { lado: "arriba", desde_mm: 100, paso_mm: 5.08, bornes: ["M1", "I0_0", "I0_1"] },
+        { lado: "abajo", desde_mm: 5, paso_mm: 5.08, bornes: ["Q0_0.1", "Q0_0.2", "Q0_1.2", "Q0_2.2", "Q0_3.2"] },
+        { lado: "abajo", desde_mm: 40, paso_mm: 5.08, bornes: ["Q0_4.1", "Q0_4.2", "Q0_5.2", "Q0_6.2", "Q0_7.2"] },
+        { lado: "derecha", desde_mm: 30, paso_mm: 5.08, bornes: ["PT1_1", "PT1_2", "PT1_3", "PT1_4"] },
+        { lado: "izquierda", desde_mm: 60, paso_mm: 5.08, bornes: ["RS485_A", "RS485_B"] },
+        { lado: "abajo", desde_mm: 80, paso_mm: 5.08, bornes: [null, null, null, null, null] },
+      ],
+    },
+  };
+  reg.replace(conVariantes(reg.get("jwsim/jwplc-basic"), { "Ctl 7P": ctl }));
+  const s = scene(
+    [{ id: "plc", type: "jwsim/jwplc-basic", params: { frente: "Ctl 7P" } }, "PS:power-24vdc", "H1:lamp", "H2:lamp"],
+    ["PS.+V1 - plc.24VDC", "PS.-V1 - plc.M0", "PS.+V1 - plc.Q0_0.1", "plc.Q0_0.1 - plc.Q0_4.1", "plc.Q0_1.2 - H1.X1", "H1.X2 - PS.-V1", "plc.Q0_4.2 - H2.X1", "H2.X2 - PS.-V1"],
+    { registry: reg },
+  );
+  const m = iecModel(s, { controlador: { ...ctl, nombre: "Ctl 7P" } });
+  const ps = m.sheets.find((x) => x.kind === "plc");
+  const labels = ps.plc.terms.map((t) => t.label);
+  for (const l of ["24VDC", "M0", "M1", "I0.0", "COM0", "Q0.0", "Q0.3", "COM1", "Q0.7", "A", "B", "COM2", "Q1.3"]) assert.ok(labels.includes(l), `borne ${l}`);
+  assert.equal(labels.filter((l) => /COM/.test(l)).length, 3, "un COM por grupo, no uno por salida");
+  assert.ok(ps.plc.groups.some((g) => g.title === "PT100 1") && ps.plc.groups.some((g) => g.title === "RS-485"));
+  assert.equal(ps.plc.name, "Ctl 7P");
+  assert.equal(ps.plc.bridges.length, 1, "puente COM0 → COM1");
+  const outs = m.sheets.flatMap((x) => x.elems).filter((e) => e.act === "plc");
+  assert.deepEqual([...new Set(outs.map((e) => e.com))].sort(), ["COM0", "COM1"]);
+  assert.ok(outs.every((e) => e.ref), "cada COM remite al módulo");
+});

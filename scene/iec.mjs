@@ -48,8 +48,10 @@ const MAX_DEPTH = 16;
  * @typedef {{ x0: number, colW: number, cols: number, y0: number, rowH: number, rows: number }} Grid
  * @typedef {{ title: string, x: number, y: number, cw: number[], head: string[], rows: { cells: string[], free: boolean, at: string, pt?: string, edit?: { col: number, dev: string, ch?: string, value: string } }[], rowH: number, note?: string }} Table
  * @typedef {{ x: number, side: "top" | "bot", label: string, kind: string, io?: string, free?: boolean }} PlcTerm
- * @typedef {{ x: number, y: number, dir: "up" | "down", key: string, part?: string, io?: string, at: string, pt?: string, desc: string }} PlcLink
- * @typedef {{ dev: string, label: string, name: string, x: number, y: number, w: number, h: number, terms: PlcTerm[], links: PlcLink[] }} PlcModule
+ * @typedef {{ x: number, y: number, dir: "up" | "down", key: string, part?: string, io?: string, com?: string, at: string, pt?: string, desc: string }} PlcLink
+ * @typedef {{ side: "top" | "bot", x1: number, x2: number, title: string, io?: string, free?: boolean }} PlcGroup
+ * @typedef {{ x1: number, x2: number, y: number, label: string, rep: string }} PlcBridge
+ * @typedef {{ dev: string, label: string, name: string, x: number, y: number, w: number, h: number, terms: PlcTerm[], links: PlcLink[], groups?: PlcGroup[], bridges?: PlcBridge[] }} PlcModule
  * @typedef {{
  *   kind: string, dev: string, type: string, label: string, text?: string, x: number, y: number, w: number, h: number,
  *   poles: { x: number, cid: string, top: string, bot: string, tTop: string, tBot: string }[], ref?: string, refPt?: string,
@@ -420,8 +422,13 @@ export function iecModel(scene, opts = {}) {
     const plcRung = dc ? rungs.find((r) => r.target.e.lk === "plcpower") : null;
     if (plcRung) {
       const plc = devs.find((d) => d.id === plcRung.target.e.dev);
-      sheets.push(plcSheet(src, plc, { net, rep, isWired, vtxt }));
-      if (plcRung.items.length === 1) rungs.splice(rungs.indexOf(plcRung), 1);
+      // Los bornes de paso que haya en esa bajada (p. ej. -X7) se dibujan en
+      // la misma hoja del PLC: no queda una hoja aparte que repite lo mismo.
+      const via = plcRung.items.slice(0, -1);
+      if (via.every((it) => !it.par && /feedthrough$/.test(it.e.type))) {
+        sheets.push(plcSheet(src, plc, { net, rep, isWired, vtxt, via, ctl: opts.controlador ?? null, wiring: spec.wiring ?? [] }));
+        rungs.splice(rungs.indexOf(plcRung), 1);
+      } else sheets.push(plcSheet(src, plc, { net, rep, isWired, vtxt, ctl: opts.controlador ?? null, wiring: spec.wiring ?? [] }));
     }
     const groups = dc
       ? [
@@ -437,6 +444,18 @@ export function iecModel(scene, opts = {}) {
         sheets.push(controlSheet(chunk, { src, title: title + (chunk.part ? ` (${chunk.part})` : ""), rep, spec, dc }));
       }
     }
+  }
+
+  // Salidas del PLC con común compartido (variante de controlador): el borne
+  // de arriba de cada relé es el COM del grupo (COM0, COM1…), no uno propio.
+  const comunesCtl = opts.controlador?.comunes ?? [];
+  if (comunesCtl.length) {
+    const comDe = new Map(comunesCtl.map((g, i) => [g[0], i]));
+    for (const sh of sheets)
+      for (const e of sh.elems ?? []) {
+        const m = e.act === "plc" ? /^Q0_(\d)\.1$/.exec(e.tTop ?? "") : null;
+        if (m && comDe.has(Number(m[1]))) e.com = `COM${comDe.get(Number(m[1]))}`;
+      }
   }
 
   // Numeración y referencias cruzadas: dónde está la bobina de cada equipo
@@ -654,7 +673,8 @@ export function iecModel(scene, opts = {}) {
  * salidas a relé. Cada borne cableado sale con una flecha que remite a la
  * hoja y columna donde está su circuito.
  */
-function plcSheet(src, plc, { net, rep, isWired, vtxt }) {
+function plcSheet(src, plc, { net, rep, isWired, vtxt, via = [], ctl = null, wiring = [] }) {
+  if (ctl?.bornes3d?.regletas?.length) return plcSheetBornera(src, plc, { net, rep, isWired, vtxt, via, ctl, wiring });
   const P = 46; // paso entre bornes
   const yP = RAIL_TOP;
   const yN = RAIL_TOP + 26;
@@ -675,13 +695,44 @@ function plcSheet(src, plc, { net, rep, isWired, vtxt }) {
   const terms = [];
   /** @type {PlcLink[]} */
   const links = [];
+  /** @type {Elem[]} */
+  const elems = [];
   let x = X0 + 70;
   // Bornes que van a un riel de la fuente (COM y alimentación).
   const toRail = (t, tx, label, kind) => {
     const full = `${plc.id}.${t}`;
     terms.push({ x: tx, side: "top", label, kind });
     const y = net(full) === net(src.pos) ? yP : net(full) === net(src.neg) ? yN : null;
-    if (y !== null) {
+    if (y === yP && kind === "pwr" && via.length) {
+      // Del riel al borne del PLC pasando por sus bornes de paso, en orden.
+      const paso = (yBox - yUp) / (via.length + 1);
+      let prev = [yP, rep(src.pos)];
+      via.forEach((it, i) => {
+        const ey = yUp + paso * (i + 0.5) + 20;
+        const el = {
+          key: it.e.key,
+          kind: "contact",
+          dev: it.e.dev,
+          cid: it.e.cid,
+          type: it.e.type,
+          x: tx,
+          y: ey,
+          top: rep(`${it.e.dev}.${it.top}`),
+          bot: rep(`${it.e.dev}.${it.bot}`),
+          tTop: it.top,
+          tBot: it.bot,
+          label: desig(it.e.dev),
+          col: Math.max(0, Math.floor((tx - X0) / COLW)),
+          nc: false,
+          act: null,
+        };
+        elems.push(el);
+        wires.push({ pts: [[tx, prev[0]], [tx, ey - SYM]], rep: prev[1] });
+        prev = [ey + SYM, el.bot];
+      });
+      wires.push({ pts: [[tx, prev[0]], [tx, yBox]], rep: rep(full) });
+      dots.push({ x: tx, y, rep: rep(src.pos) });
+    } else if (y !== null) {
       wires.push({ pts: [[tx, yBox], [tx, y]], rep: rep(full) });
       dots.push({ x: tx, y, rep: rep(full) });
     } else if (isWired(full)) {
@@ -754,7 +805,188 @@ function plcSheet(src, plc, { net, rep, isWired, vtxt }) {
       bot: { y: yN, label: "0 V", rep: rep(src.neg) },
     },
     plc: { dev: plc.id, label: desig(plc.id), name: plc.def?.name ?? "PLC", x: bx, y: yBox, w: bw, h: boxH, terms, links },
-    elems: [],
+    elems,
+    blocks: [],
+    wires,
+    dots,
+    notes: [],
+  });
+}
+
+/**
+ * Hoja del PLC con la bornera real del controlador (variante de una placa
+ * externa, placa.json "controladores" … "bornes3d"): cada regleta con sus
+ * bornes en su orden, los comunes de salida compartidos (COM0, COM1…) y los
+ * puentes entre bornes del propio PLC. Arriba lo de continua (alimentación,
+ * entradas, PT100, RS-485); abajo las salidas a relé.
+ */
+function plcSheetBornera(src, plc, { net, rep, isWired, vtxt, via, ctl, wiring }) {
+  const yP = RAIL_TOP;
+  const yN = RAIL_TOP + 26;
+  const yUp = 180;
+  const yBox = 350;
+  const boxH = 150;
+  const yDown = yBox + boxH + 150;
+  const comunes = ctl.comunes ?? [];
+  const comDe = new Map(comunes.map((g, i) => [g[0], i]));
+  // Nombre de borne del controlador (como en su serigrafía).
+  const etiqueta = (b) => {
+    let m = /^Q(\d)_(\d)\.1$/.exec(b);
+    if (m && m[1] === "0" && comDe.has(Number(m[2]))) return `COM${comDe.get(Number(m[2]))}`;
+    if (m) return `Q${m[1]}.${m[2]} COM`;
+    if ((m = /^Q(\d)_(\d)\.2$/.exec(b))) return `Q${m[1]}.${m[2]}`;
+    if ((m = /^I(\d)_(\d)$/.exec(b))) return `I${m[1]}.${m[2]}`;
+    if ((m = /^PT(\d)_(\d)$/.exec(b))) return m[2];
+    if ((m = /^RS485_(\w+)$/i.exec(b))) return m[1];
+    return b;
+  };
+  const titulo = (bs) => {
+    const n = bs.filter(Boolean);
+    if (n.some((b) => /^I\d_\d$/.test(b))) return "Entradas digitales (DI)";
+    if (n.some((b) => /^PT\d_/.test(b))) return `PT100 ${/^PT(\d)/.exec(n.find((b) => /^PT\d_/.test(b)))[1]}`;
+    if (n.some((b) => /^Q\d_\d/.test(b))) {
+      const c = n.find((b) => /^Q0_\d\.1$/.test(b) && comDe.has(Number(b[3])));
+      const ks = n.filter((b) => /^Q\d_\d\.2$/.test(b)).map((b) => `Q${b[1]}.${b[3]}`);
+      return `Salidas a relé${c ? ` · COM${comDe.get(Number(c[3]))}` : ""}${ks.length ? ` (${ks[0]}–${ks.at(-1)})` : ""}`;
+    }
+    if (n.some((b) => /^(RS485_)?(A|B)$/i.test(b))) return "RS-485";
+    if (n.some((b) => /^24V/.test(b))) return "Alimentación";
+    return n.length ? "" : "Sin uso";
+  };
+  const orden = { arriba: 0, derecha: 1, izquierda: 2, abajo: 3 };
+  const regs = [...ctl.bornes3d.regletas].sort((a, b) => orden[a.lado] - orden[b.lado] || a.desde_mm - b.desde_mm);
+  // Arriba: alimentación primero y luego el resto de continua.
+  const arriba = regs.filter((r) => r.lado !== "abajo").sort((a, b) => Number(!a.bornes.includes("24VDC")) - Number(!b.bornes.includes("24VDC")));
+  const abajo = regs.filter((r) => r.lado === "abajo");
+  // Cables entre dos bornes del mismo PLC: puentes (COM0 → COM1).
+  const propio = (t) => typeof t === "string" && t.startsWith(`${plc.id}.`);
+  const puentes = wiring.filter((w) => propio(w.from) && propio(w.to));
+  const enPuente = new Set(puentes.flatMap((w) => [w.from, w.to]));
+  const soloPuente = (full) => !wiring.some((w) => (w.from === full || w.to === full) && !(propio(w.from) && propio(w.to)));
+  const otroLado = (full) => {
+    const w = wiring.find((x) => x.from === full || x.to === full);
+    return w ? (w.from === full ? w.to : w.from) : "";
+  };
+  /** @type {Wire[]} */
+  const wires = [];
+  /** @type {Dot[]} */
+  const dots = [];
+  /** @type {PlcTerm[]} */
+  const terms = [];
+  /** @type {PlcLink[]} */
+  const links = [];
+  /** @type {PlcGroup[]} */
+  const groups = [];
+  /** @type {Elem[]} */
+  const elems = [];
+  /** @type {Map<string, number>} */
+  const xDe = new Map();
+  /** @type {Map<string, "top" | "bot">} */
+  const ladoDe = new Map();
+  const borne = (b, tx, side) => {
+    const full = b ? `${plc.id}.${b}` : "";
+    const wired = !!b && isWired(full);
+    const yEdge = side === "top" ? yBox : yBox + boxH;
+    const kind = !b ? "free" : /^24V|^M\d$/.test(b) && side === "top" && /^24V|^M0$/.test(b) ? "pwr" : side === "top" ? "in" : "out";
+    terms.push({ x: tx, side, label: b ? etiqueta(b) : "", kind, free: !wired });
+    if (!b) return;
+    xDe.set(full, tx);
+    ladoDe.set(full, side);
+    if (!wired) return;
+    const n = net(full);
+    if (n === net(src.pos) && b === "24VDC" && via.length) {
+      // Del riel +24 V al borne pasando por sus bornes de paso.
+      const paso = (yBox - yUp) / (via.length + 1);
+      let prev = [yP, rep(src.pos)];
+      via.forEach((it, i) => {
+        const ey = yUp + paso * (i + 0.5) + 20;
+        const el = { key: it.e.key, kind: "contact", dev: it.e.dev, cid: it.e.cid, type: it.e.type, x: tx, y: ey, top: rep(`${it.e.dev}.${it.top}`), bot: rep(`${it.e.dev}.${it.bot}`), tTop: it.top, tBot: it.bot, label: desig(it.e.dev), col: Math.max(0, Math.floor((tx - X0) / COLW)), nc: false, act: null };
+        elems.push(/** @type {Elem} */ (el));
+        wires.push({ pts: [[tx, prev[0]], [tx, ey - SYM]], rep: prev[1] });
+        prev = [ey + SYM, el.bot];
+      });
+      wires.push({ pts: [[tx, prev[0]], [tx, yBox]], rep: rep(full) });
+      dots.push({ x: tx, y: yP, rep: rep(src.pos) });
+      return;
+    }
+    if (side === "top" && (n === net(src.pos) || n === net(src.neg))) {
+      const y = n === net(src.pos) ? yP : yN;
+      wires.push({ pts: [[tx, yBox], [tx, y]], rep: rep(full) });
+      dots.push({ x: tx, y, rep: rep(full) });
+      return;
+    }
+    if (enPuente.has(full) && soloPuente(full)) return;
+    const yL = side === "top" ? yUp : yDown;
+    wires.push({ pts: [[tx, yEdge], [tx, yL]], rep: rep(full) });
+    let m;
+    if ((m = /^I(\d)_(\d)$/.exec(b))) links.push({ x: tx, y: yL, dir: "up", key: `${plc.id}.${b}`, io: `I${m[1]}.${m[2]}`, at: "", desc: "" });
+    else if ((m = /^Q(\d)_(\d)\.2$/.exec(b))) links.push({ x: tx, y: yL, dir: "down", key: `${plc.id}.Q${m[1]}_${m[2]}`, part: "no", io: `Q${m[1]}.${m[2]}`, at: "", desc: "" });
+    else if ((m = /^Q(\d)_(\d)\.1$/.exec(b))) links.push({ x: tx, y: yL, dir: side === "top" ? "up" : "down", key: `${plc.id}.Q${m[1]}_${m[2]}`, part: "com", io: `Q${m[1]}.${m[2]}`, com: etiqueta(b), at: "", desc: "" });
+    else links.push({ x: tx, y: yL, dir: side === "top" ? "up" : "down", key: full, at: "", desc: otroLado(full) });
+  };
+  // Regletas de salida sin bornes en la escena (p. ej. Q1.x del controlador,
+  // que el Sim todavía no maneja): se nombran COMn + Q1.k como en el equipo.
+  let libres = 0;
+  const fila = (lista, side, P, GAP) => {
+    let x = X0 + 70;
+    for (const r of lista) {
+      const x1 = x;
+      let nombres = null;
+      if (side === "bot" && r.bornes.every((b) => !b) && r.bornes.length === 5) {
+        const c = comunes.length + libres;
+        nombres = [`COM${c}`, ...[0, 1, 2, 3].map((k) => `Q1.${libres * 4 + k}`)];
+        libres++;
+      }
+      r.bornes.forEach((b, i) => {
+        borne(b, x + i * P, side);
+        if (nombres) terms[terms.length - 1].label = nombres[i];
+      });
+      const x2 = x + (r.bornes.length - 1) * P;
+      const tit = nombres ? `Sin uso · ${nombres[0]}` : titulo(r.bornes);
+      groups.push({ side, x1, x2, title: tit, free: r.bornes.every((b) => !b) });
+      x = x2 + P + GAP;
+    }
+    return x - P - GAP;
+  };
+  const xTop = fila(arriba, "top", 34, 22);
+  const xBot = fila(abajo, "bot", 30, 22);
+  // Puentes entre bornes del PLC, dibujados por fuera del módulo.
+  /** @type {PlcBridge[]} */
+  const bridges = [];
+  puentes.forEach((w, i) => {
+    const xa = xDe.get(w.from);
+    const xb = xDe.get(w.to);
+    if (xa == null || xb == null) return;
+    const lado = ladoDe.get(w.from) ?? "bot";
+    const y = lado === "top" ? yBox - 22 - i * 12 : yBox + boxH + 22 + i * 12;
+    const yE = lado === "top" ? yBox : yBox + boxH;
+    const r = rep(w.from);
+    wires.push({ pts: [[xa, yE], [xa, y], [xb, y], [xb, yE]], rep: r });
+    dots.push({ x: xa, y, rep: r });
+    bridges.push({ x1: Math.min(xa, xb), x2: Math.max(xa, xb), y, label: `puente ${etiqueta(w.from.slice(plc.id.length + 1))}–${etiqueta(w.to.slice(plc.id.length + 1))}`, rep: r });
+  });
+  const bx = X0 + 30;
+  const bw = Math.max(xTop, xBot) + 30 - bx;
+  const used = Math.ceil((bx + bw + 30 - X0) / COLW);
+  return /** @type {Sheet} */ ({
+    n: 0,
+    id: "",
+    kind: "plc",
+    title: `PLC y alimentación ${vtxt}`,
+    src: src.id,
+    srcKind: src.kind,
+    w: X0 + COLW * used + 40,
+    h: yDown + 110,
+    cols: Math.max(used, 4),
+    used,
+    colW: COLW,
+    x0: X0,
+    rails: {
+      top: { y: yP, label: `+${src.volts} V`, rep: rep(src.pos), desig: `${desig(src.dev.id)} ${vtxt}` },
+      bot: { y: yN, label: "0 V", rep: rep(src.neg) },
+    },
+    plc: { dev: plc.id, label: desig(plc.id), name: ctl.nombre ?? plc.def?.name ?? "PLC", x: bx, y: yBox, w: bw, h: boxH, terms, links, groups, bridges },
+    elems,
     blocks: [],
     wires,
     dots,
@@ -793,8 +1025,25 @@ function linkPlc(sheets, rows, at) {
       break;
     }
     const r = ln.io ? byIo.get(ln.io) : null;
-    if (r) ln.desc = ln.part === "com" ? `${ln.io} COM` : [r.desc, r.equip.split(" ")[0]].filter(Boolean).join(" ");
+    if (r) ln.desc = ln.part === "com" ? (ln.com ?? `${ln.io} COM`) : [r.desc, r.equip.split(" ")[0]].filter(Boolean).join(" ");
   }
+  // Común compartido (COM0 de Q0.0–Q0.3): todas sus salidas remiten al mismo
+  // borne del módulo.
+  const deCom = new Map();
+  for (const s of sheets) for (const e of s.elems) if (e.com && e.ref) deCom.set(e.com, [e.ref, e.refPt]);
+  for (const s of sheets) for (const e of s.elems) if (e.com && !e.ref && deCom.has(e.com)) [e.ref, e.refPt] = deCom.get(e.com);
+  // Común que llega por un puente desde otro (COM1 desde COM0): remite a su
+  // borne en el módulo, donde se ve el puente (el texto queda corto para no
+  // montarse sobre la columna vecina).
+  for (const s of sheets)
+    for (const e of s.elems) {
+      if (!e.com || e.ref) continue;
+      const t = ps.plc.terms.find((x) => x.label === e.com);
+      if (!t) continue;
+      const by = ps.plc.y + (t.side === "top" ? 0 : ps.plc.h);
+      e.ref = at(ps, t.x, by);
+      e.refPt = ptOf(t.x, by);
+    }
 }
 
 /**
@@ -1328,7 +1577,7 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
     colW: COLW,
     x0: X0,
     rails: {
-      top: { y: RAIL_TOP, label: dc ? `+${src.volts} V` : src.lname ?? "L", rep: posRep, desig: `${desig(src.dev.id)} ${vt}${src.via ? ` (por ${src.via})` : ""}` },
+      top: { y: RAIL_TOP, label: dc ? `+${src.volts} V` : src.lname ?? "L", rep: posRep, desig: `${src.lname && src.via ? `${src.lname}: ` : ""}${desig(src.dev.id)} ${vt}${src.via ? ` por ${src.via}` : ""}` },
       bot: { y: railBot, label: dc ? "0 V" : src.nname ?? "N", rep: negRep },
     },
     elems,
