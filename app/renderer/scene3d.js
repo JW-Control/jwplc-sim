@@ -2449,7 +2449,6 @@ function seguirCable(i) {
     l.hc.raycast = () => {};
     l.hc.userData.__isHi = true;
     g.add(l.hc);
-    bola(c0.getPoint(0), g, RH);
   }
   if (card) {
     const c = g.userData.cableado?.cables.find((x) => x.i === i);
