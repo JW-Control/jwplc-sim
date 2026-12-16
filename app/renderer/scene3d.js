@@ -7569,7 +7569,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const Z_CARA = -0.012;
     const Z_MAZO = Z_CARA - R - 0.0035;
     // Espiral del mazo (gabinete mural): boca junto a la bisagra, eje y radio.
-    const BOCA = 0.012;
+    // Distancia mínima del mazo al doblez de la puerta (canto, burlete).
+    const MARGEN_DOBLEZ = 0.035;
+    const BOCA = 0.026;
     const RADIO_ESP = 0.0095;
     const Z_ESP = Z_MAZO - 0.006;
     // Filas de mandos de la puerta (por altura), de arriba abajo.
@@ -7633,10 +7635,15 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const filas = filasPuerta();
         fi = filas.reduce((bi, f, i) => (Math.abs(f.cy - p.cy) < Math.abs(filas[bi].cy - p.cy) ? i : bi), 0);
         const fila = filas[fi];
-        arriba = lt ? (lt[3] ?? lt[1]) >= 0 : up;
+        arriba = lt ? (typeof lt[3] === "boolean" ? lt[3] : lt[1] >= 0) : up;
+        // Regleta lateral: el cable va hacia el lado del espiral (el camino
+        // más corto), no siempre hacia arriba.
+        if (lt?.[4] && lt[4][0] !== 0) arriba = p.cy + lt[1] < loomY;
         yCh = arriba
           ? fi > 0 ? (filas[fi - 1].bot + fila.top) / 2 : fila.top + 0.022
           : fi < filas.length - 1 ? (fila.bot + filas[fi + 1].top) / 2 : fila.bot - 0.022;
+        // Lejos del doblez de la puerta (marco y burlete): sobre la lámina plana.
+        yCh = Math.max(MARGEN_DOBLEZ, Math.min(H - MARGEN_DOBLEZ, yCh));
       }
       return { id, tid, p, t, up, ks, hw, lt, x, y, fi, arriba, yCh };
     };
@@ -7658,7 +7665,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         }
       }
       const libre = Math.min(...[...doorAt.values()].map((q) => q.cx - (q.w ?? 0.05 * (q.s ?? 1)) / 2)) - 0.006;
-      const X0 = 0.016;
+      const X0 = MARGEN_DOBLEZ;
       const GAPB = 0.005;
       const orden = (b) => [...b.keys()].sort((a, c) => Math.abs(c / 1000 - loomY) - Math.abs(a / 1000 - loomY));
       let maxCols = 3;
@@ -7724,7 +7731,17 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         // Canto del mando por donde sale el cable (por detrás de su cuerpo).
         const yE = p.cy + sy * (hh / 2 + 0.003);
         const xs = x;
-        x = sale ? x + sale[0] * 0.008 : x;
+        // Salida lateral: cada cable en su columna, el del tornillo más cerca
+        // del canal por dentro, así los de una regleta no se cruzan.
+        if (sale) {
+          const cab = new Set(tidsOf(id));
+          const mios = Object.entries(p.terms)
+            .filter(([t, v]) => cab.has(t) && v[4] && v[4][0] === sale[0] && Math.sign(yCh - (p.cy + v[1])) === sy)
+            .sort((u, v) => Math.abs(yCh - p.cy - u[1][1]) - Math.abs(yCh - p.cy - v[1][1]))
+            .map(([t]) => t);
+          const jl = Math.max(0, mios.indexOf(split(end)[1]));
+          x = x + sale[0] * (0.007 + jl * d);
+        }
         const s = sale
           ? salidaBorne({ pos: [xs, y, z0], sale, fin: [x, yE, z0], llega: [0, sy, 0], recto: 0.004 })
           : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005 });
@@ -7782,6 +7799,93 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       mark(end, hinge, x, y, bench ? -0.012 : lt ? lt[2] - 0.008 : -0.058);
       return id;
     };
+    // Gabinete mural: cable entre dos mandos de la misma puerta (salida del
+    // controlador a un piloto, puente entre comunes): se queda en la puerta,
+    // por los canales y el tronco, sin pasar por el espiral al tablero.
+    const doorLocal = (eA, eB, hex, dc) => {
+      const d = d2;
+      const r = 0.01;
+      const ga = geoPuerta(eA);
+      const gb = geoPuerta(eB);
+      const bun = doorBundles[dc ? "dc" : "ac"];
+      // Puente entre dos bornes de la misma regleta lateral: por detrás de ella.
+      if (ga.id === gb.id && ga.lt?.[4] && gb.lt?.[4] && ga.lt[4].join() === gb.lt[4].join()) {
+        const sa = ga.lt[4];
+        const pa = [ga.x, ga.y, ga.lt[2]];
+        const pb = [gb.x, gb.y, gb.lt[2]];
+        const off = (q, k) => [q[0] + sa[0] * k, q[1] + sa[1] * k, q[2] - 0.002];
+        const c = new THREE.CatmullRomCurve3([pa, off(pa, 0.004), off(pa, 0.007), off(pb, 0.007), off(pb, 0.004), pb].map((q) => new THREE.Vector3(...q)), false, "centripetal");
+        hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 48, R * 0.9, 6, false), wm(hex)));
+        mark(eA, hinge, pa[0], pa[1], pa[2] - 0.004);
+        mark(eB, hinge, pb[0], pb[1], pb[2] - 0.004);
+        return;
+      }
+      const lane = (g) => {
+        const kCh = Math.round(g.yCh * 1000);
+        const kc = nth(`canal:${dc ? "dc" : "ac"}:${kCh}`);
+        const fr = plan[dc ? "dc" : "ac"].franjas?.get(kCh) ?? { x: 0.04, cols: 3 };
+        return { kCh, yL: g.yCh + (dc ? -1 : 1) * (0.004 + (kc % 3) * d), zL: Z_MAZO - Math.floor(kc / 3) * d, xv: fr.x + (kc % fr.cols) * d, zT: Z_MAZO - Math.floor(kc / fr.cols) * d };
+      };
+      const sal = (g, yL) => {
+        const { p, lt, y, ks } = g;
+        let x = g.x;
+        const hh = p.h ?? 0.05 * ks;
+        const sale = lt?.[4] ?? null;
+        const z0 = lt ? (sale ? lt[2] : lt[2] - 0.004) : -0.05;
+        const sy = yL > y ? 1 : -1;
+        const yE = p.cy + sy * (hh / 2 + 0.003);
+        const xs = x;
+        if (sale) x += sale[0] * (0.007 + nth(`lat:${g.id}|${sale[0]}|${sy}`) * d);
+        const s = sale
+          ? salidaBorne({ pos: [xs, y, z0], sale, fin: [x, yE, z0], llega: [0, sy, 0], recto: 0.004 })
+          : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005 });
+        mark(g === ga ? eA : eB, hinge, xs, y, z0 - 0.004);
+        return { pts: s.puntos, x, sy, yE, z0 };
+      };
+      const la = lane(ga);
+      const mismo = Math.round(ga.yCh * 1000) === Math.round(gb.yCh * 1000);
+      const lb = mismo ? la : lane(gb);
+      const A = sal(ga, la.yL);
+      const B = sal(gb, lb.yL);
+      const baja = (S, yL, zL) => [[S.x, S.yE + S.sy * 0.006, (S.z0 + zL) / 2], [S.x, yL - S.sy * r, zL]];
+      let medio;
+      if (mismo) {
+        const dir = Math.sign(B.x - A.x) || 1;
+        medio = [...baja(A, la.yL, la.zL), [A.x + dir * r, la.yL, la.zL], [B.x - dir * r, la.yL, la.zL], ...baja(B, la.yL, la.zL).reverse()];
+      } else {
+        const xv = Math.min(la.xv, lb.xv);
+        const vy = Math.sign(lb.yL - la.yL);
+        medio = [
+          ...baja(A, la.yL, la.zL),
+          [A.x - r, la.yL, la.zL],
+          [xv + r, la.yL, la.zL],
+          [xv, la.yL + vy * r, la.zT],
+          [xv, lb.yL - vy * r, la.zT],
+          [xv + r, lb.yL, lb.zL],
+          [B.x - r, lb.yL, lb.zL],
+          ...baja(B, lb.yL, lb.zL).reverse(),
+        ];
+        const tr = bun.tronco;
+        tr.x1 = Math.min(tr.x1, xv);
+        tr.x2 = Math.max(tr.x2, xv);
+        tr.y1 = Math.min(tr.y1, la.yL, lb.yL);
+        tr.y2 = Math.max(tr.y2, la.yL, lb.yL);
+        tr.zs = Math.min(tr.zs, la.zT);
+      }
+      const pts = [...A.pts, ...medio, ...[...B.pts].reverse()];
+      const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
+      hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 96, R * 0.9, 6, false), wm(hex)));
+      for (const [g, l, S] of [[ga, la, A], [gb, lb, B]]) {
+        const ch = bun.canales.get(g.yCh) ?? { y1: l.yL, y2: l.yL, x2: S.x, zs: l.zL };
+        ch.y1 = Math.min(ch.y1, l.yL);
+        ch.y2 = Math.max(ch.y2, l.yL);
+        ch.x2 = Math.max(ch.x2, S.x - r);
+        ch.zs = Math.min(ch.zs, l.zL);
+        bun.canales.set(g.yCh, ch);
+      }
+      bun.rows = Math.max(bun.rows, 1);
+      doorWires++;
+    };
     // Clavijas ya enchufadas en cada borne banana (la siguiente va encima).
     const stackAt = new Map();
     const plcId = devs.find((d) => d.type === "jwsim/jwplc-basic")?.id ?? "plc";
@@ -7830,6 +7934,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // Laboratorio: lo que va a un equipo de la placa (bobina, final de carrera)
       // está cableado por dentro del banco (sin bornera de salida a la planta).
       if (kit && kind.includes("field")) continue;
+      if (EPL && !bench && kind[0] === "door" && kind[1] === "door") {
+        doorLocal(w.from, w.to, hex, esDC(w));
+        continue;
+      }
       const puntas = [null, null];
       ends.forEach((e, i) => {
         if (kind[i] === "rail") {
