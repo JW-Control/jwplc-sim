@@ -7474,7 +7474,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     };
     // Mandos de la puerta: el cable sale del bloque de contactos y baja por
     // el borde de la bisagra hasta el mazo.
-    const loomY = H * 0.42;
+    let loomY = H * 0.42;
     let doorWires = 0;
     // Mazos de la puerta (gabinete mural): uno de corriente continua (24 VDC,
     // entradas, PT100, RS-485) y otro de alterna (salidas, pilotos,
@@ -7501,6 +7501,13 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       filasCache = filas.sort((a, b) => b.cy - a.cy);
       return filasCache;
     };
+    // Gabinete mural: el mazo baja a la bisagra por debajo de la última fila
+    // de mandos, así todos los cables bajan por el tronco en el mismo sentido
+    // (sin cruces ni nudos al doblar hacia la bisagra).
+    if (EPL && !bench && doorAt.size) {
+      const f = filasPuerta();
+      loomY = Math.max(0.07, f[f.length - 1].bot - 0.07);
+    }
     const DC_END = /\.(24VDC|M0|M1|I\d+_\d+|PT\d+_\d+|RS485_\w+|\+V\d?|-V\d?)$/;
     const esDC = (w) => {
       const pid = rvOf(w)?.proteccion?.id;
@@ -7519,7 +7526,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // Con ficha de la biblioteca: el borne real, detrás de la puerta.
       const lt = p.terms?.[tid] ?? null;
       const x = lt ? p.cx + lt[0] : p.cx - hw / 2 + fx * hw;
-      const y = lt ? p.cy + lt[1] : p.cy + (up ? 1 : -1) * (p.h ? p.h / 2 - 0.01 : 0.026 * ks);
+      // Equipo sin ficha con caja (PLC de la puerta): el borne en el canto de
+      // la caja, por fuera; si no, el cable salía de adentro y la atravesaba.
+      const y = lt ? p.cy + lt[1] : p.cy + (up ? 1 : -1) * (p.h ? (EPL && !bench ? p.h / 2 + 0.002 : p.h / 2 - 0.01) : 0.026 * ks);
       const k = EPL && !bench ? doorBundle.n++ : doorWires;
       doorWires++;
       // Cada cable con su propio carril, a más de un diámetro del vecino (si no,
@@ -7554,8 +7563,13 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const sgL = dc ? -1 : 1; // AC sobre el centro del canal, DC bajo él
         const yL = yCh + sgL * (0.004 + (kc % 3) * d);
         const zL = Z_MAZO - Math.floor(kc / 3) * d;
-        const xv = (dc ? 0.078 : 0.042) + (k % 3) * d;
-        const zT = Z_MAZO - Math.floor(k / 3) * d;
+        // Tronco: cada canal tiene su franja (el de más arriba, junto a la
+        // bisagra; los de abajo, más afuera), así el que dobla hacia abajo no
+        // cruza a los que ya bajan. DC al lado de AC, sin mezclarse.
+        const nCh = filas.length + 1;
+        const ci = arriba ? fi : fi + 1;
+        const xv = 0.03 + (dc ? nCh * 3 * d + 0.012 : 0) + ci * 3 * d + (kc % 3) * d;
+        const zT = Z_MAZO - Math.floor(kc / 3) * d;
         const z0 = lt ? lt[2] - 0.004 : -0.05;
         const sy = yL > y ? 1 : -1;
         // Canto del mando por donde sale el cable (por detrás de su cuerpo).
