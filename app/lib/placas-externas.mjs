@@ -95,9 +95,36 @@ function controladores(dir, raw) {
       tapa: file(c.tapa, /\.png$/i),
       comunes,
       pt100: Number.isInteger(c.pt100) && c.pt100 > 0 && c.pt100 <= 4 ? c.pt100 : 0,
+      bornes3d: bornes3d(c.bornes3d),
     };
   }
   return out;
+}
+
+// Bornes 3D del controlador en la tapa (opcional): regletas por el canto del
+// cuerpo, visto desde el frente (desde afuera de la puerta).
+//   { "estado": "estimado", "nota": "…",
+//     "regletas": [ { "lado": "arriba" | "abajo" | "izquierda" | "derecha",
+//                     "desde_mm": 12.5,  // del borde izquierdo (arriba/abajo) o
+//                                         // de arriba (izquierda/derecha) del
+//                                         // frente al primer tornillo
+//                     "paso_mm": 5.08,
+//                     "bornes": ["24VDC", "M0", null] } ] }  // null: sin uso
+export function bornes3d(raw) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.regletas)) return null;
+  const LADOS = new Set(["arriba", "abajo", "izquierda", "derecha"]);
+  const regletas = [];
+  for (const r of raw.regletas.slice(0, 16)) {
+    if (!r || !LADOS.has(r.lado) || !Array.isArray(r.bornes) || !r.bornes.length || r.bornes.length > 24) continue;
+    const desde = Number(r.desde_mm);
+    const paso = Number(r.paso_mm ?? 5.08);
+    if (!Number.isFinite(desde) || desde < 0 || desde > 200 || !(paso >= 2 && paso <= 15)) continue;
+    const bornes = r.bornes.map((b) => (typeof b === "string" && /^[\w.+-]{1,24}$/.test(b) ? b : null));
+    regletas.push({ lado: r.lado, desde_mm: desde, paso_mm: paso, bornes });
+  }
+  if (!regletas.length) return null;
+  const txt = (v) => (typeof v === "string" ? v.slice(0, 200) : null);
+  return { estado: txt(raw.estado) ?? "estimado", nota: txt(raw.nota), regletas };
 }
 
 // Variantes de controlador de todas las placas externas ({ nombre: {...} }).

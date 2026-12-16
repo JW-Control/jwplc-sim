@@ -27,6 +27,11 @@ const GRAVITY = 12.0; // m/s² caída al soltar el vuelo
 const DIST_MAX = 2.4; // m máximos de alejamiento con la rueda (3 pasos de ~0,8 m)
 const STEP_UP = 0.45; // desnivel máximo de un paso a otro
 const REACH = 2.6; // distancia para accionar un mando
+// Enfocar (Z o botón derecho mantenido): zoom de la vista, como una lupa.
+const ZOOM_MIN = 2;
+const ZOOM_MAX = 8;
+const ZOOM_TAU = 0.12; // s: constante de la transición entre la vista normal y el zoom
+const PARTE = { boton_marcha: "pulsador de marcha (I)", boton_paro: "pulsador de paro (O)", boton_test: "TEST", perilla_ajuste: "perilla de ajuste (clic: sube un paso)" };
 const ACT = { lever: "palanca", knob: "perilla", push: "empujador manual", r1: "perilla rango T1", t1: "perilla ajuste T1", r2: "perilla rango T2", t2: "perilla ajuste T2", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
 
 export function setupCaminar({ V, host, canvas }) {
@@ -44,7 +49,14 @@ export function setupCaminar({ V, host, canvas }) {
     keys: new Set(),
     saved: null,
     last: 0,
+    // Enfocar: pedido (tecla o botón), aumento elegido con la rueda y aumento actual (transición).
+    zoomKey: false,
+    zoomBtn: false,
+    zoomAim: 4,
+    zoom: 1,
+    fov0: 0,
   };
+  const zooming = () => st.zoomKey || st.zoomBtn;
 
   // ---- interfaz: botón, mira y ayuda
   const btn = document.createElement("button");
@@ -67,6 +79,7 @@ export function setupCaminar({ V, host, canvas }) {
       <span id="vw-lock">Clic en la vista para mirar con el mouse</span>
       <span>W A S D o flechas: caminar · Mayús: correr</span>
       <span>Rueda: alejar cámara / volver a 1.ª persona</span>
+      <span>Z o botón derecho (mantener): enfocar · Rueda mientras enfoca: más o menos aumento</span>
       <span>Doble Espacio: flotar y volar (Espacio sube, C/Ctrl baja)</span>
       <span>Clic: accionar lo que está en la mira o cablear (borne → borne)</span>
       <span>Esc: soltar el mouse · Esc otra vez: salir</span>
@@ -243,7 +256,10 @@ export function setupCaminar({ V, host, canvas }) {
   function start() {
     const model = activeTarget();
     if (!model || st.active) return false;
-    st.saved = { pos: V.camera.position.clone(), target: V.controls.target.clone(), quat: V.camera.quaternion.clone() };
+    st.saved = { pos: V.camera.position.clone(), target: V.controls.target.clone(), quat: V.camera.quaternion.clone(), fov: V.camera.fov };
+    st.fov0 = V.camera.fov;
+    st.zoom = 1;
+    st.zoomKey = st.zoomBtn = false;
     const sp = model.walk.spawn;
     Object.assign(st, {
       active: true,
@@ -284,7 +300,12 @@ export function setupCaminar({ V, host, canvas }) {
     labelsDepth(false);
     btn.classList.remove("on");
     btn.setAttribute("aria-pressed", "false");
+    st.zoomKey = st.zoomBtn = false;
+    st.zoom = 1;
+    hud.classList.remove("zoom");
     if (st.saved) {
+      V.camera.fov = st.saved.fov;
+      V.camera.updateProjectionMatrix();
       V.camera.position.copy(st.saved.pos);
       V.camera.quaternion.copy(st.saved.quat);
       V.controls.target.copy(st.saved.target);
@@ -298,9 +319,11 @@ export function setupCaminar({ V, host, canvas }) {
 
   // ---- mouse: capturado para mirar; sin captura, arrastrar también mira
   const locked = () => document.pointerLockElement === canvas;
+  // Con zoom, el mouse gira menos (mismo movimiento en pantalla).
   const look = (mx, my) => {
-    st.yaw -= mx * 0.0024;
-    st.pitch = Math.max(-1.35, Math.min(1.35, st.pitch - my * 0.0024));
+    const k = 0.0024 / st.zoom;
+    st.yaw -= mx * k;
+    st.pitch = Math.max(-1.35, Math.min(1.35, st.pitch - my * k));
   };
   document.addEventListener("pointerlockchange", () => {
     $("vw-lock").textContent = locked() ? "Mouse capturado: mueva para mirar" : "Clic en la vista para mirar con el mouse";
@@ -315,6 +338,13 @@ export function setupCaminar({ V, host, canvas }) {
     "pointerdown",
     (e) => {
       if (!st.active || e.__walk || V.folioOpen || e.target !== canvas) return;
+      if (e.button === 2) {
+        // Botón derecho mantenido: enfocar.
+        st.zoomBtn = true;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (!locked()) {
         // Sin captura: un clic sobre un borne banana o un cable cablea (como fuera de Caminar).
         if (e.button === 0 && (V.labJackAt?.(e.clientX, e.clientY) || V.labCordAt?.(e.clientX, e.clientY))) return;
@@ -341,13 +371,22 @@ export function setupCaminar({ V, host, canvas }) {
     look(e.clientX - drag.x, e.clientY - drag.y);
     drag = { x: e.clientX, y: e.clientY };
   });
-  window.addEventListener("pointerup", () => (drag = null));
+  window.addEventListener("pointerup", (e) => {
+    drag = null;
+    if (e.button === 2) st.zoomBtn = false;
+  });
+  canvas.addEventListener("contextmenu", (e) => st.active && e.preventDefault());
   canvas.addEventListener(
     "wheel",
     (e) => {
       if (!st.active || V.folioOpen) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (zooming()) {
+        // Enfocando, la rueda cambia el aumento.
+        st.zoomAim = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, st.zoomAim * (e.deltaY < 0 ? 1.25 : 0.8)));
+        return;
+      }
       const next = Math.max(0, Math.min(DIST_MAX, st.dist + e.deltaY * 0.008));
       st.dist = next < 0.08 ? 0 : next;
     },
@@ -366,6 +405,12 @@ export function setupCaminar({ V, host, canvas }) {
         return;
       }
       const k = e.code;
+      if (k === "KeyZ") {
+        st.zoomKey = true;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (k === "Space" && !e.repeat) {
         const now = performance.now();
         if (now - st.lastSpace < 320) {
@@ -384,8 +429,18 @@ export function setupCaminar({ V, host, canvas }) {
     },
     { capture: true },
   );
-  window.addEventListener("keyup", (e) => st.keys.delete(e.code), { capture: true });
-  window.addEventListener("blur", () => st.keys.clear());
+  window.addEventListener(
+    "keyup",
+    (e) => {
+      st.keys.delete(e.code);
+      if (e.code === "KeyZ") st.zoomKey = false;
+    },
+    { capture: true },
+  );
+  window.addEventListener("blur", () => {
+    st.keys.clear();
+    st.zoomKey = st.zoomBtn = false;
+  });
 
   // ---- cada cuadro
   const ray = new THREE.Raycaster();
@@ -393,7 +448,8 @@ export function setupCaminar({ V, host, canvas }) {
   function aimed() {
     if (!V.hits?.length) return null;
     ray.setFromCamera(center, V.camera);
-    ray.far = REACH + st.dist;
+    // Enfocando se alcanza más lejos (se elige lo que se ve de cerca).
+    ray.far = REACH * Math.max(1, st.zoom) + st.dist;
     return V.pickRay ? V.pickRay(ray) : (() => {
       const hit = ray.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
       return hit ? V.hits.find((h) => h.mesh === hit.object) : null;
@@ -468,6 +524,16 @@ export function setupCaminar({ V, host, canvas }) {
     st.last = now;
     step(model, dt, st.keys);
     place(model);
+    // Enfocar: el aumento sigue al pedido con una transición suave.
+    const zAim = zooming() ? st.zoomAim : 1;
+    st.zoom += (zAim - st.zoom) * (1 - Math.exp(-dt / ZOOM_TAU));
+    if (Math.abs(zAim - st.zoom) < 0.002) st.zoom = zAim;
+    const fov = (2 * Math.atan(Math.tan((st.fov0 * Math.PI) / 360) / st.zoom) * 180) / Math.PI;
+    if (Math.abs(V.camera.fov - fov) > 1e-4) {
+      V.camera.fov = fov;
+      V.camera.updateProjectionMatrix();
+    }
+    hud.classList.toggle("zoom", st.zoom > 1.05);
     if ((st.frame = (st.frame ?? 0) + 1) % 30 === 0) labelsDepth(true); // rótulos nuevos tras reconstruir
     const run = !!window.JwsimScene?.running?.();
     const tg = $("vw-target");
@@ -500,8 +566,8 @@ export function setupCaminar({ V, host, canvas }) {
     if (cd) tg.textContent = `Clic: elegir el cable ${cd.from} → ${cd.to} (Supr lo quita)`;
     else if (h?.door) tg.textContent = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
     else if (h?.folio) tg.textContent = "Clic: abrir planos del tablero";
-    else if (h && !run) tg.textContent = `${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : ""} · Inicia la simulación para accionar`;
-    else if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
+    else if (h && !run) tg.textContent = `${h.id}${h.act ? ` · ${h.etq ?? PARTE[h.parte] ?? ACT[h.act] ?? h.act}` : ""} · Inicia la simulación para accionar`;
+    else if (h) tg.textContent = `Clic: ${h.id}${h.act ? ` · ${h.etq ?? PARTE[h.parte] ?? ACT[h.act] ?? h.act}` : h.key ? " (botonera)" : ""}`;
     tg.classList.toggle("warn", !!h && !h.door && !h.folio && !run);
     $("vw-where").textContent = where(model);
     return true;
@@ -560,7 +626,13 @@ export function setupCaminar({ V, host, canvas }) {
     get active() {
       return st.active;
     },
-    state: () => ({ active: st.active, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch, dist: st.dist, fly: st.fly, vy: st.vy }),
+    state: () => ({ active: st.active, x: st.x, y: st.y, z: st.z, yaw: st.yaw, pitch: st.pitch, dist: st.dist, fly: st.fly, vy: st.vy, zoom: st.zoom, fov: V.camera.fov }),
+    /** Para pruebas: enfocar como con la tecla Z (on/off) y el aumento elegido. */
+    enfocar(on, aumento = st.zoomAim) {
+      st.zoomKey = !!on;
+      st.zoomAim = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Number(aumento) || st.zoomAim));
+      return st.zoomAim;
+    },
     /** Para pruebas: coloca al caminante (coordenadas del edificio) y su vista. */
     put(x, z, yaw = st.yaw, pitch = st.pitch, y = null) {
       const model = activeTarget();

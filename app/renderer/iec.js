@@ -243,8 +243,10 @@
   const gotoT = (x, y, ref, anchor = "start", pt) => (ref ? T(x, y, ref, "iec-ref iec-xref", anchor, goA(ref, pt)) : "");
   const hitOf = (e) => `<rect class="iec-hitbox" x="${e.x - 26}" y="${e.y - SYM - 4}" width="52" height="${2 * SYM + 8}"/>`;
   const isFlashing = (dev) => !!S.flash && (S.flash.dev === dev || S.flashDevs?.has(dev));
+  // Equipo elegido en la lista de componentes: se marcan todas sus partes.
+  const pickCls = (dev) => (S.pick?.has(dev) ? " picked" : "");
   const wrapEl = (sh, e, inner) => {
-    const flash = isFlashing(e.dev) ? " flash" : "";
+    const flash = (isFlashing(e.dev) ? " flash" : "") + pickCls(e.dev);
     const sel = S.edit?.key === e.key && S.edit?.sheet === sh.n ? " sel" : "";
     const fz = forcedOf(sh, e);
     return `<g class="iec-el${flash}${sel}${fz ? " iec-forced" : ""}" data-dev="${esc(e.dev)}" data-cid="${esc(e.cid)}" data-key="${esc(e.key)}">${hitOf(e)}${inner}${forceTag(e, fz)}</g>`;
@@ -291,8 +293,8 @@
     if (isC && e.io) lab += T(e.x + 19, e.y + 4, e.io, "iec-io", "start");
     if (e.ref) lab += T(lx, e.y + 11, `/${e.ref}`, "iec-ref", "end", goA(e.ref, e.refPt));
     // Bornes.
-    const tt = T(e.x + 5, e.y - SYM + 7, e.tTop, "iec-term", "start") + T(e.x + 5, e.y + SYM - 1, e.tBot, "iec-term", "start");
-    const flash = isFlashing(e.dev) ? " flash" : "";
+    const tt = T(e.x + 5, e.y - SYM + 7, e.tTop, "iec-term", "start") + (e.tBot !== e.tTop ? T(e.x + 5, e.y + SYM - 1, e.tBot, "iec-term", "start") : "");
+    const flash = (isFlashing(e.dev) ? " flash" : "") + pickCls(e.dev);
     const sel = S.edit?.key === e.key && S.edit?.sheet === sh.n ? " sel" : "";
     const hit = `<rect class="iec-hitbox" x="${e.x - 26}" y="${e.y - SYM - 4}" width="52" height="${2 * SYM + 8}"/>`;
     const fz = forcedOf(sh, e);
@@ -414,7 +416,7 @@
     const lx = b.kind === "qm3" ? x0 - 34 : b.kind === "rcd2" ? x0 - 36 : x0 - 16;
     let lab = T(lx, y + b.h / 2 - 2, b.label, "iec-desig", "end");
     if (b.ref) lab += T(lx, y + b.h / 2 + 11, `/${b.ref}`, "iec-ref", "end", goA(b.ref, b.refPt));
-    const flash = isFlashing(b.dev) ? " flash" : "";
+    const flash = (isFlashing(b.dev) ? " flash" : "") + pickCls(b.dev);
     return `<g class="iec-el iec-block ${on ? "on" : ""}${flash}" data-dev="${esc(b.dev)}">${s}${lab}</g>`;
   }
 
@@ -537,7 +539,7 @@
         s += T(ln.x - 4, yy, ln.desc.length > 24 ? `${ln.desc.slice(0, 23)}…` : ln.desc, "iec-wiretext", up ? "end" : "start", ` transform="rotate(-90 ${ln.x - 4} ${yy})"`);
       }
     }
-    const flash = S.flash && S.flash.dev === m.dev ? " flash" : "";
+    const flash = (S.flash && S.flash.dev === m.dev ? " flash" : "") + pickCls(m.dev);
     return `<g class="iec-el iec-block${flash}" data-dev="${esc(m.dev)}">${s}</g>`;
   }
 
@@ -1055,6 +1057,33 @@
     }
   }
 
+  /** ¿La hoja dibuja alguno de estos equipos (símbolo, bloque o borne)? */
+  const sheetHas = (sh, devs) => (sh.elems ?? []).some((e) => devs.has(e.dev)) || (sh.blocks ?? []).some((b) => devs.has(b.dev)) || devs.has(sh.plc?.dev);
+  /**
+   * Elegir un equipo en la lista: se resaltan sus partes y se abre la hoja
+   * donde está. Si ya se ve aquí, volver a elegirlo pasa a la siguiente hoja
+   * donde aparece (un guardamotor tiene polos en potencia y su contacto 13-14
+   * en mando).
+   */
+  function pickDevs(ids) {
+    const want = new Set(ids ?? []);
+    const again = S.pick && want.size && [...want].every((d) => S.pick.has(d)) && S.pick.size === want.size;
+    S.pick = want.size ? want : null;
+    const sheets = S.model?.sheets ?? [];
+    if (S.pick && sheets.length && !S.doc) {
+      const hits = sheets.map((sh, i) => (sheetHas(sh, want) ? i : -1)).filter((i) => i >= 0);
+      if (hits.length) {
+        const here = hits.includes(S.sheet);
+        const next = !here ? hits[0] : again ? (hits.find((i) => i > S.sheet) ?? hits[0]) : S.sheet;
+        if (next !== S.sheet) {
+          S.sheet = next;
+          S.vb = null;
+        }
+      }
+    }
+    draw();
+  }
+
   function draw() {
     if (!S.shown) return;
     if (!running() && S.forceDev.size) S.forceDev.clear();
@@ -1066,7 +1095,7 @@
     for (const b of document.querySelectorAll("[data-folio-doc]")) {
       b.classList.toggle("active", (b.dataset.folioDoc || null) === (S.doc || null));
     }
-    const tabsHtml = sheets.map((x, i) => `<button class="seg${i === S.sheet ? " active" : ""}" data-sheet="${i}" title="${esc(x.title)}">${x.n} · ${esc(x.title)}</button>`).join("");
+    const tabsHtml = sheets.map((x, i) => `<button class="seg${i === S.sheet ? " active" : ""}${S.pick && sheetHas(x, S.pick) ? " has-pick" : ""}" data-sheet="${i}" title="${esc(x.title)}">${x.n} · ${esc(x.title)}</button>`).join("");
     if (tabs.dataset.html !== tabsHtml) {
       tabs.innerHTML = tabsHtml;
       tabs.dataset.html = tabsHtml;
@@ -1203,7 +1232,7 @@
 
   async function load() {
     const sp = spec();
-    const key = JSON.stringify({ d: sp.devices.map(({ id, type, version, params, mount }) => ({ id, type, version, params, mount })), w: sp.wiring.map((w) => [w.from, w.to, w.color]), t: title(), b: sp.bom ?? null, p: sp.plant3d?.panel ?? null, l: S.listVer ?? 0 });
+    const key = JSON.stringify({ d: sp.devices.map(({ id, type, version, params, mount }) => ({ id, type, version, params, mount })), w: sp.wiring.map((w) => [w.from, w.to, w.color, w.seccion]), t: title(), b: sp.bom ?? null, p: sp.plant3d?.panel ?? null, l: S.listVer ?? 0 });
     if (key === S.key && S.model) return draw();
     S.key = key;
     const ticket = (S.loading = {});
@@ -1688,6 +1717,14 @@
       }
     },
     shown: () => S.shown,
+    /** Resalta en el plano los equipos elegidos en la lista de componentes. */
+    pick(ids) {
+      if (!S.shown) {
+        S.pick = ids?.length ? new Set(ids) : null;
+        return;
+      }
+      pickDevs(ids);
+    },
     /** La próxima vez que se genere, abre la hoja donde están estos equipos. */
     focusDevs(ids) {
       if (!ids?.length) return;

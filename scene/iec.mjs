@@ -197,16 +197,63 @@ export function iecModel(scene, opts = {}) {
   // Puentes enchufables de las borneras (P1-2, P1-3…): unen bornes vecinos al
   // mismo potencial, así que son conductor y no un borne más. Cada borne se
   // dibuja una sola vez (su paso A→B) y el puente queda en la lista de bornes.
+  // El borne de paso entero es un conductor (su tornillo A y el B): en los
+  // caminos no se recorre como contacto, sino que se marca el borne donde
+  // aterriza cada cable (ver `conBornes`), como en EPLAN.
   for (const dev of devs) {
     if (!/feedthrough$/.test(dev.def.type)) continue;
     for (const [cid, [a, b]] of Object.entries(dev.el.contacts ?? {})) {
-      if (!/^P\d+-\d+$/.test(cid)) continue;
       uf.union(`${dev.id}.${a}`, `${dev.id}.${b}`);
       bridged.add(`${dev.id}.${cid}`);
     }
   }
   const net = (t) => uf.find(t);
   const isWired = (t) => scene.wired.has(t);
+  // Borne de paso al que va cableado directo un borne de equipo.
+  const ftIds = new Set(devs.filter((d) => /feedthrough$/.test(d.def.type)).map((d) => d.id));
+  /** @type {Map<string, string[]>} */
+  const wiredTo = new Map();
+  for (const [a, b] of scene.wires) {
+    if (!wiredTo.has(a)) wiredTo.set(a, []);
+    if (!wiredTo.has(b)) wiredTo.set(b, []);
+    wiredTo.get(a).push(b);
+    wiredTo.get(b).push(a);
+  }
+  const devOf = (t) => t.slice(0, t.lastIndexOf("."));
+  const ftDe = (t) => (wiredTo.get(t) ?? []).find((o) => ftIds.has(devOf(o)));
+  /** Paso de camino que dibuja el borne `ft` (p. ej. X7.2A) en el ramal de `hacia`. */
+  const bornePaso = (ft, hacia, desde = null) => {
+    const x = devOf(ft);
+    const lado = ft.slice(x.length + 1);
+    const n = lado.replace(/[AB]$/, "");
+    // Si el camino entra por un tornillo y sale por el otro, se ven los dos
+    // (1A / 1B); si solo aterriza (borne de reparto), el tornillo donde llega.
+    const top = desde ?? lado;
+    return { e: { key: `${x}.${n}>${hacia}`, kind: "contact", dev: x, cid: n, type: "jwsim/feedthrough", nc: false, act: null, a: top, b: lado, ta: `${x}.${top}`, tb: `${x}.${lado}` }, top, bot: lado };
+  };
+  /** Agrega a un camino los bornes de paso donde aterrizan sus cables. */
+  const conBornes = (p) => {
+    const r = [];
+    p.forEach((st, i) => {
+      const t = `${st.e.dev}.${st.top}`;
+      if (!ftIds.has(st.e.dev)) {
+        const prev = i ? p[i - 1] : null;
+        const fIn = ftDe(t);
+        const fOut = prev && !ftIds.has(prev.e.dev) ? ftDe(`${prev.e.dev}.${prev.bot}`) : null;
+        // Entre dos equipos: el cable pasa por el borne (entra por un lado, sale por el otro).
+        const num = (f) => f.slice(devOf(f).length + 1).replace(/[AB]$/, "");
+        if (fIn && fOut && devOf(fIn) === devOf(fOut) && num(fIn) === num(fOut)) r.push(bornePaso(fIn, t, fOut.slice(devOf(fOut).length + 1)));
+        else if (fIn) r.push(bornePaso(fIn, t));
+        else if (fOut) r.push(bornePaso(fOut, `${prev.e.dev}.${prev.bot}`));
+      }
+      r.push(st);
+    });
+    // Al final, el cable que vuelve al riel − por un borne (neutro, 0 V).
+    const ult = p[p.length - 1];
+    const fEnd = ult && !ftIds.has(ult.e.dev) ? ftDe(`${ult.e.dev}.${ult.bot}`) : null;
+    if (fEnd) r.push(bornePaso(fEnd, `${ult.e.dev}.${ult.bot}`));
+    return r;
+  };
   // Borne de referencia de un nodo (uno cableado, para leer sus polos).
   /** @type {Map<string, string>} */
   const repOf = new Map();
@@ -267,14 +314,36 @@ export function iecModel(scene, opts = {}) {
   for (const src of two.filter((x) => x.kind !== "DC")) {
     const head = headOf(src, adj, net);
     if (!head.length) continue;
-    sheets.push(supplySheet(src, head, rep, spec));
     const last = head[head.length - 1];
-    src.pos = `${last.dev}.${last.l.bot}`;
-    src.neg = `${last.dev}.${last.n.bot}`;
+    const pos = `${last.dev}.${last.l.bot}`;
+    const neg = `${last.dev}.${last.n.bot}`;
+    // Subdistribución: termomagnéticos o diferenciales de 2 polos colgados
+    // de la salida (p. ej. Q4 del mando), con su fase y su neutro. Cada uno
+    // da un potencial propio (L2/N2, L3/N3…), como en los planos reales.
+    const subs = [];
+    const yaSub = new Set();
+    for (const e of edges) {
+      if (e.kind !== "contact" || !/\/(breaker|rcd)$/.test(e.type) || yaSub.has(e.dev) || head.some((h) => h.dev === e.dev)) continue;
+      const lado = (q, at) => (net(q.ta) === at ? { cid: q.cid, top: q.a, bot: q.b } : net(q.tb) === at ? { cid: q.cid, top: q.b, bot: q.a } : null);
+      const polos = edges.filter((q) => q.dev === e.dev && q.kind === "contact" && (isWired(q.ta) || isWired(q.tb)));
+      const l = polos.map((q) => lado(q, net(pos))).find(Boolean);
+      const nq = polos.find((q) => lado(q, net(neg)));
+      if (!l || !nq || polos.length !== 2) continue;
+      yaSub.add(e.dev);
+      subs.push({ dev: e.dev, type: e.type, l, n: lado(nq, net(neg)) });
+    }
+    src.lname = subs.length ? "L1" : "L";
+    src.nname = subs.length ? "N1" : "N";
+    sheets.push(supplySheet(src, head, rep, spec, subs));
+    src.pos = pos;
+    src.neg = neg;
     // Los caminos del mando ya no recorren los polos de la cabecera (fase y
     // neutro): misma profundidad útil que antes de separarla.
     src.depth = MAX_DEPTH - 2 * head.length;
     src.via = head.map((h) => desig(h.dev)).join(" ");
+    subs.forEach((sb, i) => {
+      two.splice(two.indexOf(src) + 1 + i, 0, { ...src, id: `${src.id}:${sb.dev}`, pos: `${sb.dev}.${sb.l.bot}`, neg: `${sb.dev}.${sb.n.bot}`, depth: src.depth - 2, via: `${src.via} ${desig(sb.dev)}`, lname: `L${i + 2}`, nname: `N${i + 2}` });
+    });
   }
 
   // ---------- Potencia monofásica: motores de 230 VAC con guardamotor
@@ -327,7 +396,7 @@ export function iecModel(scene, opts = {}) {
       const last = [...p].reverse().find((s) => s.e.kind === "load");
       // Lo que queda después de la carga final va al riel − (cables).
       const cut = p.lastIndexOf(last);
-      const q = p.slice(0, cut + 1);
+      const q = conBornes(p.slice(0, cut + 1));
       const k = last.e.key;
       if (!byTarget.has(k)) byTarget.set(k, []);
       const list = byTarget.get(k);
@@ -378,9 +447,10 @@ export function iecModel(scene, opts = {}) {
   });
   for (const s of sheets) {
     if (!s.supply) continue;
-    const to = sheets.filter((x) => x !== s && x.src === s.src && !x.supply).map((x) => x.n);
-    const out = s.bus?.find((b) => b.out);
-    if (out && to.length) out.note = `a hoja${to.length > 1 ? "s" : ""} ${to.join(", ")}`;
+    for (const out of (s.bus ?? []).filter((b) => b.out && b.label.startsWith("L"))) {
+      const to = sheets.filter((x) => x !== s && x.src === (out.srcId ?? s.src) && !x.supply).map((x) => x.n);
+      if (to.length) out.note = `a hoja${to.length > 1 ? "s" : ""} ${to.join(", ")}`;
+    }
   }
   // Lista de E/S y bornes (hoja final) y formato: todas las hojas del mismo
   // tamaño A4 apaisado con la misma rejilla (columnas 1–10, filas A–F).
@@ -403,12 +473,89 @@ export function iecModel(scene, opts = {}) {
     ls.id = `h${ls.n}`;
     sheets.push(ls);
   }
+  // Diagrama de bornes (como el de EPLAN): una tabla por regleta con cada
+  // borne, sus dos tornillos, a dónde va cada cable, el puente, el potencial
+  // y dónde está en los planos.
+  const regletas = devs.filter((d) => /feedthrough$/.test(d.def.type) && FT_NUMS.some((k) => scene.wired.has(`${d.id}.${k}A`) || scene.wired.has(`${d.id}.${k}B`)));
+  if (regletas.length) {
+    /** Nombre del potencial de un nodo (riel o barra de las hojas). */
+    const pot = new Map();
+    for (const sh of sheets) {
+      for (const r of [sh.rails?.top, sh.rails?.bot].filter(Boolean)) if (r.rep && !pot.has(net(r.rep))) pot.set(net(r.rep), r.label);
+      for (const b of sh.bus ?? []) if (b.rep && !pot.has(net(b.rep))) pot.set(net(b.rep), b.label);
+    }
+    /** Dónde aparece el borne en los planos: se llena con la rejilla (ver toPaper). */
+    const donde = (x, n) => ({ dondeBorne: [x, String(n)] });
+    const cables = spec.wiring ?? [];
+    const rows = [];
+    for (const d of regletas.sort((a, b) => natural(a.id, b.id))) {
+      const p = spec.devices?.find((x) => x.id === d.id)?.params ?? {};
+      const grupos = ftGroupsOf(p.puente);
+      const filas = [];
+      for (const k of FT_NUMS) {
+        const g = grupos.find((q) => q.includes(k));
+        const ladoDe = (lado) =>
+          cables
+            .filter((w) => w.from === `${d.id}.${k}${lado}` || w.to === `${d.id}.${k}${lado}`)
+            .map((w) => ({ a: (w.from === `${d.id}.${k}${lado}` ? w.to : w.from).replace(".", ":"), color: w.color ?? "", sec: w.seccion ? `${String(w.seccion).replace(".", ",")}` : "" }));
+        const A = ladoDe("A");
+        const B = ladoDe("B");
+        if (!A.length && !B.length) continue;
+        const n = Math.max(A.length, B.length, 1);
+        for (let i = 0; i < n; i++) {
+          const a = A[i];
+          const b = B[i];
+          filas.push({
+            cells: [
+              i ? "" : String(k),
+              a ? a.a : "",
+              a ? [a.color, a.sec && `${a.sec} mm²`].filter(Boolean).join(" ") : "",
+              i ? "" : g ? `● ${g.join("-")}` : "",
+              b ? b.a : "",
+              b ? [b.color, b.sec && `${b.sec} mm²`].filter(Boolean).join(" ") : "",
+              i ? "" : pot.get(net(`${d.id}.${k}A`)) ?? "",
+              i ? "" : donde(d.id, k),
+            ],
+            free: false,
+            at: "",
+          });
+        }
+      }
+      rows.push({ id: d.id, puente: p.puente ?? "sin puente", color: p.color ?? "gris", filas });
+    }
+    const head = ["Borne", "Tornillo A (arriba) → a", "Cable", "Puente", "Tornillo B (abajo) → a", "Cable", "Potencial", "En planos"];
+    const cw = [44, 170, 110, 80, 170, 110, 70, 230];
+    let sh = null;
+    let y = 0;
+    for (const r of rows) {
+      const alto = 20 + 15 * (r.filas.length + 1) + 18;
+      if (!sh || y + alto > 66 + 15 * BOM_ROWS) {
+        sh = listSheet("Diagrama de bornes");
+        sh.tables = [];
+        sh.n = sheets.length + 1;
+        sh.id = `h${sh.n}`;
+        sheets.push(sh);
+        y = 66;
+      }
+      sh.tables.push({ title: `${desig(r.id)} · bornes de paso ${r.color} · puente ${r.puente}`, x: BOM_X, y, cw, head, rows: r.filas, rowH: 15 });
+      y += alto;
+    }
+    const partes = sheets.filter((x) => x.title === "Diagrama de bornes");
+    if (partes.length > 1) partes.forEach((x, i) => (x.title = `Diagrama de bornes (${i + 1}/${partes.length})`));
+  }
   // Distribución del tablero (del armado 3D) y lista de materiales con precios.
   if (opts.layout?.plate?.length) {
     const ds = layoutSheet(opts.layout);
     ds.n = sheets.length + 1;
     ds.id = `h${ds.n}`;
     sheets.push(ds);
+  }
+  if (opts.layout?.cableado?.cables?.length) {
+    for (const s of cablesSheets(opts.layout.cableado)) {
+      s.n = sheets.length + 1;
+      s.id = `h${s.n}`;
+      sheets.push(s);
+    }
   }
   if (opts.bom) {
     const bom = bomRows(
@@ -430,6 +577,21 @@ export function iecModel(scene, opts = {}) {
   toPaper(sheets);
   /** Referencia «hoja-FilaColumna» de un punto (como 4-C3), sobre la rejilla. */
   const at = (s, x, y) => `${s.n}-${String.fromCharCode(64 + gridRow(s, y))}${gridCol(s, x)}`;
+  // Diagrama de bornes: dónde aparece cada borne en los planos («3-C2»).
+  for (const sh of sheets) {
+    for (const t of sh.tables ?? []) {
+      for (const r of t.rows) {
+        r.cells = r.cells.map((c) => {
+          if (!c?.dondeBorne) return c;
+          const [x, n] = c.dondeBorne;
+          return sheets
+            .flatMap((q) => q.elems.filter((e) => e.dev === x && String(e.cid) === n).map((e) => at(q, e.x, e.y)))
+            .filter((v, i, a) => a.indexOf(v) === i)
+            .join(", ") || "—";
+        });
+      }
+    }
+  }
   /** @type {Map<string, { cid: string, nc: boolean, at: string, pt: string }[]>} */
   const contactsOf = new Map();
   /** @type {Map<string, { at: string, pt: string }>} */
@@ -738,6 +900,8 @@ const IO_CW = [52, 64, 190, 130, 110, 52];
 const SRC_CW = [260, 120];
 const STRIP_CW = [70, 110, 200, 90];
 const FT_NUMS = [1, 2, 3, 4];
+/** Grupos del puente de una bornera de paso («1-2 y 3-4» → [[1,2],[3,4]]). */
+const ftGroupsOf = (b) => (b && b !== "sin puente" ? String(b).split(" y ").map((g) => g.split("-").map(Number)) : []);
 
 const BOM_CW = [26, 38, 32, 318, 168, 104, 64, 72, 150];
 const BOM_X = 56;
@@ -796,6 +960,62 @@ function bomSheets(rows, projectPrices, list, fromLayout) {
     s.bom = true;
     out.push(s);
   }
+  return out;
+}
+
+/**
+ * Lista de cables del tablero (del armado 3D del gabinete mural): cada cable
+ * con su sección, su largo por la red de canaletas y por dónde pasa; en la
+ * última hoja, los metros por sección y el llenado de cada canaleta.
+ * @param {{ cables: any[], canaletas: Record<string, { cables: number, llenado: number }>, total: number, llenadoMax?: number }} cab
+ */
+function cablesSheets(cab) {
+  const out = [];
+  const coma = (v, n = 2) => Number(v).toFixed(n).replace(".", ",");
+  const sec = (v) => String(v).replace(".", ",");
+  const head = ["N°", "De", "A", "Color", "mm²", "Largo (m)", "Canaletas", "Observación"];
+  const cw = [26, 120, 120, 84, 44, 62, 110, 406];
+  const cells = cab.cables.map((c, i) => ({
+    cells: [String(i + 1), c.de, c.a, c.color || "—", `${sec(c.seccion)}${c.auto ? " *" : ""}`, c.largo > 0 ? `${coma(c.largo)}${c.aprox ? " ≈" : ""}` : "—", (c.canaletas ?? []).join(" · ") || "—", (c.avisos ?? []).join("; ")],
+    free: !!c.avisos?.length,
+    at: "",
+  }));
+  const pages = Math.max(1, Math.ceil(cells.length / BOM_ROWS));
+  for (let k = 0; k < pages; k++) {
+    const s = listSheet(`Lista de cables${pages > 1 ? ` (${k + 1}/${pages})` : ""}`);
+    const part = cells.slice(k * BOM_ROWS, (k + 1) * BOM_ROWS);
+    const tables = [{ title: k ? "" : "Lista de cables del tablero (largo por la red de canaletas)", x: BOM_X, y: 66, cw, head, rows: part, rowH: 15 }];
+    out.push(s);
+    s.tables = tables;
+    s.cables = true;
+  }
+  // Resumen: metros por sección y llenado de canaletas (en hoja propia si no entra).
+  const porSec = new Map();
+  for (const c of cab.cables) if (c.largo > 0) porSec.set(c.seccion, (porSec.get(c.seccion) ?? 0) + c.largo);
+  const secRows = [...porSec].sort((a, b) => a[0] - b[0]).map(([s, l]) => ({ cells: [`${sec(s)} mm²`, coma(l), String(Math.ceil(l * 1.1))], free: false, at: "" }));
+  secRows.push({ cells: ["Total", coma(cab.total), String(Math.ceil(cab.total * 1.1))], free: false, at: "" });
+  const max = cab.llenadoMax ?? 0.5;
+  const ductRows = Object.entries(cab.canaletas ?? {}).sort((a, b) => a[0].localeCompare(b[0], "es", { numeric: true })).map(([id, f]) => ({ cells: [id, String(f.cables), `${Math.round(f.llenado * 100)} %`, f.llenado > max ? `pasa del ${Math.round(max * 100)} %` : "bien"], free: f.llenado > max, at: "" }));
+  const lastRows = cells.length - (pages - 1) * BOM_ROWS;
+  const need = Math.max(secRows.length, ductRows.length) + 6;
+  let s = out.at(-1);
+  let y = 66 + 20 + 15 * (lastRows + 1) + 24;
+  if (lastRows + need > BOM_ROWS) {
+    s = listSheet("Lista de cables (resumen)");
+    s.tables = [];
+    s.cables = true;
+    out.push(s);
+    y = 66;
+  }
+  s.tables.push({ title: "Cable por sección", x: BOM_X, y, cw: [90, 80, 110], head: ["Sección", "Largo (m)", "Comprar +10 % (m)"], rows: secRows, rowH: 15 });
+  if (ductRows.length) s.tables.push({ title: "Llenado de canaletas", x: BOM_X + 330, y, cw: [70, 60, 70, 120], head: ["Canaleta", "Cables", "Llenado", ""], rows: ductRows, rowH: 15 });
+  const yN = y + 20 + 15 * (Math.max(secRows.length, ductRows.length) + 1) + 16;
+  const notes = [
+    "* sección automática: la menor que cumple con la protección del tramo. ≈ largo aproximado (paso por la bisagra hasta la puerta).",
+    "H1 es la canaleta horizontal de arriba y las siguientes van hacia abajo; V1 es la vertical. Largos del armado 3D: cambian al mover los equipos.",
+    "Corriente admisible de referencia (PVC en canaleta, 40 °C): confirmar con la norma y con el fabricante del cable antes de fabricar.",
+  ];
+  notes.forEach((n, i) => s.tables.push({ title: "", x: BOM_X, y: yN + 15 * i, cw: [], head: [], rows: [], rowH: 15, note: n }));
   return out;
 }
 
@@ -1108,8 +1328,8 @@ function controlSheet(rungs, { src, title, rep, spec, dc }) {
     colW: COLW,
     x0: X0,
     rails: {
-      top: { y: RAIL_TOP, label: dc ? `+${src.volts} V` : "L", rep: posRep, desig: `${desig(src.dev.id)} ${vt}${src.via ? ` (por ${src.via})` : ""}` },
-      bot: { y: railBot, label: dc ? "0 V" : "N", rep: negRep },
+      top: { y: RAIL_TOP, label: dc ? `+${src.volts} V` : src.lname ?? "L", rep: posRep, desig: `${desig(src.dev.id)} ${vt}${src.via ? ` (por ${src.via})` : ""}` },
+      bot: { y: railBot, label: dc ? "0 V" : src.nname ?? "N", rep: negRep },
     },
     elems,
     blocks: [],
@@ -1151,7 +1371,7 @@ function headOf(src, adj, net) {
  * sus dos polos uno al lado del otro (la fase y el neutro la atraviesan) y
  * las barras de distribución que siguen en las hojas de potencia y mando.
  */
-function supplySheet(src, head, rep, spec) {
+function supplySheet(src, head, rep, spec, subs = []) {
   const PH = 26;
   const BH = 64;
   const TRACK = 16;
@@ -1189,9 +1409,32 @@ function supplySheet(src, head, rep, spec) {
   const bus = [
     { y: yBus, label: "L", rep: rep(src.pos), x1: X - 20, x2: xIn, desig: `${desig(src.dev.id)} 1~ ${src.volts} V` },
     { y: yBus + TRACK, label: "N", rep: rep(src.neg), x1: X - 20, x2: xIn },
-    { y: yOut, label: "L", rep: prevL[1], x1: xL, x2, out: true },
-    { y: yOut + TRACK, label: "N", rep: prevN[1], x1: xN, x2, out: true },
+    { y: yOut, label: src.lname ?? "L", rep: prevL[1], x1: xL, x2, out: true, srcId: src.id },
+    { y: yOut + TRACK, label: src.nname ?? "N", rep: prevN[1], x1: xN, x2, out: true, srcId: src.id },
   ];
+  // Subdistribución (L2/N2…): cada protección de 2 polos baja de L1/N1 y
+  // sale con su propio par de barras.
+  let hSub = 0;
+  subs.forEach((sb, i) => {
+    const xs = xN + 110 + i * 150;
+    const xsn = xs + PH;
+    const y = yOut + TRACK + 40;
+    const pole = (x, q) => ({ x, cid: q.cid, top: rep(`${sb.dev}.${q.top}`), bot: rep(`${sb.dev}.${q.bot}`), tTop: q.top, tBot: q.bot });
+    const blk = /** @type {Block} */ ({ kind: /rcd/.test(sb.type) ? "rcd2" : "breaker3", dev: sb.dev, type: sb.type, label: desig(sb.dev), x: xs, y, w: PH, h: BH, poles: [pole(xs, sb.l), pole(xsn, sb.n)] });
+    const tx = funcText(spec, sb.dev);
+    if (tx) blk.text = tx;
+    blocks.push(blk);
+    wires.push({ pts: [[xs, yOut], [xs, y]], rep: prevL[1] }, { pts: [[xsn, yOut + TRACK], [xsn, y]], rep: prevN[1] });
+    dots.push({ x: xs, y: yOut, rep: prevL[1] }, { x: xsn, y: yOut + TRACK, rep: prevN[1] });
+    const yo = y + BH + 26;
+    const repL = rep(`${sb.dev}.${sb.l.bot}`);
+    const repN = rep(`${sb.dev}.${sb.n.bot}`);
+    wires.push({ pts: [[xs, y + BH], [xs, yo]], rep: repL }, { pts: [[xsn, y + BH], [xsn, yo + TRACK]], rep: repN });
+    dots.push({ x: xs, y: yo, rep: repL }, { x: xsn, y: yo + TRACK, rep: repN });
+    const x3 = Math.min(x2, xs + 140);
+    bus.push({ y: yo, label: `L${i + 2}`, rep: repL, x1: xs, x2: x3, out: true, srcId: `${src.id}:${sb.dev}` }, { y: yo + TRACK, label: `N${i + 2}`, rep: repN, x1: xsn, x2: x3, out: true, srcId: `${src.id}:${sb.dev}` });
+    hSub = Math.max(hSub, yo + TRACK + 40 - (yOut + TRACK));
+  });
   for (const b of bus) wires.push({ pts: [[b.x1, b.y], [b.x2, b.y]], rep: b.rep });
   return /** @type {Sheet} */ ({
     n: 0,
@@ -1202,7 +1445,7 @@ function supplySheet(src, head, rep, spec) {
     src: src.id,
     srcKind: "AC1",
     w,
-    h: yOut + TRACK + 140,
+    h: yOut + TRACK + Math.max(140, hSub + 60),
     cols: 4,
     colW: COLW,
     x0: X - 20,
@@ -1383,7 +1626,7 @@ function motor1Sheet(src, devs, wires0, rep, spec, drawn) {
   const bus = busNets.map((n, k) => {
     const isL = circuits.some((c) => c.feeds.some((f) => f.n === n && f.t === "1"));
     const r = rep(circuits.flatMap((c) => c.feeds.filter((f) => f.n === n).map((f) => `${c.qm.id}.${f.t}`))[0]);
-    return { y: yBus0 + k * TRACK, label: busNets.length === 2 ? (isL ? "L" : "N") : `${isL ? "L" : "N"}${k + 1}`, rep: r };
+    return { y: yBus0 + k * TRACK, label: busNets.length === 2 ? (isL ? src.lname ?? "L" : src.nname ?? "N") : `${isL ? "L" : "N"}${k + 1}`, rep: r };
   });
   for (const b of bus) wires.push({ pts: [[X - 20, b.y], [w - 40, b.y]], rep: b.rep });
   return /** @type {Sheet} */ ({

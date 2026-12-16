@@ -14,6 +14,8 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { buildPiece, footprint, gridAlign, setupArmar } from "./scene3d-armar.js";
+import { bornesPara, borneDe, cajaDe, pendientesDe, piezaPara } from "./biblioteca-piezas.mjs";
+import { camino, diametroCable, entrada, llenado, ranura, redCanaletas, salidaBorne } from "./tablero-ruteo.mjs";
 
 const COL = {
   frame: 0x5b6470, belt: 0x23272d, roller: 0x9aa3ad, piece: 0xf08a24, floor: 0x1b1f24, grid: 0x2c333b,
@@ -1567,14 +1569,34 @@ function setupPicking(canvas) {
     const hit = r.intersectObjects(V.hits.map((h) => h.mesh), false)[0];
     if (!hit) return null;
     // Evita accionar o resaltar mandos tapados por la puerta cerrada, la trasera del tablero o un muro.
+    // Las piezas del mismo equipo (su contacto auxiliar, testigo o rótulo)
+    // no tapan sus propios mandos: el guardamotor con el auxiliar al costado
+    // no se podía accionar mirando de lado.
+    const hid = V.hits.find((h) => h.mesh === hit.object)?.id;
+    const delMismo = (o) => {
+      for (let q = o; q; q = q.parent) if (q.userData?.panelDev != null || q.userData?.doorDev != null) return (q.userData.panelDev ?? q.userData.doorDev) === hid;
+      return false;
+    };
     const blockers = [];
-    V.root?.traverse((o) => {
-      if (!o.visible || !o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi) return;
+    // traverseVisible: un grupo oculto (el candado de bloqueo cuando no está
+    // puesto) dejaba sus mallas tapando lo que hay detrás.
+    V.root?.traverseVisible((o) => {
+      if (!o.isMesh || o.material?.visible === false || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi) return;
       if (o.material?.transparent && (o.material.opacity ?? 1) < 0.9) return;
-      if (o === hit.object || o.parent === hit.object) return;
+      if (o === hit.object || o.parent === hit.object || delMismo(o)) return;
       blockers.push(o);
     });
-    const block = r.intersectObjects(blockers, false)[0];
+    // Solo tapa una cara que mira a la cámara: con materiales de dos caras
+    // (modelos GLB) el rayo que sale desde dentro de una pieza (p. ej. caminando
+    // pegado a la puerta abierta) chocaba con su cara de atrás.
+    // Tampoco tapa lo que queda más cerca que el plano de recorte de la cámara
+    // (no se dibuja): pegado a la puerta abierta, su canto invisible bloqueaba
+    // los guardamotores del extremo.
+    const n = new THREE.Vector3();
+    const fwd = V.camera.getWorldDirection(new THREE.Vector3());
+    const camP = V.camera.getWorldPosition(new THREE.Vector3());
+    const dibujado = (b) => n.copy(b.point).sub(camP).dot(fwd) > V.camera.near;
+    const block = r.intersectObjects(blockers, false).find((b) => dibujado(b) && (!b.face || n.copy(b.face.normal).transformDirection(b.object.matrixWorld).dot(r.ray.direction) < 0));
     if (block && block.distance < hit.distance - 0.005) return null;
     return V.hits.find((h) => h.mesh === hit.object) ?? null;
   };
@@ -1600,6 +1622,52 @@ function setupPicking(canvas) {
     return o ? ts.find((t) => t.mesh === o) : null;
   };
   const folioHit = (e) => !!pickIn(e, V.panel?.folio ?? []);
+  const rayCable = new THREE.Raycaster();
+  rayCable.layers.set(5);
+  // Gabinete mural: cable bajo el puntero (su índice en el esquema) o null.
+  // Cada cable tiene un tubo invisible más grueso para acertarle; lo tapa lo
+  // que esté delante (la puerta cerrada, un equipo).
+  const cableHit = (e) => {
+    const R = V.panel?.group.userData.rastro;
+    if (!R?.cables.size) return null;
+    if (!R.proxies) {
+      R.proxies = [];
+      const inv = new THREE.MeshBasicMaterial({ visible: false });
+      const prox = (geo, padre, i) => {
+        const m = new THREE.Mesh(geo, inv);
+        m.visible = false;
+        m.layers.set(5); // fuera de los demás rayos (caminar, mandos)
+        m.userData.__proxy = i;
+        padre.add(m);
+        m.updateMatrixWorld(true);
+        R.proxies.push(m);
+      };
+      for (const [i, r] of R.cables) {
+        for (const t of r.tubos) prox(new THREE.TubeGeometry(t.c, 24, 0.0045, 5, false), t.padre, i);
+        const ruta = r.ruta ?? [];
+        for (let k = 1; k < ruta.length; k++) prox(new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(...ruta[k - 1]), new THREE.Vector3(...ruta[k])), 1, 0.004, 5, false), V.panel.group, i);
+      }
+    }
+    const r = canvas.getBoundingClientRect();
+    ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ptr, V.camera);
+    rayCable.setFromCamera(ptr, V.camera);
+    // Primero los tubos propios de cada cable (salidas de borne, puerta), luego su camino por la canaleta.
+    const hit = rayCable.intersectObjects(R.proxies, false)[0];
+    if (!hit) return null;
+    const blockers = [];
+    V.panel.group.traverseVisible((o) => {
+      if (!o.isMesh || o.userData?.__proxy != null || o.userData?.__isHi || o.userData?.isLabel || o.material?.visible === false) return;
+      if (o.material?.transparent && (o.material.opacity ?? 1) < 0.9) return;
+      blockers.push(o);
+    });
+    const n = new THREE.Vector3();
+    const block = ray.intersectObjects(blockers, false).find((b) => !b.face || n.copy(b.face.normal).transformDirection(b.object.matrixWorld).dot(ray.ray.direction) < 0);
+    // El propio cable (horneado con el resto) queda a menos de un tubo de distancia.
+    if (block && block.distance < hit.distance - 0.008) return null;
+    return hit.object.userData.__proxy;
+  };
+  V.cableAt = (clientX, clientY) => cableHit({ clientX, clientY });
   // Laboratorio virtual: bornes banana y cables banana del tablero.
   // Borne bajo el puntero: su zona de clic o una clavija enchufada en él (la más cercana).
   const jackHit = (e) => {
@@ -1637,8 +1705,10 @@ function setupPicking(canvas) {
     const dist = ray.ray.origin.distanceTo(wp);
     const cordMeshes = new Set((V.panel?.cords ?? []).flatMap((c) => [...c.meshes, ...(c.plugs ?? []).map((q) => q.mesh)]));
     const blockers = [];
-    V.root?.traverse((o) => {
-      if (!o.visible || !o.isMesh || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi || cordMeshes.has(o)) return;
+    // traverseVisible: un grupo oculto (el candado de bloqueo cuando no está
+    // puesto) dejaba sus mallas tapando lo que hay detrás.
+    V.root?.traverseVisible((o) => {
+      if (!o.isMesh || o.material?.visible === false || o.userData?.isLabel || o.userData?.isShadow || o.userData?.__isHi || cordMeshes.has(o)) return;
       if (o.material?.visible === false || (o.material?.transparent && (o.material.opacity ?? 1) < 0.9)) return;
       if (o.parent === best.mesh.parent) return;
       blockers.push(o);
@@ -1658,7 +1728,9 @@ function setupPicking(canvas) {
   tip.className = "view3d-tip";
   tip.hidden = true;
   canvas.parentElement?.appendChild(tip);
-  const ACT3D = { lever: "palanca", knob: "perilla", push: "empujador manual", r1: "perilla rango T1", t1: "perilla ajuste T1", r2: "perilla rango T2", t2: "perilla ajuste T2", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
+  // Nombre de la parte de un equipo de la biblioteca (gana sobre la acción).
+  const PARTE3D = { boton_marcha: "pulsador de marcha (I)", boton_paro: "pulsador de paro (O)", boton_test: "TEST", perilla_ajuste: "perilla de ajuste (clic: sube un paso)" };
+  const ACT3D = { lever: "palanca", knob: "perilla", ajuste: "perilla de ajuste (clic: sube un paso)", push: "empujador manual", r1: "perilla rango T1", t1: "perilla ajuste T1", r2: "perilla rango T2", t2: "perilla ajuste T2", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
   const showTip = (e, msg, warn = false) => {
     const r = canvas.parentElement.getBoundingClientRect();
     tip.textContent = msg;
@@ -1821,6 +1893,13 @@ function setupPicking(canvas) {
     if (V.lastPtr) showTip(V.lastPtr, can === false ? (isUndo ? "Nada para deshacer" : "Nada para rehacer") : isUndo ? "Deshecho (Ctrl+Z)" : "Rehecho (Ctrl+Y)", can === false);
   });
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && V.cableSel != null && !document.getElementById("view3d")?.hidden && !V.lab.from && !V.lab.cord) {
+      if (e.target?.closest?.("input, textarea, select, [contenteditable], .monaco-editor")) return;
+      seguirCable(null);
+      return;
+    }
+  });
+  window.addEventListener("keydown", (e) => {
     if (!V.lab.from && !V.lab.cord) return;
     if (document.getElementById("view3d")?.hidden) return;
     if (e.target?.closest?.("input, textarea, select, [contenteditable], .monaco-editor")) return;
@@ -1868,7 +1947,7 @@ function setupPicking(canvas) {
   const sameHit = (a, b) =>
     !!a &&
     !!b &&
-    (a === b || (a.door && b.door) || (a.folio && b.folio) || (!a.door && !b.door && !a.folio && !b.folio && a.id === b.id && a.act === b.act && a.key === b.key));
+    (a === b || (a.door && b.door) || (a.folio && b.folio) || (!a.door && !b.door && !a.folio && !b.folio && a.id === b.id && a.act === b.act && a.key === b.key && (a.parte ?? null) === (b.parte ?? null)));
   const makeOutlineGeo = (src) => {
     const g = src.clone();
     g.computeBoundingBox();
@@ -1898,14 +1977,25 @@ function setupPicking(canvas) {
     p.needsUpdate = true;
     return g;
   };
+  const cajaHi = (src) => {
+    src.computeBoundingBox();
+    const bb = src.boundingBox;
+    if (!bb || bb.isEmpty()) return null;
+    const sz = bb.getSize(new THREE.Vector3()).addScalar(0.002);
+    const c = bb.getCenter(new THREE.Vector3());
+    return new THREE.BoxGeometry(sz.x, sz.y, sz.z).translate(c.x, c.y, c.z);
+  };
   const ensureHi = (mesh) => {
     if (!mesh?.geometry) return null;
     if (!mesh.userData.__hi) {
-      const shell = new THREE.Mesh(makeOutlineGeo(mesh.geometry), hiMats.active.shell);
+      // Modelos de la biblioteca (mallas con mucho detalle): caja de la pieza,
+      // no la malla inflada (que se ve corrida e hinchada).
+      const caja = mesh.userData.hiCaja ? cajaHi(mesh.geometry) : null;
+      const shell = new THREE.Mesh(caja ?? makeOutlineGeo(mesh.geometry), hiMats.active.shell);
       shell.userData.__isHi = true;
       shell.raycast = () => {};
       shell.renderOrder = 18;
-      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 24), hiMats.active.edge);
+      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(caja ?? mesh.geometry, 24), hiMats.active.edge);
       lines.userData.__isHi = true;
       lines.scale.setScalar(1.006);
       lines.raycast = () => {};
@@ -1921,7 +2011,7 @@ function setupPicking(canvas) {
   };
   const setHighlight = (h) => {
     const running = !!window.JwsimScene?.running?.();
-    const key = h ? `${h.door ? "door" : h.folio ? "folio" : h.id}|${h.act ?? ""}|${h.key ?? ""}|${running ? 1 : 0}` : "";
+    const key = h ? `${h.door ? "door" : h.folio ? "folio" : h.id}|${h.act ?? ""}|${h.key ?? ""}|${h.parte ?? ""}|${running ? 1 : 0}` : "";
     if (key === (V.hiKey ?? "")) return;
     V.hiKey = key;
     for (const m of V.hiMeshes ?? []) {
@@ -1935,7 +2025,7 @@ function setupPicking(canvas) {
     if (!h) return;
     const tone = h.door || h.folio || running ? hiMats.active : hiMats.idle;
     for (const item of V.hits ?? []) {
-      if (!sameHit(item, h)) continue;
+      if (!sameHit(item, h) || item.zona) continue;
       const hi = ensureHi(item.mesh);
       if (!hi) continue;
       hi.shell.material = tone.shell;
@@ -2054,7 +2144,7 @@ function setupPicking(canvas) {
       let msg = "";
       if (ph?.folio || (!t && folioHit(e))) msg = "Clic: abrir planos del tablero";
       else if (ph?.door) msg = `Clic: ${V.doorOpen ? "cerrar" : "abrir"} la puerta del tablero`;
-      else if (ph && !running) msg = `${ph.id}${ph.act ? ` · ${ACT3D[ph.act] ?? ph.act}` : ""} · Inicia la simulación para accionar`;
+      else if (ph && !running) msg = `${ph.id}${ph.act ? ` · ${ph.etq ?? PARTE3D[ph.parte] ?? ACT3D[ph.act] ?? ph.act}` : ""} · Inicia la simulación para accionar`;
       if (msg) {
         const r = canvas.parentElement.getBoundingClientRect();
         tip.textContent = msg;
@@ -2162,6 +2252,20 @@ function setupPicking(canvas) {
         if (e.__walk) up(e);
         return;
       }
+      // Gabinete mural: clic (sin arrastrar) en un cable lo sigue; en otro
+      // lado, lo suelta. Arrastrando sigue girando la vista. Con la simulación
+      // en marcha, los mandos tienen prioridad.
+      if (!e.__walk && (!h || !Sc?.running?.())) {
+        const wc = cableHit(e);
+        if (wc != null || V.cableSel != null) {
+          const x0 = e.clientX, y0 = e.clientY;
+          const up = (u) => {
+            window.removeEventListener("pointerup", up);
+            if (Math.hypot(u.clientX - x0, u.clientY - y0) < 6) seguirCable(wc === V.cableSel ? null : wc);
+          };
+          window.addEventListener("pointerup", up);
+        }
+      }
       if (!Sc?.running?.()) return;
       if (!h) return;
       if (h.dwin) {
@@ -2207,12 +2311,19 @@ function setupPicking(canvas) {
         window.addEventListener("pointerup", up);
         return;
       }
-      if (a.kind === "toggle") Sc.act(h.id, a.id, !cur);
+      // Marcha/paro (valor): la palanca es un flanco, solo se acciona si el
+      // equipo no está ya en ese estado.
+      if (a.kind === "toggle") {
+        if (h.valor == null || (Sc.stateOf?.(h.id)?.outputs?.on !== false) !== h.valor) Sc.act(h.id, a.id, !cur);
+      }
       else if (a.options) {
         // Sin girar aún: parte de lo configurado en el equipo (p. ej. las perillas del temporizador).
-        const pv = cur ?? (a.param ? Sc.specForView?.()?.devices?.find((d) => d.id === h.id)?.params?.[a.param] : undefined);
+        // Con «rel», el punto de partida es esa salida del equipo (p. ej. el dial
+        // del guardamotor, fracción del rango), redondeada a la opción más cercana.
+        const pv = cur ?? (a.rel ? outOf(h.id)[a.rel] : a.param ? Sc.specForView?.()?.devices?.find((d) => d.id === h.id)?.params?.[a.param] : undefined);
         const li = a.labels && pv != null ? a.labels.map(String).indexOf(String(pv)) : -1;
-        const i = li >= 0 && typeof pv === "string" ? li : a.options.map(Number).indexOf(Number(pv ?? a.options[0]));
+        const cerca = (v) => a.options.map(Number).reduce((b, o, k, arr) => (Math.abs(o - v) < Math.abs(arr[b] - v) ? k : b), 0);
+        const i = li >= 0 && typeof pv === "string" ? li : a.rel && pv != null ? cerca(Number(pv)) : a.options.map(Number).indexOf(Number(pv ?? a.options[0]));
         Sc.act(h.id, a.id, Number(a.options[(i + 1) % a.options.length]));
       }
       const up = () => {
@@ -2223,6 +2334,98 @@ function setupPicking(canvas) {
     },
     { capture: true },
   );
+}
+
+/**
+ * Seguimiento de un cable en el gabinete mural (como la ruta resaltada de
+ * EPLAN Pro Panel): su recorrido de borne a borne en rojo, visible a través de
+ * la tapa de las canaletas y de los equipos, el espiral de la puerta por donde
+ * pasa, y una ficha con de/a, sección, largo y canaletas. `i` es el índice del
+ * cable en el esquema; null lo suelta.
+ */
+const HI_CABLE = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false });
+const HI_MAZO = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false });
+function seguirCable(i) {
+  V.cableSel = i ?? null;
+  const g = V.panel?.group;
+  for (const m of V.cableHi ?? []) {
+    m.removeFromParent();
+    m.geometry.dispose();
+  }
+  V.cableHi = [];
+  for (const l of Object.values(g?.userData.mazos ?? {}))
+    if (l.hi) {
+      l.hi.removeFromParent();
+      l.hi.geometry.dispose();
+      l.hi = null;
+    }
+  const r = i == null ? null : g?.userData.rastro?.cables.get(i);
+  const card = cableCard();
+  if (!r) {
+    if (card) card.hidden = true;
+    return false;
+  }
+  const add = (geo, padre, mat = HI_CABLE) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.renderOrder = 990;
+    m.raycast = () => {};
+    m.userData.__isHi = true;
+    padre.add(m);
+    V.cableHi.push(m);
+    return m;
+  };
+  const RH = 0.0022;
+  for (const t of r.tubos) add(new THREE.TubeGeometry(t.c, 48, RH, 6, false), t.padre);
+  // Por las canaletas: tramos rectos con sus esquinas.
+  const ruta = r.ruta ?? [];
+  for (let k = 1; k < ruta.length; k++) {
+    const a = new THREE.Vector3(...ruta[k - 1]);
+    const b = new THREE.Vector3(...ruta[k]);
+    add(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, RH * 1.2, 6, false), g);
+  }
+  for (const q of ruta.slice(1, -1)) add(new THREE.SphereGeometry(RH * 1.2, 8, 6), g).position.set(...q);
+  const l = r.mazo && g.userData.mazos?.[r.mazo];
+  if (l) {
+    l.hi = new THREE.Mesh(new THREE.TubeGeometry(l.curva(), 32, l.radio * 1.15, 8), HI_MAZO);
+    l.hi.renderOrder = 989;
+    l.hi.raycast = () => {};
+    l.hi.userData.__isHi = true;
+    g.add(l.hi);
+  }
+  if (card) {
+    const c = g.userData.cableado?.cables.find((x) => x.i === i);
+    const w = window.JwsimScene?.specForView?.()?.wiring?.[i];
+    const coma = (v, n = 2) => Number(v).toFixed(n).replace(".", ",");
+    const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+    const por = [
+      ...(c?.canaletas ?? []).map((id) => `canaleta ${id}`),
+      ...(r.mazo ? [`espiral de ${r.mazo === "dc" ? "arriba (24 VDC, entradas)" : "abajo (salidas, 220 VAC)"}`] : []),
+      ...(c?.puerta ? ["solo por la puerta"] : []),
+    ];
+    card.innerHTML =
+      `<div class="v3c-head"><b>${esc(c?.de ?? w?.from)} → ${esc(c?.a ?? w?.to)}</b><button type="button" class="icon" data-v3c="cerrar" title="Soltar el cable (Esc)" aria-label="Soltar el cable">✕</button></div>` +
+      `<div>${c?.color ? `${esc(c.color)} · ` : ""}${c ? `${String(c.seccion).replace(".", ",")} mm²${c.auto ? " (automática)" : ""}` : ""}${c?.largo > 0 ? ` · ${coma(c.largo)} m${c.aprox ? " aprox." : ""}` : ""}</div>` +
+      (por.length ? `<div class="v3c-por">Por: ${esc(por.join(", "))}</div>` : "") +
+      (c?.avisos?.length ? `<div class="v3c-warn">⚠ ${esc(c.avisos.join("; "))}</div>` : "");
+    card.hidden = false;
+  }
+  return true;
+}
+function cableCard() {
+  const host = document.getElementById("view3d");
+  if (!host) return null;
+  let card = document.getElementById("view3d-cable");
+  if (!card) {
+    card = document.createElement("div");
+    card.id = "view3d-cable";
+    card.className = "view3d-cable";
+    card.hidden = true;
+    card.addEventListener("click", (e) => {
+      if (e.target.closest('[data-v3c="cerrar"]')) seguirCable(null);
+    });
+    host.appendChild(card);
+  }
+  return card;
 }
 
 /**
@@ -2539,6 +2742,10 @@ function rebuild(spec) {
   const huds = [];
   V.panel = null;
   queueMicrotask(() => V.labPlcUi?.());
+  // El cable que se sigue queda resaltado en el tablero rearmado.
+  queueMicrotask(() => {
+    if (V.cableSel != null) seguirCable(V.cableSel);
+  });
   V.pneuBoards = [];
   V.field = [];
   V.hits = [];
@@ -3792,6 +3999,40 @@ function plate(w, h, text, opts) {
   sc.paint(text);
   return sc.plane;
 }
+/**
+ * Placa con el logo de JW Control (assets/jw-control-logo.svg) sobre fondo
+ * oscuro. Mientras carga la imagen se ve el nombre en texto.
+ */
+function logoPlate(w, h) {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = Math.round((1024 * h) / w);
+  const x = c.getContext("2d");
+  const fondo = () => {
+    x.fillStyle = "#23272d";
+    x.fillRect(0, 0, c.width, c.height);
+  };
+  fondo();
+  x.fillStyle = "#ffffff";
+  x.font = `bold ${Math.round(c.height * 0.55)}px sans-serif`;
+  x.textAlign = "center";
+  x.textBaseline = "middle";
+  x.fillText("JW CONTROL", c.width / 2, c.height / 2);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const img = new Image();
+  img.onload = () => {
+    fondo();
+    // El logo ocupa el 78 % del alto, centrado.
+    const lh = c.height * 0.78;
+    const lw = (lh * (img.naturalWidth || 407)) / (img.naturalHeight || 132);
+    x.drawImage(img, (c.width - lw) / 2, (c.height - lh) / 2, lw, lh);
+    tex.needsUpdate = true;
+  };
+  img.src = "assets/jw-control-logo.svg";
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }));
+}
 /** Candado de bloqueo con su tarjeta «PELIGRO · NO OPERAR» (bloqueo y etiquetado). */
 function padlock() {
   const g = new THREE.Group();
@@ -4446,6 +4687,53 @@ function feedthroughModel(p = {}) {
   return { group: g, w, h, terms };
 }
 
+/**
+ * Bloque de 4 bornes de paso con la ficha de la biblioteca (gris, azul o
+ * verde-amarillo según el color de la escena), uno pegado al otro a su ancho
+ * real, con el marcador numerado y el puente del Sim. null sin ficha.
+ */
+function libFeedthrough(d) {
+  const p = d.params ?? {};
+  const re = p.color === "azul" ? /azul/ : p.color === "verde-amarillo" ? /tierra/ : /gris/;
+  const f = libTipo("terminal", (x) => re.test(x.id));
+  const sc = f && LIB.escenas.get(f.modelo.glb);
+  const b1 = (f?.bornes ?? []).find((b) => b.pos_mm?.[1] > 0);
+  const b2 = (f?.bornes ?? []).find((b) => b.pos_mm?.[1] < 0);
+  if (!sc || !b1 || !b2) return null;
+  const pitch = Number(f.medidas_mm.ancho) / 1000;
+  const h = Number(f.medidas_mm.alto) / 1000;
+  const AP = libApoyo();
+  const w = pitch * 4;
+  const g = new THREE.Group();
+  const xs = [0, 1, 2, 3].map((i) => -w / 2 + pitch / 2 + i * pitch);
+  for (const x of xs) {
+    const b = sc.clone(true);
+    b.position.set(x, 0, AP);
+    g.add(b);
+  }
+  const zTop = (Number(f.medidas_mm.fondo) || 43.8) / 1000 + AP;
+  xs.forEach((x, i) => {
+    const mk = plate(pitch * 0.8, 0.006, String(i + 1), { bg: "#ffffff", fg: "#1a1d21", font: "bold 150px sans-serif" });
+    mk.position.set(x, 0.004, zTop + 0.0004);
+    g.add(mk);
+  });
+  const groups = p.puente && p.puente !== "sin puente" ? String(p.puente).split(" y ").map((q) => q.split("-").map(Number)) : [];
+  for (const gr of groups) {
+    const a = xs[gr[0] - 1];
+    const z = xs[gr.at(-1) - 1];
+    if (a == null || z == null) continue;
+    const br = box(z - a + pitch * 0.6, 0.004, 0.003, mat(0xd8282d, { roughness: 0.4 }));
+    br.position.set((a + z) / 2, -0.004, zTop + 0.0015);
+    g.add(br);
+  }
+  const terms = {};
+  xs.forEach((x, i) => {
+    terms[`${i + 1}A`] = [x, b1.pos_mm[1] / 1000, b1.pos_mm[2] / 1000 + AP, true, b1.dir];
+    terms[`${i + 1}B`] = [x, b2.pos_mm[1] / 1000, b2.pos_mm[2] / 1000 + AP, false, b2.dir];
+  });
+  return { group: g, w, h, terms, lib: f.id, pendientes: pendientesDe(f) };
+}
+
 function dinRelay() {
   const g = new THREE.Group();
   const w = 0.05;
@@ -4535,6 +4823,235 @@ function dinTimerCyclic(p = {}) {
       if (o.t2 != null) turn("t2", af(o.t2));
     },
   };
+}
+
+/**
+ * Biblioteca de piezas JW Panel (carpeta aparte, app/lib/biblioteca.mjs). Si
+ * está instalada, el gabinete mural usa sus fichas: medidas, modelo y bornes
+ * reales de cada pieza, y el riel DIN y la canaleta. Lo que no tiene ficha (o
+ * todo, sin biblioteca) se dibuja con los modelos genéricos de siempre.
+ */
+let LIB = { ready: false, loading: false, piezas: [], escenas: new Map(), version: "", nota: "" };
+function loadLib() {
+  if (LIB.ready || LIB.loading || !window.jwsim?.biblioteca) return;
+  LIB.loading = true;
+  const mine = LIB;
+  window.jwsim
+    .biblioteca()
+    .then(async (lib) => {
+      if (mine !== LIB || !lib) return;
+      for (const [nombre, b64] of Object.entries(lib.modelos ?? {})) {
+        try {
+          // Sin fetch: la CSP del renderer no permite connect-src data:.
+          const bin = atob(b64);
+          const buf = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+          const gl = await new Promise((res, rej) => new GLTFLoader().parse(buf.buffer, "", res, rej));
+          LIB.escenas.set(nombre, gl.scene);
+        } catch (err) {
+          window.consoleWrite?.(`[jwsim] Biblioteca: no se pudo abrir ${nombre}: ${err?.message ?? err}\n`, "err");
+        }
+      }
+      LIB.piezas = (lib.piezas ?? []).filter((f) => !f.modelo?.glb || LIB.escenas.has(f.modelo.glb));
+      LIB.version = lib.version;
+      LIB.nota = lib.nota;
+      LIB.ready = true;
+      for (const a of lib.avisos ?? []) window.consoleWrite?.(`[jwsim] Biblioteca: ${a}\n`, "err");
+      V.sig = null;
+      if (V.visible) window.Jwsim3D?.show(true);
+    })
+    .catch(() => {});
+}
+/** Rango de sección [mín, máx] en mm² del borne «equipo.borne» según su ficha, o null. */
+function rangoBorneDe(end, spec) {
+  if (!LIB.ready || typeof end !== "string") return null;
+  const i = end.indexOf(".");
+  const d = (spec?.devices ?? []).find((x) => x.id === end.slice(0, i));
+  const ficha = d ? piezaPara(d, LIB.piezas) : null;
+  const r = ficha ? borneDe(d, ficha, end.slice(i + 1))?.seccion_mm2 : null;
+  return Array.isArray(r) && r.length === 2 ? r.map(Number) : null;
+}
+/** Ficha de la biblioteca por clase de pieza («din-rail», «duct»…), o null. */
+const libTipo = (tipo, ok = () => true) => (LIB.ready ? LIB.piezas.find((f) => f.tipo === tipo && f.modelo?.glb && ok(f)) ?? null : null);
+/** Plano donde apoyan los aparatos de riel, sobre la placa (m): sale de la ficha del riel. */
+const libApoyo = () => (Number(libTipo("din-rail")?.apoyo_aparatos?.plano_z_mm) || 7.5) / 1000;
+/**
+ * Pieza lineal de la biblioteca (riel DIN, canaleta) de x1 a x2: el tramo del
+ * modelo se repite y el último se recorta. Queda con el origen de la ficha
+ * (eje del tramo, Z = 0 en la placa). null si no hay ficha.
+ */
+function libLineal(ficha, largo) {
+  const sc = ficha && LIB.escenas.get(ficha.modelo.glb);
+  const tramo = Number(ficha?.lineal?.tramo_mm) / 1000;
+  if (!sc || !(tramo > 0) || !(largo > 0)) return null;
+  const g = new THREE.Group();
+  for (let x = 0; x < largo - 1e-6; x += tramo) {
+    const k = Math.min(1, (largo - x) / tramo);
+    const t = sc.clone(true);
+    t.scale.x = k;
+    t.position.x = -largo / 2 + x + (tramo * k) / 2;
+    g.add(t);
+  }
+  g.userData.lib = ficha.id;
+  return g;
+}
+/**
+ * Modelo de riel hecho con una ficha de la biblioteca, con la misma interfaz
+ * que los genéricos (dinBreaker…): grupo centrado en la caja de la pieza y
+ * apoyado en la placa, ancho y alto reales, y `terms` con cada borne del Sim
+ * en su lugar de la ficha. La palanca (nodo «maneta» del modelo) sigue al
+ * estado. El testigo de simulación usa el anclaje de la ficha cuando existe.
+ */
+function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
+  const sc = LIB.escenas.get(ficha.modelo?.glb);
+  if (!sc) return null;
+  const c = cajaDe(ficha);
+  const AP = libApoyo();
+  const g = new THREE.Group();
+  const inner = sc.clone(true);
+  inner.position.set(-c.cx, -c.cy, AP);
+  g.add(inner);
+  const meshes = [];
+  let man = null;
+  // Partes móviles con nombre (pulsadores, armadura del contactor…), según la ficha.
+  const nodos = {};
+  inner.traverse((o) => {
+    if (o.isMesh) {
+      meshes.push(o);
+      o.userData.hiCaja = true; // resaltado con la caja de la pieza
+    }
+    if (o.userData?.jwsim?.rol === "maneta") man = o;
+    const rol = o.userData?.jwsim?.rol;
+    if (rol && rol !== "borne" && o.name) nodos[o.name] = o;
+  });
+  const terms = libTerms(d, ficha, tids, c, AP);
+  const zF = (Number(ficha.medidas_mm?.fondo_frente) || Number(ficha.medidas_mm?.fondo) || c.d * 1000) / 1000 + AP;
+  // Cara del modelo en (x, y): rayo desde el frente (el frente no es plano).
+  const caraZ = (x, y) => {
+    g.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, y, c.d + AP + 0.05), new THREE.Vector3(0, 0, -1));
+    return ray.intersectObjects(meshes, false)[0]?.point.z ?? zF;
+  };
+  const extra = [];
+  let luz = null;
+  const vista = ficha.testigo_sim;
+  if (testigo && vista?.modo !== "pulsador") {
+    if (vista?.modo === "ventana") {
+      const [ancho, alto] = vista.tam_mm.map((mm) => mm / 1000);
+      const posicion = new THREE.Vector3(...vista.pos_mm).multiplyScalar(0.001).add(inner.position);
+      luz = new THREE.Mesh(new THREE.PlaneGeometry(ancho, alto), mat(vista.apagado_hex ?? 0x5b6168, { roughness: 0.5 }));
+      luz.position.copy(posicion);
+      luz.position.z += 0.00012;
+    } else {
+      // Compatibilidad con las fichas anteriores que carecen de anclaje.
+      const lx = Math.min(c.w / 2 - 0.005, 0.012);
+      const ly = Math.min(c.h / 2 - 0.012, 0.03);
+      luz = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.0035, 0.0012), mat(0x5b6168, { roughness: 0.5 }));
+      luz.position.set(lx, ly, caraZ(lx, ly) + 0.0008);
+    }
+    g.add(luz);
+    extra.push(luz);
+  }
+  // Rótulo (C16, ajuste del guardamotor…): en el recuadro que marca la ficha
+  // (rotulo_sim) o, si no lo trae, al medio del frente.
+  let rot = null;
+  if (rotulo) {
+    const rs = ficha.rotulo_sim;
+    const [rw, rh] = rs?.tam_mm ? rs.tam_mm.map((v) => v / 1000) : [Math.min(c.w - 0.008, 0.024), 0.006];
+    rot = screen(rw, rh, { bg: "#eef0f2", fg: "#1e2226", font: "bold 64px sans-serif" });
+    rot.paint(rotulo);
+    if (rs?.pos_mm) rot.plane.position.copy(new THREE.Vector3(...rs.pos_mm).multiplyScalar(0.001).add(inner.position)).add(new THREE.Vector3(0, 0, 0.0002));
+    else rot.plane.position.set(0, -0.017, zF + 0.0005);
+    g.add(rot.plane);
+  }
+  const pm = (ficha.partes_moviles ?? []).find((p) => p.rol === "maneta");
+  const rad = (k) => ((Number(pm?.angulos_deg?.[k]) || 0) * Math.PI) / 180;
+  const eje = pm?.eje === "y" ? "y" : pm?.eje === "z" ? "z" : "x";
+  return {
+    group: g, w: c.w, h: c.h, up: c.h / 2, down: c.h / 2, terms, lib: ficha.id, pendientes: pendientesDe(ficha), meshes, luz, nodos,
+    /** Mallas de un nodo móvil (para su zona de clic propia). */
+    mallasDe(nodo) {
+      const r = [];
+      nodo?.traverse((o) => o.isMesh && r.push(o));
+      return r;
+    },
+    levers: meshes, parts: meshes, keys: [], live: [...meshes, ...extra],
+    /** Cambia el texto del rótulo (p. ej. el ajuste del guardamotor). */
+    rotulo(txt) {
+      rot?.paint(txt);
+    },
+    /** Palanca a «cerrado» o «abierto» según la ficha. */
+    maneta(cerrado) {
+      if (man && pm) man.rotation[eje] = rad(cerrado ? "cerrado" : "abierto");
+    },
+    testigo(hex, emis = 0x000000) {
+      if (!luz) return;
+      luz.material.color.setHex(hex);
+      luz.material.emissive.setHex(emis);
+    },
+  };
+}
+/**
+ * Temporizador cíclico con el modelo de la ficha: sus perillas (nodos
+ * «perilla_r1», «perilla_t1»…) giran con los valores de la escena, igual que
+ * las del modelo genérico, y llevan zona de clic. Los testigos U y R del Sim
+ * van sobre los del modelo. null si la ficha no trae las cuatro perillas.
+ */
+function libTimerCyclic(d, ficha, tids, p = {}) {
+  const ids = ["r1", "t1", "r2", "t2"];
+  const pms = new Map((ficha.partes_moviles ?? []).filter((q) => q.rol === "perilla").map((q) => [q.nodo, q]));
+  if (!ids.every((k) => pms.has(`perilla_${k}`))) return null;
+  const m = libModel(d, ficha, tids);
+  if (!m) return null;
+  const inner = m.group.children[0];
+  const nodos = {};
+  inner.traverse((o) => {
+    const k = /^perilla_(r1|t1|r2|t2)$/.exec(o.name ?? "")?.[1];
+    if (k && o.userData?.jwsim?.rol === "perilla") nodos[k] = o;
+  });
+  if (!ids.every((k) => nodos[k])) return null;
+  const at = (q) => new THREE.Vector3(q.pivote_mm[0] / 1000, q.pivote_mm[1] / 1000, q.pivote_mm[2] / 1000).add(inner.position);
+  // Mismo recorrido que el genérico: de −135° a +135° visto de frente.
+  const turn = (k, frac) => (nodos[k].rotation.z = -(-135 + 270 * Math.max(0, Math.min(1, frac))) * (Math.PI / 180));
+  const rf = (r) => Math.max(0, CYC_RANGES.indexOf(String(r))) / (CYC_RANGES.length - 1);
+  const af = (v) => (Math.max(0.1, Math.min(1, Number(v) || 0.1)) - 0.1) / 0.9;
+  const hitM = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const keys = [];
+  for (const k of ids) {
+    const c = at(pms.get(`perilla_${k}`));
+    const zone = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.0095, 0.008), hitM);
+    zone.position.set(c.x, c.y, c.z + 0.003);
+    m.group.add(zone);
+    keys.push([zone, k]);
+  }
+  turn("r1", rf(p.r1 ?? "10 min"));
+  turn("t1", af(p.t1 ?? 0.5));
+  turn("r2", rf(p.r2 ?? "1 h"));
+  turn("t2", af(p.t2 ?? 1));
+  // Testigos del Sim sobre los del modelo (verde = alimentado, rojo = relé).
+  const zF = (Number(ficha.medidas_mm?.fondo_frente) || 60) / 1000 + inner.position.z;
+  const ledU = statusLed(0.0011, 0x2fd05a);
+  ledU.position.set(0.006 + inner.position.x, 0.016 + inner.position.y, zF + 0.0016);
+  const ledR = statusLed(0.0011, 0xff3b30);
+  ledR.position.set(0.006 + inner.position.x, 0.01 + inner.position.y, zF + 0.0016);
+  m.group.add(ledU, ledR);
+  m.keys = keys;
+  m.live = [...m.live, ledU, ledR, ...keys.map(([z]) => z)];
+  m.update = (o) => {
+    setLed(ledU, !!o.energized);
+    setLed(ledR, !!o.closed);
+    if (o.r1 != null) turn("r1", rf(o.r1));
+    if (o.t1 != null) turn("t1", af(o.t1));
+    if (o.r2 != null) turn("r2", rf(o.r2));
+    if (o.t2 != null) turn("t2", af(o.t2));
+  };
+  return m;
+}
+/** Bornes de la ficha en los ejes del modelo del tablero: { tid: [x, y, z, sale hacia arriba] }. */
+function libTerms(d, ficha, tids, c = cajaDe(ficha), AP = libApoyo()) {
+  const terms = {};
+  for (const [tid, b] of Object.entries(bornesPara(d, ficha, tids))) terms[tid] = [b.pos[0] - c.cx, b.pos[1] - c.cy, b.pos[2] + AP, b.arriba, b.dir];
+  return terms;
 }
 
 // JWPLC Basic en 3D: el frente es el mismo dibujo de la pestaña Placa
@@ -5387,7 +5904,7 @@ function focusProxy(obj, size = null) {
   if (size) bb.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(...size));
   else
     obj.traverse((o) => {
-      if (!o.isMesh || o.userData?.isLabel) return;
+      if (!o.isMesh || o.material?.visible === false || o.userData?.isLabel) return;
       o.geometry.computeBoundingBox?.();
       if (o.geometry.boundingBox) bb.union(o.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)));
     });
@@ -5497,6 +6014,85 @@ const JACK_HALO = {
  * muestra el estado de las salidas Q1…Q4.
  */
 const LAUNDRY = { w: 0.16, h: 0.13, win: { w: 0.0778, h: 0.048, y: 0.0191 } };
+/**
+ * Bornes 3D de una variante del controlador (placa externa privada,
+ * placa.json "controladores" … "bornes3d"): se piden una vez por nombre y,
+ * al llegar, la planta se vuelve a armar.
+ */
+const CTRL3D = new Map();
+function bornes3dDe(nombre) {
+  if (!nombre || !window.jwsim?.sceneBornes3d) return null;
+  if (CTRL3D.has(nombre)) return CTRL3D.get(nombre) || null;
+  CTRL3D.set(nombre, null);
+  window.jwsim
+    .sceneBornes3d(nombre)
+    .then((b) => {
+      if (!b) return;
+      CTRL3D.set(nombre, b);
+      V.sig = null;
+      if (V.visible) window.Jwsim3D?.show(true);
+    })
+    .catch(() => {});
+  return null;
+}
+/**
+ * Regletas enchufables (verde, paso de la ficha) en el canto del cuerpo del
+ * controlador de la tapa. Devuelve { borne: [x, y, z, arriba, sale] } en
+ * coordenadas del frente (x a la derecha visto desde afuera, y arriba, z
+ * hacia afuera de la puerta).
+ */
+function laundryBornes(g, b3) {
+  const { w, h } = LAUNDRY;
+  const hb = (h - 0.02) / 2;
+  const wb = (w - 0.02) / 2;
+  const SAL = 0.011; // lo que sobresale el bloque del cuerpo
+  const PROF = 0.014; // fondo del bloque
+  // Pegado a la tapa trasera del cuerpo: los tornillos se ven y se aprietan
+  // desde adentro del tablero.
+  const zc = -0.05 + PROF / 2 + 0.002;
+  const verde = mat(0x2f9e57, { roughness: 0.55 });
+  const tornillo = mat(0xc9ced4, { metalness: 0.6, roughness: 0.35 });
+  const hueco = mat(0x16301f, { roughness: 0.9 });
+  const terms = {};
+  for (const r of b3.regletas ?? []) {
+    const n = r.bornes.length;
+    const paso = r.paso_mm / 1000;
+    const horiz = r.lado === "arriba" || r.lado === "abajo";
+    const sg = r.lado === "arriba" || r.lado === "derecha" ? 1 : -1;
+    // Centro del primer tornillo, a lo largo del canto.
+    const a0 = horiz ? -w / 2 + r.desde_mm / 1000 : h / 2 - r.desde_mm / 1000;
+    const dirA = horiz ? 1 : -1;
+    const largo = n * paso;
+    const mid = a0 + dirA * (largo - paso) / 2;
+    const borde = horiz ? hb : wb;
+    const blk = box(horiz ? largo : SAL + 0.004, horiz ? SAL + 0.004 : largo, PROF, verde);
+    if (horiz) blk.position.set(mid, sg * (borde + SAL / 2 - 0.002), zc);
+    else blk.position.set(sg * (borde + SAL / 2 - 0.002), mid, zc);
+    g.add(blk);
+    r.bornes.forEach((tid, i) => {
+      const a = a0 + dirA * i * paso;
+      // Tornillo hacia atrás (se aprieta desde adentro del tablero) y la
+      // entrada del cable hacia afuera del canto.
+      const sc = cyl(paso * 0.32, 0.0015, tornillo, 12);
+      sc.rotation.x = Math.PI / 2;
+      const ent = box(horiz ? paso * 0.6 : 0.0006, horiz ? 0.0006 : paso * 0.6, PROF * 0.45, hueco);
+      const pe = borde + SAL - 0.0017;
+      if (horiz) {
+        sc.position.set(a, sg * (borde + SAL / 2 - 0.002), zc - PROF / 2 - 0.0007);
+        ent.position.set(a, sg * pe, zc + 0.001);
+      } else {
+        sc.position.set(sg * (borde + SAL / 2 - 0.002), a, zc - PROF / 2 - 0.0007);
+        ent.position.set(sg * pe, a, zc + 0.001);
+      }
+      g.add(sc, ent);
+      if (!tid) return;
+      const pos = horiz ? [a, sg * (borde + SAL), zc + 0.001] : [sg * (borde + SAL), a, zc + 0.001];
+      const sale = horiz ? [0, sg, 0] : [sg, 0, 0];
+      terms[tid] = [...pos, horiz ? sg > 0 : a >= 0, sale];
+    });
+  }
+  return terms;
+}
 const laundryMaskTex = new Map();
 /** Frente genérico (lienzo 1024 × 832, la ventana queda transparente). */
 function laundryGenericMask() {
@@ -5586,7 +6182,32 @@ function laundryFront(d, { firmware = false } = {}) {
     const body = box(w - 0.02, h - 0.02, 0.05, mat(0x22262b));
     body.position.z = -0.025;
     g.add(body);
-    return { group: g, update: () => (t.needsUpdate = true), live: true };
+    // El borde visible del vidrio (fuera del área de puntos) es del mismo
+    // tono que el fondo de la pantalla, apenas más claro (como la GLCD real).
+    const ctx = (() => {
+      try {
+        return appTft.getContext("2d", { willReadFrequently: true });
+      } catch {
+        return null;
+      }
+    })();
+    let cuadro = 0;
+    const borde = () => {
+      const px = ctx?.getImageData(286, 147, 1, 1).data; // esquina inferior derecha de la GLCD
+      if (!px || px[3] === 0) return;
+      const claro = (v) => Math.round(v + (255 - v) * 0.18);
+      glass.material.color.setRGB(claro(px[0]) / 255, claro(px[1]) / 255, claro(px[2]) / 255, THREE.SRGBColorSpace);
+    };
+    glass.material.color.set(0x2f5fe8);
+    borde();
+    return {
+      group: g,
+      update: () => {
+        t.needsUpdate = true;
+        if (++cuadro % 30 === 0) borde();
+      },
+      live: true,
+    };
   }
   let last = null;
   const paint = (o) => {
@@ -5638,6 +6259,7 @@ function compactPanel(spec, bench = false, kit = null) {
 }
 function buildPanel(spec, { bench = false, kit = null } = {}) {
   const COMPACT0 = compactPanel(spec, bench, kit);
+  if (COMPACT0) loadLib();
   const g = new THREE.Group();
   const base = (t) => t.split("/").pop();
   const devs = spec.devices ?? [];
@@ -5663,8 +6285,169 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const keysOf = (m, id) => {
     for (const [mesh, act] of m.keys ?? []) railHits.push({ mesh, id, act });
   };
+  // Bornes de cada equipo que el cableado usa (para pedirlos a la ficha).
+  const tidsOf = (id) => [...new Set((spec.wiring ?? []).flatMap((w) => [w.from, w.to]).filter((e) => typeof e === "string" && e.startsWith(`${id}.`)).map((e) => e.slice(id.length + 1)))];
+  const libUsed = []; // piezas de la biblioteca en este tablero: { id, pieza, pendientes }
+  // Equipo con ficha en la biblioteca JW Panel (solo en el gabinete mural):
+  // modelo, medidas y bornes de la ficha; null si no hay y va el genérico.
+  const makeLib = (d) => {
+    if (!COMPACT0 || !LIB.ready) return null;
+    const t = base(d.type);
+    const ficha = piezaPara({ ...d, conTermico: mounted.has(d.id) }, LIB.piezas);
+    if (!ficha || t === "timer-cyclic") return null;
+    const corte = t === "power-230vac" || t === "breaker" || t === "rcd" || t === "motor-protector";
+    const rotulo = t === "breaker" ? `${d.params?.curve ?? "C"}${d.params?.In ?? 6}` : t === "motor-protector" ? (d.params?.ajuste != null ? `${d.params.ajuste} A` : String(d.params?.range ?? "")) : "";
+    const m = libModel(d, ficha, tidsOf(d.id), { testigo: t !== "breaker" && t !== "power-230vac", rotulo });
+    if (!m) return null;
+    libUsed.push({ id: d.id, pieza: ficha.id, pendientes: m.pendientes, nodos: Object.keys(m.nodos) });
+    // Contacto auxiliar lateral del guardamotor (13-14, 21-22) si se cablea:
+    // la pieza de la biblioteca montada a su lado, como en el tablero real.
+    const auxTids = t === "motor-protector" ? tidsOf(d.id).filter((k) => /^(13|14|21|22)$/.test(k)) : [];
+    const auxF = auxTids.length ? LIB.piezas.find((f) => f.montaje?.tipo === "lateral" && f.montaje?.anfitrion === ficha.id && f.modelo?.glb) : null;
+    const am = auxF ? libModel(d, auxF, auxTids) : null;
+    if (am) {
+      const aw = am.w;
+      const izq = auxF.montaje.lado !== "derecho";
+      for (const ch of m.group.children) ch.position.x += izq ? aw / 2 : -aw / 2;
+      for (const tm of Object.values(m.terms)) tm[0] += izq ? aw / 2 : -aw / 2;
+      am.group.position.x = izq ? -m.w / 2 : m.w / 2;
+      m.group.add(am.group);
+      for (const [k, tm] of Object.entries(am.terms)) m.terms[k] = [tm[0] + am.group.position.x, ...tm.slice(1)];
+      m.w += aw;
+      m.aux = auxF.id;
+      m.auxMallas = am.meshes ?? [];
+      libUsed.push({ id: `${d.id}+aux`, pieza: auxF.id, pendientes: am.pendientes, de: d.id });
+    }
+    if (corte) {
+      // Palanca arriba = cerrado; testigo como la ventanita IEC (rojo = cerrado, verde = abierto).
+      let state = null;
+      m.update = (o) => {
+        const k = o?.on !== false ? "I" : o?.tripped ? "T" : "O";
+        if (k === state) return;
+        // Chasquido al cerrar o abrir (no al cargar la escena).
+        if (state !== null && (k === "I") !== (state === "I")) window.JwsimSound?.click("breaker", k === "I");
+        state = k;
+        m.maneta(k === "I");
+        m.testigo(k === "I" ? 0xd8282d : k === "T" ? 0xf2cf1d : 0x2fae4f);
+      };
+      m.update({ on: true });
+      state = null; // el primer estado de la simulación no suena
+      // Pulsadores de la ficha con su propia zona de clic: TEST (diferencial y
+      // guardamotor) y marcha/paro del guardamotor de pulsadores (fijan I u O).
+      const propias = new Set();
+      // Zona de clic invisible, algo más grande que la pieza, para mandos
+      // chicos (TEST, perilla): se mueve con el nodo y no se resalta.
+      const zona = (n, min = 0.008) => {
+        const bb = new THREE.Box3();
+        n.traverse((o) => {
+          if (!o.isMesh) return;
+          o.geometry.computeBoundingBox();
+          const mm = new THREE.Matrix4();
+          for (let q = o; q && q !== n; q = q.parent) mm.premultiply(q.matrix);
+          bb.union(o.geometry.boundingBox.clone().applyMatrix4(mm));
+        });
+        if (bb.isEmpty()) return null;
+        const sz = bb.getSize(new THREE.Vector3()), c = bb.getCenter(new THREE.Vector3());
+        const z = new THREE.Mesh(new THREE.BoxGeometry(Math.max(min, sz.x * 1.5), Math.max(min, sz.y * 1.5), sz.z + 0.001), new THREE.MeshBasicMaterial({ visible: false }));
+        z.position.copy(c).add(new THREE.Vector3(0, 0, 0.0005));
+        z.userData.zonaClic = true;
+        n.add(z);
+        return z;
+      };
+      const boton = (nombre, act, valor) => {
+        const n = m.nodos[nombre];
+        if (!n) return null;
+        for (const ms of m.mallasDe(n)) {
+          railHits.push({ mesh: ms, id: d.id, act, parte: nombre, ...(valor != null ? { valor } : {}) });
+          propias.add(ms);
+        }
+        const zb = nombre === "boton_test" ? zona(n, 0.007) : null;
+        if (zb) railHits.push({ mesh: zb, id: d.id, act, parte: nombre, zona: true });
+        const pm = (ficha.partes_moviles ?? []).find((q) => q.nodo === nombre);
+        const rec = (Number(pm?.recorrido_mm) || 1.5) / 1000;
+        return { n, z0: n.position.z, act, valor, rec };
+      };
+      // Perilla de ajuste del guardamotor: gira con el ajuste dentro del rango.
+      const pa = t === "motor-protector" ? m.nodos.perilla_ajuste : null;
+      const pq = pa && (ficha.partes_moviles ?? []).find((q) => q.nodo === "perilla_ajuste");
+      let girar = null;
+      if (pa && pq) {
+        const [lo, hi] = String(d.params?.range ?? "").replace(/,/g, ".").match(/[\d.]+/g)?.map(Number) ?? [];
+        const aj = Number(String(d.params?.ajuste ?? "").replace(",", "."));
+        const f = lo < hi && Number.isFinite(aj) ? Math.min(1, Math.max(0, (aj - lo) / (hi - lo))) : 0.5;
+        // Clic en la perilla: sube el ajuste un paso del rango (al máximo vuelve al mínimo).
+        for (const ms of m.mallasDe(pa)) {
+          railHits.push({ mesh: ms, id: d.id, act: "ajuste", parte: "perilla_ajuste" });
+          propias.add(ms);
+        }
+        const zp = zona(pa, 0.01);
+        if (zp) railHits.push({ mesh: zp, id: d.id, act: "ajuste", parte: "perilla_ajuste", zona: true });
+        // Como todo dial: el mínimo a la izquierda y sube en sentido horario
+        // visto de frente (el giro positivo en Z es antihorario), sea cual sea
+        // el signo con que la ficha nombre sus extremos.
+        const ex = [Number(pq.angulos_deg?.minimo ?? -60), Number(pq.angulos_deg?.maximo ?? 60)];
+        const a0 = Math.max(...ex), a1 = Math.min(...ex);
+        const ejeP = pq.eje === "x" ? "x" : pq.eje === "y" ? "y" : "z";
+        girar = (fr) => (pa.rotation[ejeP] = ((a0 + (a1 - a0) * Math.min(1, Math.max(0, fr))) * Math.PI) / 180);
+        girar(f);
+      }
+      // El dial y su rótulo siguen al ajuste de la simulación.
+      let ajVisto = null;
+      const updAj = m.update;
+      m.update = (o) => {
+        updAj(o);
+        if (o?.ajuste == null || o.ajuste === ajVisto) return;
+        ajVisto = o.ajuste;
+        girar?.(Number(o.ajusteRel));
+        m.rotulo(`${Number(Number(o.ajuste).toFixed(2))} A`);
+      };
+      const botones = [boton("boton_test", "test"), boton("boton_marcha", t === "motor-protector" ? "knob" : "lever", true), boton("boton_paro", t === "motor-protector" ? "knob" : "lever", false)].filter(Boolean);
+      if (botones.length) {
+        const upd = m.update;
+        let cerrado = null;
+        let paroHasta = 0;
+        m.update = (o) => {
+          upd(o);
+          const ahora = performance.now();
+          const c = o?.on !== false;
+          // Al abrir, el pulsador de paro se ve hundido un instante.
+          if (cerrado === true && !c) paroHasta = ahora + 250;
+          cerrado = c;
+          for (const b of botones) {
+            // TEST: hundido mientras se aprieta. Marcha (verde): hundido con
+            // el guardamotor cerrado (así muestra su estado). Paro: un instante.
+            const on = b.valor == null ? !!window.JwsimScene?.actionState?.(d.id, b.act) : b.valor ? c : ahora < paroHasta;
+            b.n.position.z = b.z0 - (on ? b.rec : 0);
+          }
+        };
+      }
+      mods.push({ id: d.id, update: m.update, live: m.live });
+      // Cuerpo (y el contacto auxiliar montado al costado): todo el equipo.
+      const etq = t === "motor-protector" && botones.length ? "guardamotor (clic: marcha/paro)" : undefined;
+      for (const part of [...m.parts, ...(m.auxMallas ?? [])]) if (!propias.has(part)) railHits.push({ mesh: part, id: d.id, act: t === "motor-protector" ? "knob" : "lever", ...(etq ? { etq } : {}) });
+    } else if (t === "contactor") {
+      // Mismo indicador que el contactor genérico: el testigo se enciende al
+      // cerrar y la armadura de la ficha (nodo «armadura») se hunde.
+      const nada = new THREE.Object3D();
+      const arm = m.nodos.armadura ?? null;
+      const pm = (ficha.partes_moviles ?? []).find((q) => q.nodo === "armadura");
+      const rec = (Number(pm?.recorrido_mm) || 3) / 1000;
+      contactors.push({ id: d.id, win: m.luz, sign: { paint() {}, plane: nada }, slider: arm ?? new THREE.Object3D(), z0: arm?.position.z ?? 0, on: null, lib: true, rec, apagado: ficha.testigo_sim?.apagado_hex });
+      for (const part of m.parts) railHits.push({ mesh: part, id: d.id, act: "push" });
+    } else if (t === "relay") {
+      // Relé de interfaz: el testigo se enciende con el relé atraído.
+      contactors.push({ id: d.id, win: m.luz, sign: { paint() {}, plane: new THREE.Object3D() }, slider: new THREE.Object3D(), z0: 0, on: null, lib: true, rec: 0 });
+    } else if (t === "power-24vdc") {
+      m.update = (o) => m.testigo(o?.on === false ? 0x3a4048 : 0x2fd05a, o?.on === false ? 0x000000 : 0x1f8a46);
+      m.update({});
+      mods.push({ id: d.id, update: m.update, live: m.live });
+    }
+    return m;
+  };
   const make = (d) => {
     const t = base(d.type);
+    const lm = makeLib(d);
+    if (lm) return lm;
     if (t === "power-3ph" || t === "breaker" || t === "power-230vac" || t === "motor-protector" || t === "rcd") {
       const poles = t === "power-230vac" || t === "rcd" ? 2 : t === "breaker" ? Number(String(d.params?.poles ?? "1").replace(/\D/g, "") || 1) : 3;
       const label = t === "power-3ph" ? "3×380" : t === "power-230vac" ? "230 V" : t === "motor-protector" ? "QM" : t === "rcd" ? `ID ${d.params?.idn ?? 30}mA` : `${d.params?.curve ?? "C"}${d.params?.In ?? 6}`;
@@ -5700,7 +6483,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       mods.push({ id: d.id, update: m.update, live: m.live });
       return m;
     }
-    if (t === "feedthrough") return feedthroughModel(d.params ?? {});
+    if (t === "feedthrough") {
+      const m = COMPACT0 && LIB.ready ? libFeedthrough(d) : null;
+      if (m) libUsed.push({ id: d.id, pieza: m.lib, pendientes: m.pendientes });
+      return m ?? feedthroughModel(d.params ?? {});
+    }
     if (t === "transformer" || t === "igniter") {
       const m = t === "transformer" ? transformerModel(d.params ?? {}) : igniterModel(d.params ?? {});
       mods.push({ id: d.id, update: m.update, live: m.live });
@@ -5723,7 +6510,16 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       return m;
     }
     if (t === "timer-cyclic") {
-      const m = dinTimerCyclic(d.params ?? {});
+      // Con biblioteca: modelo de la ficha si trae las perillas como nodos
+      // móviles; si no, el cuerpo del Sim con los bornes de la ficha.
+      const ficha = COMPACT0 && LIB.ready ? piezaPara(d, LIB.piezas) : null;
+      const ml = ficha ? libTimerCyclic(d, ficha, tidsOf(d.id), d.params ?? {}) : null;
+      const m = ml ?? dinTimerCyclic(d.params ?? {});
+      if (ficha) {
+        if (!ml) m.terms = libTerms(d, ficha, tidsOf(d.id));
+        m.lib = ficha.id;
+        libUsed.push({ id: d.id, pieza: ficha.id, pendientes: pendientesDe(ficha), ...(ml ? {} : { soloBornes: true }) });
+      }
       mods.push({ id: d.id, update: m.update, live: m.live });
       keysOf(m, d.id);
       return m;
@@ -5739,7 +6535,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     "jwplc-basic": () => [0.116, 0.137] };
   const realSize = (m, d) => {
     const f = COMPACT0 && REAL[base(d.type)];
-    if (!f || !m.w || !m.h) return m;
+    if (!f || !m.w || !m.h || m.lib) return m; // con ficha de la biblioteca ya está a su medida
     const [rw, rh] = f(d);
     const kx = rw / m.w;
     const ky = rh / m.h;
@@ -5844,8 +6640,23 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       g.add(foot);
     }
   }
+  // Gabinete mural con biblioteca JW Panel: si hay una ficha de esa medida
+  // (alto × ancho × fondo), el cuerpo y la puerta son los de su modelo. El
+  // origen de la pieza es el centro de la cara de atrás.
+  const mmEq = (a, b) => Math.abs(Number(a) - b * 1000) < 0.5;
+  const libCab = COMPACT ? libTipo("enclosure", (f) => mmEq(f.medidas_mm?.alto, H) && mmEq(f.medidas_mm?.ancho, W) && mmEq(f.medidas_mm?.fondo, D)) : null;
+  const cabSc = libCab ? LIB.escenas.get(libCab.modelo.glb).clone(true) : null;
+  let cabDoor = null;
+  if (cabSc) {
+    cabSc.traverse((o) => {
+      if (o.userData?.jwsim?.rol === "puerta") cabDoor = o;
+    });
+    cabDoor?.removeFromParent();
+    cabSc.position.set(0, y0 + H / 2, -D / 2);
+    g.add(cabSc);
+  }
   // Gabinete con su visera contra la lluvia (va a la intemperie en la azotea).
-  for (const [w, h, d, x, y, z] of bench ? [] : [
+  for (const [w, h, d, x, y, z] of bench || cabSc ? [] : [
     [W, H, 0.02, 0, y0 + H / 2, -D / 2],
     [0.02, H, D, -W / 2, y0 + H / 2, 0],
     [0.02, H, D, W / 2, y0 + H / 2, 0],
@@ -5897,8 +6708,22 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   })();
   const ductRects = [];
   const DS = COMPACT ? 0.04 : 0.06; // canaleta de 40 × 40 o de 60 × 60
+  // Gabinete mural con biblioteca JW Panel: riel DIN y canaleta de sus fichas.
+  const libRiel = COMPACT ? libTipo("din-rail") : null;
+  const libDuct = COMPACT ? libTipo("duct", (f) => Math.abs(Number(f.medidas_mm?.alto) / 1000 - DS) < 1e-4) : null;
+  const libFijo = []; // tramos de riel y canaleta de la biblioteca (no se hornean)
+  const lineal = (ficha, largo, x, y, vertical = false) => {
+    const t = libLineal(ficha, largo);
+    if (!t) return false;
+    t.position.set(x, y, zf);
+    if (vertical) t.rotation.z = Math.PI / 2;
+    g.add(t);
+    libFijo.push(t);
+    return true;
+  };
   const duct = (y, w, x = 0) => {
     ductRects.push({ x1: x - w / 2, x2: x + w / 2, y1: y - DS / 2 - 0.002, y2: y + DS / 2 + 0.002 });
+    if (lineal(libDuct, w, x, y)) return;
     const d = box(w, DS, DS, new THREE.MeshStandardMaterial({ map: slots, roughness: 0.7 }));
     d.material.map = slots.clone();
     d.material.map.repeat.set(w * 8, 1);
@@ -5972,6 +6797,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // La vertical se ajusta a las canaletas que se ven (en el gabinete mural, de la de arriba a la de abajo).
   const vdBox = { y1: yLow, y2: yTop };
   const addVd = () => {
+    if (!kit && lineal(libDuct, vdBox.y2 - vdBox.y1 + DS, vdX, (vdBox.y2 + vdBox.y1) / 2, true)) return;
     const vd = box(VDW, vdBox.y2 - vdBox.y1 + DS, DS, mat(0xa7adb4, { roughness: 0.7 }));
     vd.position.set(vdX, (vdBox.y2 + vdBox.y1) / 2, zf + DS / 2);
     const vdl = box(VDW + 0.004, vdBox.y2 - vdBox.y1 + DS, 0.006, mat(0xb9bfc6));
@@ -5981,6 +6807,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   // Equipos sobre los rieles; esquina inferior izquierda alineada a la malla de 2,5 cm.
   const PLATE = { left: -W / 2 + 0.025, bottom: y0 + 0.025, w: W - 0.05, h: H - 0.05, z: zf };
   g.userData.plate = PLATE;
+  g.userData.lib = LIB.ready && COMPACT0 ? { version: LIB.version, piezas: libUsed, riel: libRiel?.id ?? null, canaleta: libDuct?.id ?? null, gabinete: cabSc ? libCab.id : null } : null;
   const at = new Map();
   const railM = mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 });
   const railRuns = []; // rieles DIN (para la distribución y la lista de materiales)
@@ -6034,6 +6861,29 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       a.y = PLATE.bottom + Number(xy[1]) + a.m.h / 2;
       a.m.group.position.set(a.cx, a.y, zf);
     }
+    // Gabinete mural: si en una fila dos equipos se pisan (p. ej. el guardamotor
+    // ahora lleva su contacto auxiliar al lado), se corren a la derecha lo justo,
+    // en el mismo orden. El layout guardado no cambia.
+    if (COMPACT0) {
+      const conLay = [...at.values()].filter((a) => Array.isArray(LAY[[...at].find(([, b]) => b === a)?.[0]])).sort((p, q) => p.cx - p.m.w / 2 - (q.cx - q.m.w / 2));
+      const corridos = [];
+      for (let i = 0; i < conLay.length; i++) {
+        const a = conLay[i];
+        for (let j = 0; j < i; j++) {
+          const b = conLay[j];
+          if (Math.abs(b.y - a.y) >= 0.05) continue;
+          const solape = b.cx + b.m.w / 2 + 0.0005 - (a.cx - a.m.w / 2);
+          if (solape > 0) {
+            a.cx += solape;
+            a.m.group.position.x = a.cx;
+            corridos.push(a);
+          }
+        }
+      }
+      const fuera = corridos.filter((a) => a.cx + a.m.w / 2 > PLATE.left + PLATE.w);
+      if (corridos.length) g.userData.corridos = corridos.length;
+      if (fuera.length) g.userData.overflow = [...(g.userData.overflow ?? []), `${fuera.length} equipo(s) no entran en su fila: reordene el tablero`];
+    }
     // Filas: equipos con el centro a menos de 5 cm; un riel DIN por fila,
     // canaletas arriba, entre filas (si hay lugar) y abajo.
     // Gabinete mural: la bornera de salida puede ir en su propio riel
@@ -6065,7 +6915,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // Abajo queda la bornera de salida (hasta yTb + 4 cm): la canaleta de abajo va sobre ella.
     // En el gabinete mural la bornera va en el último riel y la canaleta queda al pie.
     const tbTop = COMPACT ? PLATE.bottom : yTb + 0.04;
-    if (COMPACT && loBot - tbTop < need) g.userData.overflow = [...(g.userData.overflow ?? []), `sin lugar para la canaleta de abajo (${Math.round((loBot - tbTop) * 1000)} mm de ${Math.round(DS * 1000 + 10)})`];
+    // Si la fila de abajo es solo la bornera de salida, sus cables de campo
+    // bajan derecho al prensaestopa: no hace falta canaleta debajo.
+    const soloX0Abajo = COMPACT && rows.length > 1 && rows[rows.length - 1].items.every((a) => a.strip);
+    if (COMPACT && !soloX0Abajo && loBot - tbTop < need) g.userData.overflow = [...(g.userData.overflow ?? []), `sin lugar para la canaleta de abajo (${Math.round((loBot - tbTop) * 1000)} mm de ${Math.round(DS * 1000 + 10)})`];
     if (loBot - tbTop >= need) ducts.push(COMPACT ? PLATE.bottom + DS / 2 + 0.005 : Math.max(tbTop + 0.035, loBot - 0.05));
     if (COMPACT && ducts.length) {
       vdBox.y1 = Math.min(...ducts);
@@ -6086,6 +6939,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const x1 = Math.max(Math.min(...ri.map((a) => a.cx - a.m.w / 2)) - ov, COMPACT ? hx1 + 0.003 : PLATE.left + 0.01);
       const x2 = Math.min(Math.max(...ri.map((a) => a.cx + a.m.w / 2)) + ov, PLATE.left + PLATE.w - 0.01);
       railRuns.push({ x1, x2, y: r.y });
+      if (lineal(libRiel, x2 - x1, (x1 + x2) / 2, r.y)) continue;
       const rail = box(x2 - x1, 0.035, 0.008, railM);
       rail.position.set((x1 + x2) / 2, r.y, zf + 0.004);
       g.add(rail);
@@ -6138,7 +6992,15 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const folioMeshes = [pocket, doc1, doc2, doc3, doc4];
   let handle = null;
   if (!bench) {
-    hinge.add(leaf, ...folioMeshes);
+    if (cabDoor) {
+      // Puerta de la ficha: su eje es el de la bisagra y su cara de afuera queda
+      // donde la de la puerta genérica (ahí apoyan los mandos).
+      const pv = (libCab.partes_moviles ?? []).find((p) => p.rol === "puerta")?.pivote_mm ?? [0, 0, 0];
+      const out = (Number(libCab.puerta?.plano_exterior_z_mm) || D * 1000) - pv[2];
+      cabDoor.position.set(0, H / 2, 0.011 - out / 1000);
+      cabDoor.rotation.set(0, 0, 0);
+      hinge.add(cabDoor, ...folioMeshes);
+    } else hinge.add(leaf, ...folioMeshes);
     for (const y of [0.15, H - 0.15]) {
       const hg = cyl(0.012, 0.08, PM.screw, 12);
       hg.position.set(0, y, 0);
@@ -6278,7 +7140,77 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if (front) {
       const m = laundryFront(d, { firmware: laundryPlc(d) });
       dg.add(m.group);
+      // Variante con bornes 3D (placa externa): regletas reales en el canto
+      // del cuerpo y los cables llegan a cada tornillo.
+      const b3 = laundryPlc(d) && !bench ? bornes3dDe(d.params?.frente) : null;
+      if (b3) doorAt.get(d.id).terms = laundryBornes(m.group, b3);
       mods.push({ id: d.id, update: m.update, live: m.live });
+      return;
+    }
+    // Gabinete mural con biblioteca JW Panel: bornes de la ficha en todos los
+    // mandos que la tengan, y el modelo de la ficha en pilotos y zumbador (el
+    // selector conserva su manija del Sim, que gira). El origen de la pieza
+    // es el centro del agujero en la cara exterior de la chapa.
+    const DOOR_OUT = 0.011;
+    const fd = COMPACT0 && LIB.ready && !bench ? piezaPara(d, LIB.piezas) : null;
+    // El selector usa el modelo solo si trae la manija como nodo móvil.
+    const conManeta = (f) => (f.partes_moviles ?? []).some((q) => q.rol === "maneta");
+    const sd = fd && (t === "lamp" || t === "buzzer" || (t.startsWith("selector") && conManeta(fd))) ? LIB.escenas.get(fd.modelo?.glb) : null;
+    if (fd) {
+      const terms = {};
+      for (const [tid, b] of Object.entries(bornesPara(d, fd, tidsOf(d.id)))) terms[tid] = [b.pos[0], b.pos[1], b.pos[2] + DOOR_OUT];
+      doorAt.get(d.id).terms = terms;
+      libUsed.push({ id: d.id, pieza: fd.id, pendientes: pendientesDe(fd), ...(sd ? {} : { soloBornes: true }) });
+    }
+    if (sd) {
+      const inner = sd.clone(true);
+      inner.scale.setScalar(1 / cs);
+      inner.position.z = DOOR_OUT / cs;
+      dg.add(inner);
+      const c = cajaDe(fd);
+      dg.userData.panelSize = [c.w, c.h];
+      if (t === "lamp") {
+        // La lente del modelo se enciende con el color del piloto de la escena.
+        const hex = LAMP_HEX[d.params?.color] ?? LAMP_HEX.verde;
+        let lens = null;
+        inner.traverse((o) => {
+          if (!lens && o.isMesh && /^lente/.test(o.material?.name ?? "")) lens = o;
+        });
+        if (lens) {
+          lens.material = lens.material.clone();
+          lens.material.vertexColors = false;
+          lens.material.color.setHex(dimHex(hex));
+          lamps.push({ id: d.id, lens, hex });
+        }
+      }
+      if (t.startsWith("selector")) {
+        // La manija (nodo «maneta» de la ficha) gira con la posición del selector.
+        let man = null;
+        inner.traverse((o) => {
+          if (!man && o.userData?.jwsim?.rol === "maneta") man = o;
+        });
+        if (man) {
+          man.traverse((o) => {
+            if (o.isMesh) hits.push({ mesh: o, id: d.id });
+          });
+          const three = t === "selector-3";
+          const nm = posNames(three, d.params?.label);
+          const marks = three ? [[nm[0], 45], [nm[1], 0], [nm[2], -45]] : [[nm[0], 45], [nm[1], -45]];
+          for (const [txt, deg] of marks) {
+            const m = plate(0.009, 0.007, txt, { bg: "rgba(0,0,0,0)", fg: "#1a1d21", font: "bold 90px sans-serif", px: 96 });
+            m.scale.setScalar(1 / cs);
+            m.position.set((-Math.sign(deg) * 0.021) / cs, (deg ? 0.017 : 0.024) / cs, (DOOR_OUT + 0.0005) / cs);
+            dg.add(m);
+          }
+          const ctl = { id: d.id, action: "position", kind: "rot", mesh: man, three };
+          controls.push(ctl);
+          paintRot(ctl, 0);
+        }
+      }
+      const tag = plate(0.075, 0.02, d.params?.label ? `${d.id} ${d.params.label}` : d.id, { bg: "#f2f3f4", fg: "#1a1d21", font: "bold 44px sans-serif" });
+      tag.scale.setScalar(1 / cs);
+      tag.position.set(0, -0.034 / cs, 0.012 / cs);
+      dg.add(tag);
       return;
     }
     const isPush = t.startsWith("pushbutton");
@@ -6434,14 +7366,14 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       }
     } else g.userData.overflow = [...(g.userData.overflow ?? []), "el porta-planos no tiene una franja libre en la puerta"];
   }
-  const brand = COMPACT ? plate(0.12, 0.025, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" }) : plate(0.24, 0.05, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" });
+  const brand = COMPACT ? logoPlate(0.12, 0.03) : logoPlate(0.24, 0.06);
   brand.position.set(W / 2, H - (COMPACT ? 0.03 : 0.08), 0.012);
   if (!bench) hinge.add(brand);
   hinge.rotation.y = bench ? 0 : -1.7;
   g.add(hinge);
   // Puerta (para armar a mano los mandos): su grupo y medidas; origen abajo a la izquierda, cara exterior en z = 0,011.
   // Mazo de la puerta (se rehace al abrir o cerrar la puerta).
-  let loom = null;
+  const loomsAll = [];
   let reLoom = () => {};
   if (!bench) {
     g.userData.door = {
@@ -6690,6 +7622,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   }
   const termPts = new Map();
   wirePanel();
+  g.userData.termPts = termPts;
   // Modo Diagnóstico: un punto por borne (se ven con el multímetro abierto),
   // candado y tarjeta en el interruptor general cuando se bloquea la energía.
   // Los puntos no se ven: solo el que está bajo el mouse (guía para apoyar la punta).
@@ -6734,8 +7667,55 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       if (!wireM.has(hex)) wireM.set(hex, mat(hex, { roughness: 0.5 }));
       return wireM.get(hex);
     };
-    const R = 0.0032;
+    // Gabinete mural: trazado de taller (tablero-ruteo.mjs). Cada cable a su
+    // diámetro real, sale recto del borne, dobla con radio a la ranura de la
+    // canaleta y sigue por la red de canaletas; de ahí salen su largo y el
+    // llenado de cada canaleta.
+    const EPL = COMPACT;
+    // Sección de cada cable y sus avisos (app/lib/cable-seccion.cjs).
+    const revision = EPL && window.JwsimCables ? window.JwsimCables.revisar(spec, { rangoBorne: (end) => rangoBorneDe(end, spec) }) : [];
+    const rvOf = (w) => revision[(spec.wiring ?? []).indexOf(w)] ?? null;
+    const secOf = (w) => rvOf(w)?.seccion ?? (Number(w?.seccion) > 0 ? Number(w.seccion) : 1.5);
+    const R = EPL ? diametroCable(1.5) / 2 : 0.0032;
     const zIn = zf + Math.min(0.045, DS * 0.6); // los cables entran a la canaleta por su ranura
+    const pasoRanura = libDuct ? (Number(libDuct.medidas_mm?.ranura_ancho) + Number(libDuct.medidas_mm?.diente_ancho)) / 1000 || 0 : 0;
+    const tendidos = []; // un tendido por cable: sus dos puntas en la red de canaletas
+    // Seguimiento de un cable (como la ruta resaltada de EPLAN): por cada cable
+    // del esquema (su índice), los tramos que se dibujan solo para él (salida de
+    // cada borne, recorrido por la puerta), su camino por las canaletas y el
+    // espiral de la puerta por donde pasa.
+    const rastro = new Map();
+    let wCur = null;
+    const traza = (c, padre) => {
+      if (wCur == null) return;
+      if (!rastro.has(wCur)) rastro.set(wCur, { tubos: [], ruta: null, mazo: null });
+      rastro.get(wCur).tubos.push({ c, padre });
+    };
+    // Punteras: el color indica la sección (código habitual de taller).
+    const PUNTERA = { 0.5: 0xf2f2f2, 0.75: 0x9aa1a9, 1: 0xd8282d, 1.5: 0x23272d, 2.5: 0x2a6fdb, 4: 0x9aa1a9, 6: 0xf2cf1d };
+    const stubEpl = (p, hex, sec) => {
+      const d = diametroCable(sec);
+      const sg = Math.sign(p.toY - p.y) || -1;
+      const k = nth(`${p.x.toFixed(4)},${p.y.toFixed(4)},${p.z.toFixed(4)}`);
+      // Dos cables en un borne van lado a lado.
+      const pos = [p.x + (k ? (k % 2 ? 1 : -1) * Math.ceil(k / 2) * d * 0.55 : 0), p.y, p.z];
+      const duc = ductRects.find((r) => p.toY > r.y1 && p.toY < r.y2);
+      const xs = duc && pasoRanura ? Math.min(duc.x2 - pasoRanura / 2, Math.max(duc.x1 + pasoRanura / 2, ranura(p.x, duc.x1, pasoRanura))) : p.x;
+      // Cada cable de una ranura a su altura (uno sobre otro; llena la ranura y pasa al costado).
+      const j = nth(`ranura:${xs.toFixed(4)},${sg},${duc ? duc.y1.toFixed(3) : p.toY.toFixed(3)}`);
+      const fin = [xs + Math.floor(j / 6) * d, p.toY, zIn + 0.008 - (j % 6) * d * 1.05];
+      const sale = p.sale ?? [0, sg, 0];
+      const s = salidaBorne({ pos, sale, fin, llega: [0, sg, 0], recto: Math.max(0.008, d * 2.5) });
+      const c = new THREE.CatmullRomCurve3(s.puntos.map((q) => new THREE.Vector3(...q)), false, "centripetal");
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 16, d / 2, 6, false), wm(hex)));
+      traza(c, g);
+      const n = Math.hypot(...sale) || 1;
+      const pun = cyl(d * 0.62, 0.006, wm(PUNTERA[sec] ?? 0x23272d), 8);
+      pun.position.set(pos[0] + (sale[0] / n) * 0.003, pos[1] + (sale[1] / n) * 0.003, pos[2] + (sale[2] / n) * 0.003);
+      pun.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(sale[0] / n, sale[1] / n, sale[2] / n));
+      g.add(pun);
+      return { x: xs, y: duc ? (duc.y1 + duc.y2) / 2 : p.toY, extra: s.largo };
+    };
     // Bornes donde se apoyan las puntas del multímetro (modo Diagnóstico).
     const mark = (end, parent, x, y, z) => {
       if (!termPts.has(end)) termPts.set(end, { parent, pos: [x, y, z] });
@@ -6750,8 +7730,9 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       if (!a) return null;
       const m = a.m;
       if (m.terms?.[tid]) {
-        const [lx, ly, lz, up] = m.terms[tid];
-        return { x: a.cx + lx, y: a.y + ly, z: zf + lz, toY: up ? a.upY - DS / 2 + 0.008 : a.downY + DS / 2 - 0.008 };
+        const [lx, ly, lz, up, dir] = m.terms[tid];
+        // Con ficha: el cable sale en contra de la dirección de entrada del borne.
+        return { x: a.cx + lx, y: a.y + ly, z: zf + lz, toY: up ? a.upY - DS / 2 + 0.008 : a.downY + DS / 2 - 0.008, ...(Array.isArray(dir) ? { sale: dir.map((v) => -v) } : {}) };
       }
       const t = API?.terminalOf?.(end);
       if (!t) return null;
@@ -6791,19 +7772,143 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     };
     // Mandos de la puerta: el cable sale del bloque de contactos y baja por
     // el borde de la bisagra hasta el mazo.
-    const loomY = H * 0.42;
+    let loomY = H * 0.42;
     let doorWires = 0;
-    const doorEnd = (end, hex) => {
+    // Mazos de la puerta (gabinete mural): uno de corriente continua (24 VDC,
+    // entradas, PT100, RS-485) y otro de alterna (salidas, pilotos,
+    // zumbador), separados para no llevar DC junto a AC.
+    const nuevoMazo = (dy) => ({ rows: 0, n: 0, boca: 0, dy, canales: new Map(), tronco: { x1: 1, x2: 0, y1: 9, y2: -9, zs: 0 } });
+    const doorBundles = { ac: nuevoMazo(-0.0125), dc: nuevoMazo(0.0125) };
+    // Plano del primer carril: sobre la cara interior de la puerta, apoyado
+    // en bases adhesivas.
+    const Z_CARA = -0.012;
+    const Z_MAZO = Z_CARA - R - 0.0035;
+    // Espiral del mazo (gabinete mural): boca junto a la bisagra, eje y radio.
+    // Distancia mínima del mazo al doblez de la puerta (canto, burlete).
+    const MARGEN_DOBLEZ = 0.042;
+    const BOCA = 0.026;
+    const RADIO_ESP = 0.0095;
+    const Z_ESP = Z_MAZO - 0.006;
+    // Filas de mandos de la puerta (por altura), de arriba abajo.
+    let filasCache = null;
+    const filasPuerta = () => {
+      if (filasCache) return filasCache;
+      const filas = [];
+      for (const q of doorAt.values()) {
+        const hq = q.h ?? 0.05 * (q.s ?? 1);
+        const f = filas.find((r) => Math.abs(r.cy - q.cy) < 0.04);
+        if (f) {
+          f.top = Math.max(f.top, q.cy + hq / 2);
+          f.bot = Math.min(f.bot, q.cy - hq / 2);
+        } else filas.push({ cy: q.cy, top: q.cy + hq / 2, bot: q.cy - hq / 2 });
+      }
+      filasCache = filas.sort((a, b) => b.cy - a.cy);
+      return filasCache;
+    };
+    // Gabinete mural: el mazo baja a la bisagra por debajo de la última fila
+    // de mandos, así todos los cables bajan por el tronco en el mismo sentido
+    // (sin cruces ni nudos al doblar hacia la bisagra).
+    // Gabinete mural: el mazo cruza la bisagra a media altura de la puerta
+    // (como en los tableros reales: el lazo trabaja menos al abrir), por el
+    // hueco entre filas de mandos más cercano al centro.
+    if (EPL && !bench && doorAt.size) {
+      const f = filasPuerta();
+      const huecos = f.slice(1).map((r, i) => (f[i].bot + r.top) / 2);
+      const centro = H / 2;
+      loomY = huecos.length ? huecos.reduce((a, b) => (Math.abs(b - centro) < Math.abs(a - centro) ? b : a)) : centro;
+    }
+    const DC_END = /\.(24VDC|M0|M1|I\d+_\d+|PT\d+_\d+|RS485_\w+|\+V\d?|-V\d?)$/;
+    const esDC = (w) => {
+      const pid = rvOf(w)?.proteccion?.id;
+      if (pid && base(devOfId.get(pid)?.type) === "power-24vdc") return true;
+      return [w.from, w.to].some((e) => DC_END.test(e) || base(devOfId.get(split(e)[0])?.type) === "power-24vdc");
+    };
+    // Dónde está el borne de un mando de la puerta y por qué canal sale.
+    const geoPuerta = (end) => {
       const [id, tid] = split(end);
       const p = doorAt.get(id);
       const t = API?.terminalOf?.(end);
-      const fx = t ? t.fx : 0.5;
+      // Borne sin posición en el símbolo (p. ej. PT100 de una variante del
+      // controlador): repartidos por el canto en el orden de sus bornes, no
+      // todos al mismo punto.
+      const tids = t ? null : tidsOf(id);
+      const fx = t ? t.fx : (Math.max(0, tids.indexOf(tid)) + 0.5) / Math.max(1, tids.length);
       const up = t ? t.side === "t" : true;
       const ks = p.s ?? 1; // mando a escala (gabinete mural)
       const hw = (p.w ?? 0.044 * ks) * (p.w ? 0.8 : 1);
-      const x = p.cx - hw / 2 + fx * hw;
-      const y = p.cy + (up ? 1 : -1) * (p.h ? p.h / 2 - 0.01 : 0.026 * ks);
-      const k = doorWires++;
+      // Con ficha de la biblioteca (o bornes 3D de la variante del
+      // controlador): el borne real, detrás de la puerta.
+      const lt = p.terms?.[tid] ?? null;
+      const x = lt ? p.cx + lt[0] : p.cx - hw / 2 + fx * hw;
+      // Equipo sin ficha con caja (PLC de la puerta): el borne en el canto de
+      // la caja, por fuera; si no, el cable salía de adentro y la atravesaba.
+      const y = lt ? p.cy + lt[1] : p.cy + (up ? 1 : -1) * (p.h ? (EPL && !bench ? p.h / 2 + 0.002 : p.h / 2 - 0.01) : 0.026 * ks);
+      let fi = 0;
+      let yCh = 0;
+      let arriba = up;
+      if (EPL && !bench) {
+        const filas = filasPuerta();
+        fi = filas.reduce((bi, f, i) => (Math.abs(f.cy - p.cy) < Math.abs(filas[bi].cy - p.cy) ? i : bi), 0);
+        const fila = filas[fi];
+        arriba = lt ? (typeof lt[3] === "boolean" ? lt[3] : lt[1] >= 0) : up;
+        // Regleta lateral (PT100 del controlador): sube al canal de arriba y va
+        // con el resto de la continua (24 V, entradas), como en un tablero real.
+        if (lt?.[4] && lt[4][0] !== 0) arriba = true;
+        yCh = arriba
+          ? fi > 0 ? (filas[fi - 1].bot + fila.top) / 2 : fila.top + 0.022
+          : fi < filas.length - 1 ? (fila.bot + filas[fi + 1].top) / 2 : fila.bot - 0.022;
+        // Lejos del doblez de la puerta (marco y burlete): sobre la lámina plana.
+        yCh = Math.max(MARGEN_DOBLEZ, Math.min(H - MARGEN_DOBLEZ, yCh));
+      }
+      return { id, tid, p, t, up, ks, hw, lt, x, y, fi, arriba, yCh };
+    };
+    // Gabinete mural: plan de los troncos junto a la bisagra. Cada canal
+    // horizontal tiene su franja; los canales más lejos del mazo van más
+    // cerca de la bisagra, así el que llega después no cruza a los que ya
+    // pasan. Todo cabe entre la bisagra y la primera columna de mandos.
+    const d2 = R * 2 * 1.15;
+    const plan = { ac: new Map(), dc: new Map() };
+    if (EPL && !bench && doorAt.size) {
+      for (const w of spec.wiring ?? []) {
+        if (!w?.from || !w?.to) continue;
+        for (const e of [w.from, w.to]) {
+          const id = split(e)[0];
+          if (!doorAt.has(id) || at.has(id) || at.has(devOfId.get(id)?.mount)) continue;
+          const b = plan[esDC(w) ? "dc" : "ac"];
+          const k = Math.round(geoPuerta(e).yCh * 1000);
+          b.set(k, (b.get(k) ?? 0) + 1);
+        }
+      }
+      const libre = Math.min(...[...doorAt.values()].map((q) => q.cx - (q.w ?? 0.05 * (q.s ?? 1)) / 2)) - 0.006;
+      const X0 = MARGEN_DOBLEZ;
+      const GAPB = 0.005;
+      const orden = (b) => [...b.keys()].sort((a, c) => Math.abs(c / 1000 - loomY) - Math.abs(a / 1000 - loomY));
+      let maxCols = 3;
+      const ancho = (mc) => [...plan.ac.values(), ...plan.dc.values()].reduce((s, n) => s + Math.min(mc, n), 0) * d2 + GAPB;
+      while (maxCols > 1 && X0 + ancho(maxCols) > libre) maxCols--;
+      let x = X0;
+      // DC junto a la bisagra (su espiral va arriba), AC por fuera (abajo):
+      // así los que bajan a cada espiral no se cruzan en la boca.
+      for (const nombre of ["dc", "ac"]) {
+        const b = plan[nombre];
+        const franjas = new Map();
+        let capas = 0;
+        for (const k of orden(b)) {
+          const cols = Math.min(maxCols, b.get(k));
+          franjas.set(k, { x, cols });
+          capas = Math.max(capas, Math.ceil(b.get(k) / cols));
+          x += cols * d2;
+        }
+        plan[nombre] = { franjas, capas };
+        x += GAPB;
+      }
+    }
+    const doorEnd = (end, hex, dc = false) => {
+      const doorBundle = doorBundles[dc ? "dc" : "ac"];
+      const { id, p, up, ks, lt, y, fi, arriba, yCh } = geoPuerta(end);
+      let { x } = geoPuerta(end);
+      const k = EPL && !bench ? doorBundle.n++ : doorWires;
+      doorWires++;
       // Cada cable con su propio carril, a más de un diámetro del vecino (si no,
       // los tubos se cruzan y los colores parpadean): en la salida del mando,
       // uno por cable de ese lado; en la bajada por la bisagra, una grilla de
@@ -6814,11 +7919,195 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const y2 = y + (up ? 1 : -1) * (0.006 + j * GAP);
       const xe = 0.026 + (k % 6) * GAP;
       const zb = -0.05 - Math.floor(k / 6) * GAP;
+      // Gabinete mural: el cable sale recto hacia atrás del borne, dobla con
+      // radio y se suma al mazo de la puerta, peinado en filas de 4 a la
+      // altura de la bisagra; el mazo corre hacia la bisagra con precintos.
+      if (EPL && !bench) {
+        // Como en un tablero real: nada cuelga. El cable sale del borne hacia
+        // el canto del mando, se apoya en la cara interior de la puerta y
+        // corre por un canal horizontal entre filas de mandos hasta el tronco
+        // vertical junto a la bisagra; DC y AC en carriles y troncos aparte.
+        const dc = doorBundle === doorBundles.dc;
+        const d = d2;
+        const hh = p.h ?? 0.05 * ks;
+        const kCh = Math.round(yCh * 1000);
+        const kc = nth(`canal:${dc ? "dc" : "ac"}:${kCh}`);
+        const sgL = dc ? -1 : 1; // AC sobre el centro del canal, DC bajo él
+        const yL = yCh + sgL * (0.004 + (kc % 3) * d);
+        const zL = Z_MAZO - Math.floor(kc / 3) * d;
+        // Tronco: la franja del canal (ver plan); varias columnas y, si no
+        // alcanzan, capas hacia adentro.
+        const fr = plan[dc ? "dc" : "ac"].franjas?.get(kCh) ?? { x: 0.03, cols: 3 };
+        const xv = fr.x + (kc % fr.cols) * d;
+        const zT = Z_MAZO - Math.floor(kc / fr.cols) * d;
+        // Borne de entrada lateral (regleta enchufable del controlador): el
+        // cable sale por el canto; si no, recto hacia atrás del borne.
+        const sale = lt?.[4] ?? null;
+        const z0 = lt ? (sale ? lt[2] : lt[2] - 0.004) : -0.05;
+        const sy = yL > y ? 1 : -1;
+        // Canto del mando por donde sale el cable (por detrás de su cuerpo).
+        const yE = p.cy + sy * (hh / 2 + 0.003);
+        const xs = x;
+        // Salida lateral: cada cable en su columna, el del tornillo más cerca
+        // del canal por dentro, así los de una regleta no se cruzan.
+        if (sale) {
+          const cab = new Set(tidsOf(id));
+          const mios = Object.entries(p.terms)
+            .filter(([t, v]) => cab.has(t) && v[4] && v[4][0] === sale[0] && Math.sign(yCh - (p.cy + v[1])) === sy)
+            .sort((u, v) => Math.abs(yCh - p.cy - u[1][1]) - Math.abs(yCh - p.cy - v[1][1]))
+            .map(([t]) => t);
+          const jl = Math.max(0, mios.indexOf(split(end)[1]));
+          x = x + sale[0] * (0.007 + jl * d);
+        }
+        const s = sale
+          ? salidaBorne({ pos: [xs, y, z0], sale, fin: [x, yE, z0], llega: [0, sy, 0], recto: 0.004 })
+          : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005 });
+        const r = 0.01; // radio de cada doblez
+        const yLoom = loomY + doorBundle.dy;
+        const vy = yLoom > yL ? 1 : -1;
+        // Lugar del cable dentro del espiral: centro y anillos alrededor.
+        const kb = doorBundle.boca++;
+        const anillo = kb === 0 ? 0 : kb <= 6 ? 1 : 2;
+        const enAnillo = kb === 0 ? 0 : kb <= 6 ? kb - 1 : kb - 7;
+        const ra = [0, 2.2 * R, 4.3 * R][anillo];
+        const ang = (enAnillo / (anillo === 1 ? 6 : 12)) * Math.PI * 2 + anillo * 0.3;
+        const oy = Math.min(ra, RADIO_ESP - R * 1.1) * Math.cos(ang);
+        const oz = Math.min(ra, RADIO_ESP - R * 1.1) * Math.sin(ang);
+        // El tramo de AC (tronco de afuera) que dobla hacia la bisagra pasa por
+        // encima del tronco de DC.
+        const zG = !dc ? Math.min(zT, Z_MAZO - (plan.dc.capas ?? 1) * d - d * 0.4) : zT;
+        const pts = [
+          ...s.puntos,
+          [x, yE + sy * 0.006, (z0 + zL) / 2],
+          [x, yL - sy * r, zL],
+          [x - r * 0.29, yL - sy * r * 0.29, zL],
+          [x - r, yL, zL],
+          [xv + r, yL, zL],
+          [xv + r * 0.29, yL + vy * r * 0.29, (zL + zT) / 2],
+          [xv, yL + vy * r, zT],
+          [xv, yLoom - vy * 0.012, zT],
+          [Math.max(BOCA + 0.014, xv - 0.012), yLoom + oy * 0.6, zG],
+          // Boca del espiral: todos los cables juntos, dentro de su radio,
+          // y siguen por adentro del espiral.
+          [BOCA + 0.006, yLoom + oy, Z_ESP + oz],
+          [BOCA - 0.004, yLoom + oy, Z_ESP - 0.004 + oz],
+        ];
+        const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
+        hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 64, R * 0.9, 6, false), wm(hex)));
+        traza(c, hinge);
+        // Para los precintos y bases: cada canal y el tronco.
+        const ch = doorBundle.canales.get(yCh) ?? { y1: yL, y2: yL, x2: x, zs: zL };
+        ch.y1 = Math.min(ch.y1, yL);
+        ch.y2 = Math.max(ch.y2, yL);
+        ch.x2 = Math.max(ch.x2, x - r);
+        ch.zs = Math.min(ch.zs, zL);
+        doorBundle.canales.set(yCh, ch);
+        const tr = doorBundle.tronco;
+        tr.x1 = Math.min(tr.x1, xv);
+        tr.x2 = Math.max(tr.x2, xv);
+        tr.y1 = Math.min(tr.y1, yL, yLoom);
+        tr.y2 = Math.max(tr.y2, yL, yLoom);
+        tr.zs = Math.min(tr.zs, zT);
+        doorBundle.rows = Math.max(doorBundle.rows, 1);
+        mark(end, hinge, xs, y, z0 - 0.004);
+        return id;
+      }
       // Banco: el cable sube por detrás del mando hasta la canaleta de abajo del riel.
       if (bench) hinge.add(run([[x, y, -0.03], [x, yLow - y0 - 0.03, -0.03]], R * 0.85, wm(hex)));
-      else hinge.add(run([[x, y, -0.05], [x, y2, zb], [xe, y2, zb], [xe, loomY, zb]], R * 0.85, wm(hex)));
-      mark(end, hinge, x, y, bench ? -0.012 : -0.058);
+      else hinge.add(run([[x, y, lt ? lt[2] - 0.004 : -0.05], [x, y2, zb], [xe, y2, zb], [xe, loomY, zb]], R * 0.85, wm(hex)));
+      mark(end, hinge, x, y, bench ? -0.012 : lt ? lt[2] - 0.008 : -0.058);
       return id;
+    };
+    // Gabinete mural: cable entre dos mandos de la misma puerta (salida del
+    // controlador a un piloto, puente entre comunes): se queda en la puerta,
+    // por los canales y el tronco, sin pasar por el espiral al tablero.
+    const doorLocal = (eA, eB, hex, dc, w) => {
+      const d = d2;
+      const r = 0.01;
+      const ga = geoPuerta(eA);
+      const gb = geoPuerta(eB);
+      const bun = doorBundles[dc ? "dc" : "ac"];
+      // Puente entre dos bornes de la misma regleta lateral: por detrás de ella.
+      if (ga.id === gb.id && ga.lt?.[4] && gb.lt?.[4] && ga.lt[4].join() === gb.lt[4].join()) {
+        const sa = ga.lt[4];
+        const pa = [ga.x, ga.y, ga.lt[2]];
+        const pb = [gb.x, gb.y, gb.lt[2]];
+        const off = (q, k) => [q[0] + sa[0] * k, q[1] + sa[1] * k, q[2] - 0.002];
+        const c = new THREE.CatmullRomCurve3([pa, off(pa, 0.004), off(pa, 0.007), off(pb, 0.007), off(pb, 0.004), pb].map((q) => new THREE.Vector3(...q)), false, "centripetal");
+        hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 48, R * 0.9, 6, false), wm(hex)));
+        traza(c, hinge);
+        if (EPL) tendidos.push({ w, local: c.getLength() });
+        mark(eA, hinge, pa[0], pa[1], pa[2] - 0.004);
+        mark(eB, hinge, pb[0], pb[1], pb[2] - 0.004);
+        return;
+      }
+      const lane = (g) => {
+        const kCh = Math.round(g.yCh * 1000);
+        const kc = nth(`canal:${dc ? "dc" : "ac"}:${kCh}`);
+        const fr = plan[dc ? "dc" : "ac"].franjas?.get(kCh) ?? { x: 0.04, cols: 3 };
+        return { kCh, yL: g.yCh + (dc ? -1 : 1) * (0.004 + (kc % 3) * d), zL: Z_MAZO - Math.floor(kc / 3) * d, xv: fr.x + (kc % fr.cols) * d, zT: Z_MAZO - Math.floor(kc / fr.cols) * d };
+      };
+      const sal = (g, yL) => {
+        const { p, lt, y, ks } = g;
+        let x = g.x;
+        const hh = p.h ?? 0.05 * ks;
+        const sale = lt?.[4] ?? null;
+        const z0 = lt ? (sale ? lt[2] : lt[2] - 0.004) : -0.05;
+        const sy = yL > y ? 1 : -1;
+        const yE = p.cy + sy * (hh / 2 + 0.003);
+        const xs = x;
+        if (sale) x += sale[0] * (0.007 + nth(`lat:${g.id}|${sale[0]}|${sy}`) * d);
+        const s = sale
+          ? salidaBorne({ pos: [xs, y, z0], sale, fin: [x, yE, z0], llega: [0, sy, 0], recto: 0.004 })
+          : salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [x, yE, z0 - 0.004], llega: [0, sy, 0], recto: 0.005 });
+        mark(g === ga ? eA : eB, hinge, xs, y, z0 - 0.004);
+        return { pts: s.puntos, x, sy, yE, z0 };
+      };
+      const la = lane(ga);
+      const mismo = Math.round(ga.yCh * 1000) === Math.round(gb.yCh * 1000);
+      const lb = mismo ? la : lane(gb);
+      const A = sal(ga, la.yL);
+      const B = sal(gb, lb.yL);
+      const baja = (S, yL, zL) => [[S.x, S.yE + S.sy * 0.006, (S.z0 + zL) / 2], [S.x, yL - S.sy * r, zL]];
+      let medio;
+      if (mismo) {
+        const dir = Math.sign(B.x - A.x) || 1;
+        medio = [...baja(A, la.yL, la.zL), [A.x + dir * r, la.yL, la.zL], [B.x - dir * r, la.yL, la.zL], ...baja(B, la.yL, la.zL).reverse()];
+      } else {
+        const xv = Math.min(la.xv, lb.xv);
+        const vy = Math.sign(lb.yL - la.yL);
+        medio = [
+          ...baja(A, la.yL, la.zL),
+          [A.x - r, la.yL, la.zL],
+          [xv + r, la.yL, la.zL],
+          [xv, la.yL + vy * r, la.zT],
+          [xv, lb.yL - vy * r, la.zT],
+          [xv + r, lb.yL, lb.zL],
+          [B.x - r, lb.yL, lb.zL],
+          ...baja(B, lb.yL, lb.zL).reverse(),
+        ];
+        const tr = bun.tronco;
+        tr.x1 = Math.min(tr.x1, xv);
+        tr.x2 = Math.max(tr.x2, xv);
+        tr.y1 = Math.min(tr.y1, la.yL, lb.yL);
+        tr.y2 = Math.max(tr.y2, la.yL, lb.yL);
+        tr.zs = Math.min(tr.zs, la.zT);
+      }
+      const pts = [...A.pts, ...medio, ...[...B.pts].reverse()];
+      const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
+      hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 96, R * 0.9, 6, false), wm(hex)));
+      traza(c, hinge);
+      if (EPL) tendidos.push({ w, local: c.getLength() });
+      for (const [g, l, S] of [[ga, la, A], [gb, lb, B]]) {
+        const ch = bun.canales.get(g.yCh) ?? { y1: l.yL, y2: l.yL, x2: S.x, zs: l.zL };
+        ch.y1 = Math.min(ch.y1, l.yL);
+        ch.y2 = Math.max(ch.y2, l.yL);
+        ch.x2 = Math.max(ch.x2, S.x - r);
+        ch.zs = Math.min(ch.zs, l.zL);
+        bun.canales.set(g.yCh, ch);
+      }
+      bun.rows = Math.max(bun.rows, 1);
+      doorWires++;
     };
     // Clavijas ya enchufadas en cada borne banana (la siguiente va encima).
     const stackAt = new Map();
@@ -6838,6 +8127,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     }
     for (const w of spec.wiring ?? []) {
       if (!w?.from || !w?.to) continue;
+      wCur = EPL && !bench ? spec.wiring.indexOf(w) : null;
       const hex = new THREE.Color(API?.wireHex?.(w) ?? "#2a2e35").getHex();
       // Cable banana: de borne a borne, colgando por delante del tablero.
       // Cada punta en su borne (w.lab: en qué fila, la 1 o la paralela).
@@ -6868,22 +8158,47 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // Laboratorio: lo que va a un equipo de la placa (bobina, final de carrera)
       // está cableado por dentro del banco (sin bornera de salida a la planta).
       if (kit && kind.includes("field")) continue;
+      if (EPL && !bench && kind[0] === "door" && kind[1] === "door") {
+        doorLocal(w.from, w.to, hex, esDC(w), w);
+        continue;
+      }
+      const puntas = [null, null];
       ends.forEach((e, i) => {
         if (kind[i] === "rail") {
           const p = railEnd(e);
           if (p && !p.hidden) {
-            stub(p, hex);
+            if (EPL) puntas[i] = stubEpl(p, hex, secOf(w));
+            else stub(p, hex);
             mark(e, g, p.x, p.y, p.z + 0.006);
           }
-        } else if (kind[i] === "door") doorEnd(e, hex);
-        else tbs[tbIdx(e)].hexes.push(hex);
+        } else if (kind[i] === "door") {
+          doorEnd(e, hex, esDC(w));
+          if (wCur != null) {
+            if (!rastro.has(wCur)) rastro.set(wCur, { tubos: [], ruta: null, mazo: null });
+            rastro.get(wCur).mazo = esDC(w) ? "dc" : "ac";
+          }
+          // Hasta el mando: por la canaleta vertical al mazo, la bisagra y la puerta.
+          const q = doorAt.get(split(e)[0]);
+          puntas[i] = { x: vdX, y: y0 + loomY, extra: 0.3 + Math.abs(q.cx) + Math.abs(q.cy - loomY), aprox: true };
+        } else {
+          const k = tbIdx(e);
+          tbs[k].hexes.push(hex);
+          puntas[i] = { tb: k };
+        }
       });
+      if (EPL) tendidos.push({ w, puntas });
     }
+    wCur = null;
+    g.userData.rastro = { cables: rastro, hinge };
     // Bornera de salida al pie: del lado de adentro sube a la canaleta, del
     // lado del campo baja al prensaestopa.
     // Gabinete mural: bornes de 2,5 mm² reales (6,2 mm) en el último riel, a
     // continuación de sus equipos.
-    const pitch = COMPACT ? 0.0062 : 0.0125;
+    // Con biblioteca: bornes de paso de su ficha (gris; verde-amarillo para PE).
+    const libTb = COMPACT ? libTipo("terminal", (f) => /gris/.test(f.id)) : null;
+    const libTbPe = COMPACT ? libTipo("terminal", (f) => /tierra/.test(f.id)) : null;
+    const tbTerm = (f) => (f?.bornes ?? []).find((b) => b.pos_mm?.[1] > 0)?.pos_mm ?? null;
+    const pitch = libTb ? Number(libTb.medidas_mm.ancho) / 1000 : COMPACT ? 0.0062 : 0.0125;
     let tbX0 = hx1 + 0.02;
     let tbY = yTb;
     const lastRow = COMPACT ? g.userData.rows?.at(-1) : null;
@@ -6901,15 +8216,77 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if (COMPACT && tbX0 + tbs.length * pitch > hx2) g.userData.overflow = [...(g.userData.overflow ?? []), `bornera de salida (${tbs.length} bornes) no entra en el último riel`];
     g.userData.fieldTerms = tbs.map((tb) => tb.end);
     if (COMPACT && tbs.length) g.userData.stripBox = { x1: tbX0 - pitch / 2, x2: tbX0 + (tbs.length - 0.5) * pitch, y: tbY, h: 0.045 };
+    if (EPL) {
+      // Largo de cada cable por la red de canaletas y llenado de cada canaleta.
+      const mid = (r) => (r.y1 + r.y2) / 2;
+      const red = redCanaletas([...ductRects.map((r, i) => ({ id: `H${i + 1}`, x1: r.x1, x2: r.x2, y1: mid(r), y2: mid(r) })), ...(kit ? [] : [{ id: "V1", x1: vdX, x2: vdX, y1: vdBox.y1 - DS / 2, y2: vdBox.y2 + DS / 2 }])]);
+      const cables = [];
+      for (const { w, puntas, local } of tendidos) {
+        const wi = spec.wiring.indexOf(w);
+        // Cable que no sale de la puerta: su largo es el de su recorrido
+        // (más 5 cm por punta para pelar y acomodar).
+        if (local != null) {
+          const rv = rvOf(w);
+          cables.push({ i: wi, de: w.from, a: w.to, seccion: secOf(w), largo: +(local + 0.1).toFixed(3), canaletas: [], d: diametroCable(secOf(w)), tramos: [], color: API?.wireColorName?.(w) ?? w.color ?? "", puerta: true, ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rv?.avisos.length ? { avisos: rv.avisos.map((a) => a.texto) } : {}) });
+          continue;
+        }
+        const pts = puntas.map((q) => (q && q.tb != null ? { x: tbX0 + q.tb * pitch, y: yTbDuct, extra: Math.abs(yTbDuct - DS / 2 - tbY) } : q));
+        const sec = secOf(w);
+        // Sin lugar conocido para un borne (equipo genérico sin ese borne): queda sin largo.
+        const A = pts[0] && pts[1] ? entrada(red, pts[0].x, pts[0].y) : null;
+        const B = A ? entrada(red, pts[1].x, pts[1].y) : null;
+        const c = camino(red, A, B);
+        if (!c) {
+          cables.push({ i: wi, de: w.from, a: w.to, seccion: sec, largo: null, canaletas: [], ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rvOf(w)?.avisos.length ? { avisos: rvOf(w).avisos.map((a) => a.texto) } : {}) });
+          continue;
+        }
+        const rv = rvOf(w);
+        // Camino del cable por dentro de las canaletas, de punta a punta.
+        if (!rastro.has(wi)) rastro.set(wi, { tubos: [], ruta: null, mazo: null });
+        const zR = zIn - 0.006;
+        const ruta = [[pts[0].x, pts[0].y], [A.x, A.y], ...c.puntos, [B.x, B.y], [pts[1].x, pts[1].y]].map(([x, y]) => [x, y, zR]);
+        puntas.forEach((q, k) => {
+          if (q?.tb != null) (k ? ruta.push.bind(ruta) : ruta.unshift.bind(ruta))([pts[k].x, tbY, zR]);
+        });
+        rastro.get(wi).ruta = ruta.filter((q, k, a) => !k || Math.hypot(q[0] - a[k - 1][0], q[1] - a[k - 1][1]) > 1e-4);
+        cables.push({ i: wi, de: w.from, a: w.to, seccion: sec, largo: +(c.largo + A.d + B.d + pts[0].extra + pts[1].extra).toFixed(3), canaletas: c.tramos.map((t) => t.id), d: diametroCable(sec), tramos: c.tramos, color: API?.wireColorName?.(w) ?? w.color ?? "", ...(pts.some((q) => q.aprox) ? { aprox: true } : {}), ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rv?.avisos.length ? { avisos: rv.avisos.map((a) => a.texto) } : {}) });
+      }
+      // Sección útil de la canaleta: la de la ficha o, sin ficha, su interior.
+      const util = Number(libDuct?.capacidad?.seccion_util_mm2) > 0 ? Number(libDuct.capacidad.seccion_util_mm2) / 1e6 : (DS - 0.003) * (DS - 0.004);
+      const fill = llenado(cables, util);
+      g.userData.cableado = {
+        cables: cables.map(({ d, tramos, ...c }) => c),
+        canaletas: Object.fromEntries(Object.entries(fill).map(([id, f]) => [id, { cables: f.cables, llenado: +f.llenado.toFixed(3) }])),
+        total: +cables.reduce((a, c) => a + (c.largo ?? 0), 0).toFixed(2),
+        // Llenado que conviene no pasar (ficha de la canaleta; 50 % si no hay).
+        llenadoMax: Number(libDuct?.capacidad?.llenado_recomendado) || 0.5,
+        canaleta: libDuct?.id ?? null,
+      };
+    }
     tbs.forEach((tb, i) => {
       const x = tbX0 + i * pitch;
       const pe = /\.(PE|GND|SH|SHIELD)$/.test(tb.end);
+      const hex = tb.hexes[0];
+      const fb = pe && libTbPe ? libTbPe : libTb;
+      const tp = fb ? tbTerm(fb) : null;
+      if (fb && tp) {
+        const b = LIB.escenas.get(fb.modelo.glb).clone(true);
+        b.position.set(x, tbY, zf + libApoyo());
+        g.add(b);
+        libFijo.push(b);
+        const p = { x, y: tbY + tp[1] / 1000, z: zf + libApoyo() + tp[2] / 1000, toY: yTbDuct - DS / 2 + 0.008, sale: [0, 1, 0] };
+        mark(tb.end, g, p.x, p.y, p.z + 0.006);
+        if (EPL) stubEpl(p, hex, 1.5);
+        else g.add(run([[x, p.y, p.z], [x, yTbDuct - DS / 2 + 0.008, zIn]], R, wm(hex)));
+        const dBot = g.userData.ductsY?.filter((y) => y < tbY - 0.03).sort((p, q) => p - q)[0];
+        if (dBot != null) stubEpl({ x, y: tbY - tp[1] / 1000, z: p.z, toY: dBot + DS / 2 - 0.008, sale: [0, -1, 0] }, hex, 1.5);
+        return;
+      }
       const b = new THREE.Group();
       passBorne(b, 0, pitch, COMPACT ? 0.045 : 0.07, pe ? 0x3fae49 : 0x9aa3ad, { pe });
       b.scale.z = 1.4; // un poco más profunda que los bornes de 2,5 mm²
       b.position.set(x, tbY, zf);
       g.add(b);
-      const hex = tb.hexes[0];
       // La borna de salida lleva el borne del equipo de campo que alimenta.
       mark(tb.end, g, x, tbY + 0.02, zf + 0.064);
       g.add(run([[x, tbY + 0.022, zf + 0.05], [x, yTbDuct - DS / 2 + 0.008, zIn]], R, wm(hex)));
@@ -6917,7 +8294,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const dBot = COMPACT ? g.userData.ductsY?.filter((y) => y < tbY - 0.03).sort((p, q) => p - q)[0] : null;
       g.add(run(dBot != null ? [[x, tbY - 0.022, zf + 0.05], [x, dBot + DS / 2 - 0.008, zIn]] : [[x, tbY - 0.022, zf + 0.05], [x, y0 + 0.012, zf + 0.05]], R * 1.3, wm(hex)));
     });
-    const endStop = box(0.006, COMPACT ? 0.045 : 0.08, COMPACT ? 0.05 : 0.065, mat(COMPACT ? 0x59606a : 0x2b2f35));
+    const endStop = box(0.006, COMPACT ? (libTb ? Number(libTb.medidas_mm.alto) / 1000 : 0.045) : 0.08, COMPACT ? 0.05 : 0.065, mat(COMPACT ? 0x59606a : 0x2b2f35));
     endStop.position.set(tbX0 - pitch, tbY, zf + (COMPACT ? 0.025 : 0.032));
     const endStop2 = endStop.clone();
     endStop2.position.x = tbX0 + tbs.length * pitch;
@@ -6929,18 +8306,67 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const tbRail = box(Math.max(0.01, tr2 - tr1), 0.035, 0.008, mat(0xb8c0c8, { metalness: 0.7, roughness: 0.3 }));
     tbRail.position.set((tr1 + tr2) / 2, tbY, zf + 0.004);
     if (COMPACT && tbs.length) railRuns.push({ x1: tr1, x2: tr2, y: tbY, terms: tbs.length });
-    if (tbs.length || !bench) g.add(endStop, endStop2, tbRail);
+    if (tbs.length || !bench) g.add(endStop, endStop2);
+    if ((tbs.length || !bench) && !lineal(libRiel, Math.max(0.01, tr2 - tr1), (tr1 + tr2) / 2, tbY)) g.add(tbRail);
     // Mazo de la puerta: manguera en espiral desde el borde de la bisagra
     // hasta la canaleta vertical.
+    // Precintos cada 7 cm sobre bases adhesivas, en cada canal y en el tronco
+    // de cada mazo de la puerta.
+    const baseM = mat(0xe9ecef, { roughness: 0.7 });
+    for (const doorBundle of Object.values(doorBundles)) {
+      if (!EPL || !doorBundle.rows) continue;
+      const tie = (px, py, sy, sz, zc, vertical) => {
+        const t = new THREE.Mesh(new THREE.TorusGeometry(1, 0.08, 4, 16), PM.black);
+        t.rotation.set(vertical ? Math.PI / 2 : 0, vertical ? 0 : Math.PI / 2, 0);
+        t.scale.set(vertical ? sy : sz, vertical ? sz : sy, 0.01);
+        t.position.set(px, py, zc);
+        const b = box(0.014, 0.014, 0.0025, baseM);
+        b.position.set(px, py, Z_MAZO + R + 0.0013);
+        hinge.add(t, b);
+      };
+      const tr = doorBundle.tronco;
+      for (const [, c] of doorBundle.canales) {
+        const yc = (c.y1 + c.y2) / 2;
+        const zc = (Z_MAZO + c.zs) / 2;
+        for (let x = tr.x2 + 0.04; x < c.x2 - 0.01; x += 0.07) tie(x, yc, (c.y2 - c.y1) / 2 + R + 0.002, (Z_MAZO - c.zs) / 2 + R + 0.002, zc, false);
+      }
+      // Precinto en la boca del espiral: junta el mazo donde entra.
+      tie(BOCA + 0.009, loomY + doorBundle.dy, RADIO_ESP * 0.75, RADIO_ESP * 0.75, Z_ESP, false);
+      const xc = (tr.x1 + tr.x2) / 2;
+      const zc = (Z_MAZO + tr.zs) / 2;
+      for (let y = tr.y1 + 0.03; y < tr.y2 - 0.02; y += 0.07) tie(xc, y, (tr.x2 - tr.x1) / 2 + R + 0.002, (Z_MAZO - tr.zs) / 2 + R + 0.002, zc, true);
+    }
     if (doorWires && !bench) {
-      const loomPts = () => {
+      // Un espiral por mazo (DC aparte de AC): sale del borde de la puerta,
+      // baja en U por la bisagra (sin tirar al abrir) y sube a la canaleta.
+      const loomPts = (dy, dz) => {
         hinge.updateMatrix();
-        const a = new THREE.Vector3(0.04, loomY, -0.065).applyMatrix4(hinge.matrix);
+        const a = new THREE.Vector3(EPL ? BOCA : 0.012, loomY + dy, EPL ? Z_ESP : Z_MAZO + dz).applyMatrix4(hinge.matrix);
+        const a2 = new THREE.Vector3(-0.012, loomY + dy - 0.03, Z_MAZO + dz).applyMatrix4(hinge.matrix);
         // Con la puerta cerrándose, el mazo se recoge hacia adentro.
         const k = Math.max(0, Math.min(1, -hinge.rotation.y / 1.7));
-        return [[a.x, a.y, a.z], [-W / 2 + 0.03 + (1 - k) * 0.03, y0 + loomY, D / 2 - 0.04 - (1 - k) * 0.06], [-W / 2 + 0.035, y0 + loomY, zf + 0.12], [vdX, y0 + loomY, zf + 0.07]];
+        const comba = 0.03 + 0.05 * k;
+        if (!EPL) return [[a.x, a.y, a.z], [a2.x, a2.y, a2.z], [-W / 2 + 0.03 + (1 - k) * 0.03, y0 + loomY + dy - comba, D / 2 - 0.04 - (1 - k) * 0.06 + dz], [-W / 2 + 0.035, y0 + loomY + dy, zf + 0.12], [vdX, y0 + loomY + dy, zf + 0.07]];
+        // Gabinete mural: lazo en U horizontal, a la misma altura en la puerta
+        // y en la pared lateral (sujeto con un soporte), y de ahí derecho a
+        // la canaleta vertical. Los dos mazos uno sobre otro, sin cruzarse.
+        const yM = y0 + loomY + dy;
+        // Un arco parejo (Bézier con el control en el eje de la bisagra): sale
+        // de la puerta, rodea la bisagra y entra a la pared lateral, sin
+        // ondas; de ahí derecho a la canaleta vertical.
+        const zp = Math.max(zf + 0.09, D / 2 - 0.1);
+        const sw = new THREE.Vector3(-W / 2 + 0.03, yM, zp);
+        const ctl = new THREE.Vector3(-W / 2 + 0.004, yM - 0.002, D / 2 - 0.004);
+        // Sale derecho de la boca, a lo largo de la puerta, antes de doblar.
+        const pa = new THREE.Vector3(BOCA - 0.012, loomY + dy, Z_ESP).applyMatrix4(hinge.matrix);
+        const arco = [];
+        for (let i = 0; i <= 10; i++) {
+          const t = i / 10;
+          const q = pa.clone().multiplyScalar((1 - t) * (1 - t)).addScaledVector(ctl, 2 * t * (1 - t)).addScaledVector(sw, t * t);
+          arco.push([q.x, q.y, q.z]);
+        }
+        return [[a.x, a.y, a.z], ...arco, [vdX, yM, zf + 0.06]];
       };
-      const pts = loomPts();
       const spiral = (() => {
         const c = document.createElement("canvas");
         c.width = 64;
@@ -6961,13 +8387,28 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         t.repeat.set(1, 20);
         return t;
       })();
-      const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
-      loom = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.011, 8), new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 }));
-      g.add(loom);
+      const spiralM = new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 });
+      const conMazo = Object.values(doorBundles).filter((b) => b.rows || !EPL);
+      const looms = (conMazo.length ? conMazo : [doorBundles.ac]).map((b, i) => {
+        const radio = EPL ? RADIO_ESP : 0.011;
+        const dz = EPL ? -0.004 : -0.053;
+        const curva = () => new THREE.CatmullRomCurve3(loomPts(EPL ? b.dy : 0, dz).map((p) => new THREE.Vector3(...p)), false, EPL ? "centripetal" : "catmullrom", 0.3);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(curva(), 32, radio, 8), spiralM);
+        g.add(m);
+        return { m, curva, radio, i, key: b === doorBundles.dc ? "dc" : "ac" };
+      });
+      loomsAll.push(...looms.map((l) => l.m));
+      // Seguimiento de un cable: el espiral por donde pasa se resalta (y sigue a la puerta).
+      g.userData.mazos = Object.fromEntries(looms.map((l) => [l.key, l]));
       reLoom = () => {
-        const c = new THREE.CatmullRomCurve3(loomPts().map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.3);
-        loom.geometry.dispose();
-        loom.geometry = new THREE.TubeGeometry(c, 24, 0.011, 8);
+        for (const l of looms) {
+          l.m.geometry.dispose();
+          l.m.geometry = new THREE.TubeGeometry(l.curva(), 32, l.radio, 8);
+          if (l.hi) {
+            l.hi.geometry.dispose();
+            l.hi.geometry = new THREE.TubeGeometry(l.curva(), 32, l.radio * 1.15, 8);
+          }
+        }
       };
     }
   }
@@ -7000,8 +8441,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
   const glandX = (k, n) => -W / 2 + 0.12 + (k * (W - 0.24)) / Math.max(1, n - 1);
   const live = [...doorGroups, ...folio, lock, ...lamps.map((l) => l.lens), ...hits.map((h) => h.mesh), ...controls.map((c) => c.mesh), ...vfds.flatMap((v) => [v.led, v.plane]), ...contactors.flatMap((k) => [k.win, k.sign.plane, k.slider]), ...plcs.flatMap((p) => [...p.leds.map((l) => l.mesh), p.tftMesh]), ...mods.flatMap((k) => k.live), ...dwins.map((s) => s.screen)];
   // La puerta se hornea aparte (gira entera al abrir y cerrar).
-  if (!bench) bakeStatic(hinge, live);
-  bakeStatic(g, [hinge, loom, ...live]);
+  if (!bench) bakeStatic(hinge, cabDoor ? [cabDoor, ...live] : live);
+  bakeStatic(g, [hinge, ...loomsAll, ...libFijo, ...(cabSc ? [cabSc] : []), ...live]);
   if (!bench) {
     g.userData.folioAnim = {
       set(k) {
@@ -7161,6 +8602,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     duct: DS,
     compact: COMPACT,
     fieldEnds: g.userData.fieldTerms ?? [],
+    cableado: g.userData.cableado ?? null,
     overflow,
     plate: [
       ...[...at].map(([id, a]) => ({ id, x: X(a.cx), y: Yb(a.y), w: +a.m.w.toFixed(4), h: +a.m.h.toFixed(4) })),
@@ -8593,9 +10035,13 @@ function frame(now) {
       const on = !!outOf(k.id).closed;
       if (k.on === on) continue;
       k.on = on;
-      k.win.material.color.setHex(on ? 0x2fd05a : 0x5b6168);
+      k.win.material.color.set(on ? 0x2fd05a : (k.apagado ?? 0x5b6168));
       k.win.material.emissive.setHex(on ? 0x1f8a46 : 0x000000);
       k.sign.paint(on ? "I" : "O");
+      if (k.lib) {
+        k.slider.position.z = k.z0 - (on ? k.rec : 0);
+        continue;
+      }
       k.slider.position.z = k.z0 - (on ? 0.008 : 0);
       k.slider.position.y = on ? 0.046 : 0.052;
     }
@@ -8701,16 +10147,25 @@ window.Jwsim3D = {
       const p3v = spec.plant3d?.lab?.jacks ? { ...spec.plant3d, lab: { ...spec.plant3d.lab, jacks: undefined } } : (spec.plant3d ?? null);
       const lay = JSON.stringify([spec.devices.map((d) => (PLANT.has(d.type) || SENSORS.has(d.type) ? [d.id, d.type, d.x, d.params, d.p3] : [d.id, d.type, d.params?.color, d.params?.label, d.p3])), p3v]);
       // Laboratorio: cada cable banana se ve al tenderlo (rearma el banco).
-      const sig = `${lay}|${spec.plant3d?.lab ? JSON.stringify([(spec.wiring ?? []).map((w) => [w.from, w.to, w.color, w.lab]), spec.plant3d.lab.jacks ?? null]) : ""}`;
+      // Gabinete mural: cada cable se tiende a su sección (rearma el tablero).
+      const mural = compactPanel(spec, false, window.JwsimLab?.kitOf?.(spec) ?? null);
+      const sig = `${lay}|${spec.plant3d?.lab ? JSON.stringify([(spec.wiring ?? []).map((w) => [w.from, w.to, w.color, w.lab]), spec.plant3d.lab.jacks ?? null]) : mural ? JSON.stringify((spec.wiring ?? []).map((w) => [w.from, w.to, w.color, w.seccion])) : ""}`;
       if (sig !== V.sig) {
-        // Mismo banco con otro cable: se rearma sin mover la cámara.
-        V.keepOnce = !!spec.plant3d?.lab && V.lay === lay;
+        // Mismo banco o tablero con otro cable: se rearma sin mover la cámara.
+        V.keepOnce = (!!spec.plant3d?.lab || mural) && V.lay === lay;
         V.sig = sig;
         V.lay = lay;
         rebuild(spec);
         V.keepOnce = false;
         // El borne o el cable elegidos siguen resaltados en el banco rearmado.
         V.paintLab?.();
+      }
+      // El cable elegido en el Esquema se sigue al pasar a la Planta 3D.
+      const sel = window.JwsimScene?.selection?.();
+      const wEsq = sel?.kind === "wire" ? sel.id : null;
+      if (wEsq !== V.cableEsq) {
+        V.cableEsq = wEsq;
+        if (wEsq != null) seguirCable(wEsq);
       }
       window.JwsimComponentTree?.refresh?.();
       resize();
@@ -8954,6 +10409,80 @@ window.Jwsim3D = {
     }
     return frameObj();
   },
+  /** Rango de sección del borne «equipo.borne» según la biblioteca de piezas: [mín, máx] mm² o null. */
+  rangoBorne: (end, spec) => rangoBorneDe(end, spec),
+  /** Cableado del gabinete mural: largo de cada cable (m) por la red de canaletas y llenado de cada canaleta. */
+  cableado: () => V.panel?.group.userData.cableado ?? null,
+  /** Seguir un cable (índice en el esquema) en el gabinete mural: resalta su recorrido; null lo suelta. Devuelve si se pudo. */
+  seguirCable: (i) => seguirCable(i),
+  /** Cable que se sigue (índice) o null. */
+  cableSeguido: () => V.cableSel ?? null,
+  /** Para pruebas: cable bajo un punto de la pantalla (px de la ventana) o null. */
+  cableEn: (x, y) => V.cableAt?.(x, y) ?? null,
+  /** Para pruebas: punto del borne `equipo.borne` de un equipo del riel, en metros desde la esquina inferior izquierda de la placa y sobre ella. */
+  bornePlaca(end) {
+    const g = V.panel?.group;
+    const pl = g?.userData.plate;
+    const t = g?.userData.termPts?.get(end);
+    if (!pl || !t || t.parent !== g) return null;
+    return [t.pos[0] - pl.left, t.pos[1] - pl.bottom, t.pos[2] - 0.006 - pl.z];
+  },
+  /** Para pruebas: qué hay en un punto de la pantalla (px del lienzo): cadena de nombres y userData. */
+  queHay(px, py) {
+    const r = V.renderer.domElement.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((px / r.width) * 2 - 1, -(py / r.height) * 2 + 1), V.camera);
+    return ray.intersectObjects(V.scene.children, true).slice(0, 4).map((h) => {
+      const cad = [];
+      for (let o = h.object; o && cad.length < 10; o = o.parent) cad.push(`${o.name || o.type}${o.userData && Object.keys(o.userData).length ? JSON.stringify(o.userData).slice(0, 80) : ""}`);
+      const mt = h.object.material;
+      return { d: +h.distance.toFixed(3), mat: mt?.name, color: mt?.color?.getHexString(), side: mt?.side, transp: mt?.transparent, op: mt?.opacity, cw: mt?.colorWrite, vis: h.object.visible, frente: h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld).dot(ray.ray.direction) < 0 : null, cad };
+    });
+  },
+  /** Para pruebas: mando que el clic accionaría en ese punto de la pantalla (o null), y qué lo tapa. */
+  mandoEn(px, py) {
+    const r = V.renderer.domElement.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((px / r.width) * 2 - 1, -(py / r.height) * 2 + 1), V.camera);
+    const h = V.pickRay?.(ray);
+    const first = ray.intersectObjects(V.hits?.map((x) => x.mesh) ?? [], false)[0];
+    const f = first && V.hits.find((x) => x.mesh === first.object);
+    return { mando: h ? { id: h.id, act: h.act ?? null, parte: h.parte ?? null } : null, primero: f ? { id: f.id, act: f.act ?? null, parte: f.parte ?? null, d: +first.distance.toFixed(4) } : null, tapa: h ? null : this.queHay(px, py)[0] ?? null };
+  },
+  /** Para pruebas: centros de pantalla (px del lienzo) de la perilla y TEST de un guardamotor. */
+  centrosPartes(id) {
+    V.camera.updateMatrixWorld(true);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    return ["perilla_ajuste", "boton_test"].map((p) => {
+      const h = V.hits.find((q) => q.id === id && q.parte === p && !q.zona);
+      const v = new THREE.Box3().setFromObject(h.mesh).getCenter(new THREE.Vector3()).project(V.camera);
+      return [Math.round(((v.x + 1) / 2) * r.width), Math.round(((1 - v.y) / 2) * r.height)];
+    });
+  },
+  /** Para pruebas: por cada parte clicable de un equipo, si el clic en su centro de pantalla la acciona. */
+  partesEn(id) {
+    V.camera.updateMatrixWorld(true);
+    const r = V.renderer.domElement.getBoundingClientRect();
+    const out = [];
+    for (const h of V.hits ?? []) {
+      if (h.id !== id) continue;
+      const v = new THREE.Box3().setFromObject(h.mesh).getCenter(new THREE.Vector3()).project(V.camera);
+      if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1 || v.z > 1) { out.push({ parte: h.parte ?? h.act, fuera: true }); continue; }
+      const m = this.mandoEn(((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height);
+      out.push({ parte: h.parte ?? h.act, ok: m.mando?.id === id && (m.mando.parte ?? m.mando.act) === (h.parte ?? h.act), da: m.mando ? `${m.mando.id}/${m.mando.parte ?? m.mando.act}` : null, bloq: m.bloq });
+    }
+    return out;
+  },
+  /** Para pruebas: centro de un equipo del tablero o de la puerta en coordenadas del mundo (m). */
+  puntoDe(id) {
+    let q = null;
+    V.panel?.group.traverse((o) => {
+      if (!q && (o.userData?.panelDev === id || o.userData?.doorDev === id)) q = o;
+    });
+    if (!q) return null;
+    q.updateMatrixWorld(true);
+    return q.getWorldPosition(new THREE.Vector3()).toArray().map((v) => +v.toFixed(4));
+  },
   /** Para pruebas: lugar de un equipo en la placa del tablero (m, esquina inferior izquierda) y su punto de pantalla. */
   boardDev(id) {
     const P = V.panel;
@@ -8997,7 +10526,7 @@ window.Jwsim3D = {
   panelLayout(spec) {
     if (!spec?.devices?.some((d) => d.type === "jwsim/jwplc-basic")) return null;
     if (V.panel?.group?.userData?.layout) return V.panel.bench || V.panel.kit ? null : V.panel.group.userData.layout;
-    const key = JSON.stringify({ d: spec.devices.map((d) => [d.id, d.type, d.params]), p: spec.plant3d?.panel ?? null, w: spec.wiring ?? [] });
+    const key = JSON.stringify({ d: spec.devices.map((d) => [d.id, d.type, d.params]), p: spec.plant3d?.panel ?? null, w: spec.wiring ?? [], lib: LIB.ready });
     if (LAYOUT_CACHE.key !== key) {
       let lay = null;
       try {
@@ -9016,6 +10545,8 @@ window.Jwsim3D = {
   },
   /** Para pruebas: rieles y canaletas del tablero armado a mano. */
   boardRails: () => V.panel?.group.userData.board ?? null,
+  // Biblioteca JW Panel: si está cargada y qué piezas del tablero salen de ella.
+  biblioteca: () => ({ lista: LIB.ready, version: LIB.version, fichas: LIB.piezas.length, tablero: V.panel?.group.userData.lib ?? null }),
   /** Para pruebas: punto de pantalla de un punto (x, y) de la cara exterior de la puerta. */
   doorScreen(x, y) {
     const dr = V.panel?.group.userData.door;

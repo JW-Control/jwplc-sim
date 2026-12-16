@@ -7365,6 +7365,18 @@ body[data-schem="iec"] .scene-float {
   inset: 0;
   pointer-events: none;
 }
+/* Enfocar: viñeta suave en los bordes mientras hay zoom. */
+.view3d-walk-hud::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.45) 100%);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.view3d-walk-hud.zoom::before {
+  opacity: 1;
+}
 .view3d-walk-hud .vw-cross {
   position: absolute;
   left: 50%;
@@ -9016,3 +9028,91 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
   fill: var(--iec-soft);
 }
 .iec-pos-at { fill: var(--iec-ink); font-weight: 700; }
+
+/* Inspector de un cable: aviso de sección (chica para su protección o no entra en el borne). */
+.insp-aviso {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+/* Armar el tablero: resumen del cableado del gabinete mural y lista de cables. */
+.vb-hint span.vb-warn,
+.vb-cables tr.vb-warn td {
+  color: var(--warn, #b26b00);
+}
+.vb-cables summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+.vb-cables table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  margin: 4px 0;
+}
+.vb-cables th,
+.vb-cables td {
+  text-align: left;
+  padding: 1px 4px;
+  border-bottom: 1px solid var(--border, #8884);
+}
+
+.vb-cables tr[data-seguir] {
+  cursor: pointer;
+}
+.vb-cables tr[data-seguir]:hover td {
+  background: var(--panel-2);
+}
+
+/* Planta 3D: ficha del cable que se sigue (su recorrido va en rojo). */
+.view3d-cable {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  max-width: 360px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border-left: 4px solid #ff2d2d;
+  background: var(--float-bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  z-index: 5;
+}
+.view3d-cable[hidden] {
+  display: none;
+}
+.view3d-cable .v3c-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.view3d-cable .v3c-por {
+  color: var(--muted);
+}
+.view3d-cable .v3c-warn {
+  color: var(--warn, #b26b00);
+}
+
+/* Equipo elegido en la lista de componentes: todas sus partes en el plano. */
+.iec-el.picked {
+  filter: drop-shadow(0 0 2.5px var(--accent)) drop-shadow(0 0 1px var(--accent));
+}
+.iec-el.picked .iec-hitbox {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.iec-sheets .seg.has-pick::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}

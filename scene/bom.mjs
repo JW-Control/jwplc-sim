@@ -208,10 +208,14 @@ export function bomRows(src, opts = {}) {
   /** @type {Map<string, number>} */
   const bySec = new Map();
   let ends = 0;
+  // Con el cableado del armado 3D (gabinete mural): sección y largo de cada
+  // cable por la red de canaletas, en vez de la estimación.
+  const tendido = new Map((layout?.cableado?.cables ?? []).map((c) => [`${c.de}|${c.a}`, c]));
   for (const w of wires) {
-    const sec = sectionOf(w.color);
-    const k = `${sec}|${w.color ?? "negro"}`;
-    bySec.set(k, (bySec.get(k) ?? 0) + wireLength(w, layout));
+    const c = tendido.get(`${w.from}|${w.to}`) ?? null;
+    const sec = Number(w.seccion) > 0 ? Number(w.seccion) : c?.seccion ?? sectionOf(w.color);
+    const k = `${sec}|${w.color ?? c?.color ?? "negro"}`;
+    bySec.set(k, (bySec.get(k) ?? 0) + (c?.largo > 0 ? c.largo : wireLength(w, layout)));
     ends += 2;
   }
   for (const [k, len] of [...bySec].sort((a, b) => Number(b[0].split("|")[0]) - Number(a[0].split("|")[0]) || a[0].localeCompare(b[0]))) {

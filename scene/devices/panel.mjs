@@ -569,6 +569,9 @@ export const motorProtector = {
   actions: [
     { id: "knob", label: "Perilla I/O", kind: "toggle" },
     { id: "test", label: "TEST (disparar)", kind: "momentary" },
+    // Dial de ajuste: fracción del rango (0 = mínimo, 1 = máximo); parte del
+    // parámetro «ajuste» (salida ajusteRel) hasta que se gira.
+    { id: "ajuste", label: "Ajuste (dial)", kind: "select", rel: "ajusteRel", options: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], mando: false },
   ],
   electrical: () => ({
     phaseLoads: [{ id: "line", terminals: ["1", "3", "5"] }],
@@ -578,7 +581,7 @@ export const motorProtector = {
   create(ctx) {
     const p = ctx.params;
     const [lo, hi] = String(p.range).replace(" A", "").split("-").map(Number);
-    const ajuste = Math.min(hi, Math.max(lo, Number(p.ajuste) || lo));
+    const ajuste0 = Math.min(hi, Math.max(lo, Number(p.ajuste) || lo));
     const heat = thermalImage(Number(p.tauS) || 120);
     const TRIP = 1.15 ** 2;
     const flip = lever();
@@ -588,6 +591,9 @@ export const motorProtector = {
     let lossSince = null;
     return {
       update(t, inp) {
+        // Dial girado desde la vista 3D: fracción del rango, al 0,01 A.
+        const rel = inp.actions.ajuste;
+        const ajuste = rel == null ? ajuste0 : Math.round((lo + Math.min(1, Math.max(0, Number(rel))) * (hi - lo)) * 100) / 100;
         const amps = Object.values(inp.currents?.line ?? {});
         const I = on && amps.length ? Math.max(...amps) : 0;
         const theta = heat.update(t, I / ajuste);
@@ -620,6 +626,7 @@ export const motorProtector = {
             faltaFase: loss,
             corriente: Math.round(I * 100) / 100,
             calor: Math.round((theta / TRIP) * 100),
+            ajuste,
             ajusteRel: hi > lo ? (ajuste - lo) / (hi - lo) : 0,
             ajusteTxt: `${fmtA(ajuste)} A (${fmtA(lo)}-${fmtA(hi)})`,
           },

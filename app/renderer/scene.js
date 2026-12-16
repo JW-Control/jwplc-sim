@@ -1779,6 +1779,15 @@
           html += `<button class="swatch${w.color === name ? " on" : ""}" data-color="${esc(name)}" title="${esc(name)}" style="background:${hex}"></button>`;
         }
         html += `</div>`;
+        // Sección del conductor: se revisa contra su protección y contra los bornes.
+        const rv = revisarCables()[sel.id];
+        if (rv) {
+          html += `<div class="insp-sub">Sección</div><select id="scene-wire-sec" ${S.running ? "disabled" : ""}><option value="">Automática (${fmtSec(rv.auto ? rv.seccion : revisarCables(true)[sel.id]?.seccion)} mm²)</option>`;
+          for (const sc of window.JwsimCables.SECCIONES) html += `<option value="${sc}"${!rv.auto && rv.seccion === sc ? " selected" : ""}>${fmtSec(sc)} mm²</option>`;
+          html += `</select>`;
+          html += `<p class="insp-desc">${rv.admisible != null ? `Admite unos ${fmtSec(rv.admisible)} A en canaleta.` : ""} ${rv.proteccion ? `Protección: ${esc(rv.proteccion.id)}, ${fmtSec(rv.proteccion.amps)} A.` : "Sin protección identificada en este tramo."}</p>`;
+          for (const a of rv.avisos) html += `<p class="insp-desc insp-aviso">⚠ ${esc(a.texto)}</p>`;
+        }
         if (plainWire(w) && w.points?.length) html += `<button class="small" id="scene-wire-auto">Recorrido automático</button> `;
         // Cable multipolar y referencia: solo cambian el dibujo.
         const dis = S.running ? "disabled" : "";
@@ -2379,6 +2388,17 @@
     return out;
   }
 
+  const fmtSec = (v) => String(v ?? "").replace(".", ",");
+  /**
+   * Revisión de la sección de cada cable (app/lib/cable-seccion.cjs), con el
+   * rango de cada borne según la biblioteca de piezas si está cargada. Con
+   * `soloAuto`, como si ningún cable tuviera sección puesta.
+   */
+  function revisarCables(soloAuto = false) {
+    if (!window.JwsimCables) return [];
+    const spec = soloAuto ? { ...S.spec, wiring: S.spec.wiring.map(({ seccion, ...w }) => w) } : S.spec;
+    return window.JwsimCables.revisar(spec, { rangoBorne: (end) => window.Jwsim3D?.rangoBorne?.(end, S.spec) ?? null });
+  }
   function changed() {
     normalizeCables();
     S.dirty = true;
@@ -2418,10 +2438,11 @@
         ...(locked ? { locked: true } : {}),
         ...(loose ? { loose: true } : {}),
       })),
-      wiring: S.spec.wiring.map(({ from, to, color, points, cable, ref, lab }) => ({
+      wiring: S.spec.wiring.map(({ from, to, color, points, cable, ref, lab, seccion }) => ({
         from,
         to,
         ...(color ? { color } : {}),
+        ...(Number(seccion) > 0 ? { seccion: Number(seccion) } : {}),
         ...(points?.length ? { points } : {}),
         ...(cable && cableById(cable) ? { cable } : {}),
         ...(ref ? { ref: true } : {}),
@@ -3044,6 +3065,13 @@
         const j = Number(el.dataset.groupWire);
         if (el.checked) S.groupExclude.delete(j);
         else S.groupExclude.add(j);
+      } else if (el.id === "scene-wire-sec" && S.sel?.kind === "wire" && !S.running) {
+        pushHistory();
+        const w = S.spec.wiring[S.sel.id];
+        if (Number(el.value) > 0) w.seccion = Number(el.value);
+        else delete w.seccion;
+        changed();
+        render();
       } else if (el.id === "scene-wire-ref" && S.sel?.kind === "wire") setRef(S.spec.wiring[S.sel.id], el.checked);
       else if (el.id === "scene-cable-ref" && S.sel?.kind === "cable") setRef(cableById(S.sel.id), el.checked);
       else if (el.dataset.cableField === "label" && S.sel?.kind === "cable") {
@@ -3978,6 +4006,8 @@
     // Entradas de la placa que maneja la escena (la interfaz no las toca).
     // Para la vista 3D: la escena tal como está y si corre la simulación.
     specForView: () => S.spec,
+    /** Sección de cada cable y sus avisos (mismo orden que el cableado). */
+    revisarCables: () => revisarCables(),
     /** Nombre del tipo de un equipo («Contactor», «Final de carrera»…). */
     deviceName: (id) => S.defs.get(devById(id)?.type)?.name ?? "",
     /** Qué hay en cada E/S del PLC, siguiendo el cableado (tabla de E/S y modo Diagnóstico). */
@@ -4034,6 +4064,7 @@
     },
     devicesOfType: (type) => (S.spec?.devices ?? []).filter((d) => d.type === type).map((d) => d.id),
     running: () => !!S.running,
+    wireColorName: (w) => wireColorName(w),
     wireHex: (w) => (S.busWires?.has(w) || (!w.color && BUS_POL(termOf(w.from)) && BUS_POL(termOf(w.from)) === BUS_POL(termOf(w.to))) ? busColor(w) : WIRE_COLORS[wireColorName(w)] ?? WIRE_COLORS.negro),
     // Pestañas de la ventana (tabs.js): cambian la vista del panel derecho.
     setView: (v) => setView(v),
@@ -4160,6 +4191,8 @@
         }
       }
       if (edit) window.JwsimScenePane?.openProps?.();
+      // En la vista IEC se resaltan todas sus partes (y lo que lleva acoplado).
+      window.JwsimIec?.pick?.([id, ...guestsOf(id).map((g) => g.id)]);
       render();
       return true;
     },

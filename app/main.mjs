@@ -50,6 +50,7 @@ import { PlcDebugLink, debugMapFor } from "./lib/plc-debug.mjs";
 import { LiveRunner, LiveSession } from "./lib/plc-live.mjs";
 import { abrirEspejo } from "./lib/kuka-espejo.mjs";
 import { externalBoardFor, externalControllers } from "./lib/placas-externas.mjs";
+import { carpetaBiblioteca, leerBiblioteca } from "./lib/biblioteca.mjs";
 
 // Portable (scripts/dist.mjs): la app empaquetada sin el desinstalador al
 // lado guarda sus datos (compilaciones, estado y dispositivos instalados) en
@@ -1706,6 +1707,15 @@ function syncController(spec) {
   controladorActual = next;
   applyExternalBoard(placaActual);
 }
+// Biblioteca de piezas JW Panel (carpeta aparte, app/lib/biblioteca.mjs): fichas
+// y modelos para el tablero 3D; null si no está instalada.
+ipcMain.handle("biblioteca:leer", () => {
+  try {
+    return leerBiblioteca(carpetaBiblioteca());
+  } catch {
+    return null;
+  }
+});
 ipcMain.handle("scene:boardSvg", (_e, uso) => {
   const propio = uso === "escena" || uso === "placa" ? dibujoExterno[uso] : null;
   if (propio && existsSync(propio)) return readFileSync(propio, "utf8");
@@ -1720,6 +1730,10 @@ ipcMain.handle("scene:frenteLocal", (_e, nombre) => {
   if (!f || !existsSync(f)) return null;
   return `data:image/png;base64,${readFileSync(f).toString("base64")}`;
 });
+
+// Bornes 3D de una variante de controlador (placa.json "controladores" …
+// "bornes3d"); null si no trae.
+ipcMain.handle("scene:bornes3d", (_e, nombre) => (typeof nombre === "string" ? externalControllers()[nombre]?.bornes3d ?? null : null));
 
 // Análisis de la escena sin simular (al editar): estado en t = 0, avisos del
 // cableado y fallas inmediatas (p. ej. un cortocircuito directo).

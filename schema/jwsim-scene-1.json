@@ -41,7 +41,8 @@
           "color": { "type": "string" },
           "points": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
           "cable": { "type": "string", "description": "Id del cable multipolar (cables) en que va este hilo. Solo dibujo: el simulador usa from/to." },
-          "ref": { "type": "boolean", "description": "Se dibuja como referencia: un tramo corto en cada borne con su destino, sin el recorrido largo." }
+          "ref": { "type": "boolean", "description": "Se dibuja como referencia: un tramo corto en cada borne con su destino, sin el recorrido largo." },
+          "seccion": { "type": "number", "exclusiveMinimum": 0, "description": "Sección del conductor en mm² (0.5, 0.75, 1, 1.5, 2.5, 4, 6, 10, 16). Sin dato es automática: la menor que cumple con su protección. No cambia la simulación: se usa para revisar el cable, y para su diámetro, largo y llenado de canaletas en el tablero 3D." }
         }
       }
     },
