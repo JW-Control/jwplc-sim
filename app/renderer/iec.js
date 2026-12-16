@@ -271,7 +271,7 @@
     let s = L(e.x, e.y - SYM, e.x, e.y - 14, `iec-lead${wireCls(sh, e.top)}${onT ? " on" : ""}`) + arrowDown(e.x, e.y - 14, onT);
     s += arrowDown(e.x, e.y + 3, onB) + L(e.x, e.y + 12, e.x, e.y + SYM, `iec-lead${wireCls(sh, e.bot)}${onB ? " on" : ""}`);
     // A la izquierda el borne del módulo; a la derecha, dónde está.
-    s += T(e.x - 9, e.y - 6, `${e.io} COM`, "iec-io", "end") + gotoT(e.x + 9, e.y - 6, e.ref, "start", e.refPt);
+    s += T(e.x - 9, e.y - 6, e.com ?? `${e.io} COM`, "iec-io", "end") + gotoT(e.x + 9, e.y - 6, e.ref, "start", e.refPt);
     s += T(e.x - 9, e.y + 12, `${e.io} NA`, "iec-io", "end") + gotoT(e.x + 9, e.y + 12, e.ref2, "start", e.ref2Pt);
     s += T(e.x - 9, e.y - 20, e.label, "iec-desig", "end");
     return wrapEl(sh, e, s);
@@ -495,13 +495,24 @@
   function plcModule(sh, m) {
     let s = `<rect class="iec-l iec-plcmod" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}" rx="4"/>`;
     s += T(m.x + m.w / 2, m.y + m.h / 2 - 2, m.name, "iec-plcname") + T(m.x + m.w / 2, m.y + m.h / 2 + 14, m.label, "iec-desig");
-    const ins = m.terms.filter((t) => t.side === "top" && t.kind === "in");
+    // Bornera real del controlador: un marco por regleta con su nombre.
+    if (m.groups) {
+      for (const g of m.groups) {
+        const xa = g.x1 - 14;
+        const xb = g.x2 + 14;
+        const top = g.side === "top";
+        s += `<rect class="iec-l iec-nofill iec-module" x="${xa}" y="${top ? m.y + 6 : m.y + m.h - 44}" width="${xb - xa}" height="38" rx="2"/>`;
+        if (g.title) s += T(xa + 2, top ? m.y + 54 : m.y + m.h - 50, g.title, `iec-modt${g.free ? " iec-free" : ""}`, "start");
+      }
+    }
+    for (const b of m.bridges ?? []) s += T(b.x1 - 8, b.y + 3, b.label, "iec-tiny", "end");
+    const ins = m.groups ? [] : m.terms.filter((t) => t.side === "top" && t.kind === "in");
     if (ins.length) {
       const xa = ins[0].x - 18;
       const xb = m.terms.filter((t) => t.side === "top" && t.kind !== "pwr").at(-1).x + 18;
       s += `<rect class="iec-l iec-nofill iec-module" x="${xa}" y="${m.y + 6}" width="${xb - xa}" height="38" rx="2"/>` + T(xa + 4, m.y + 54, "Entradas digitales (DI)", "iec-modt", "start");
     }
-    const outs = m.terms.filter((t) => t.side === "bot");
+    const outs = m.groups ? [] : m.terms.filter((t) => t.side === "bot");
     if (outs.length) {
       s += T(outs[0].x - 14, m.y + m.h - 58, "Salidas a relé (contacto seco: COM – NA)", "iec-modt", "start");
       // Un marco por salida con su nombre: Q0.0 = COM + NA.
@@ -514,7 +525,7 @@
         s += T((xa + xb) / 2, m.y + m.h - 40, io, `iec-plcterm${free ? " iec-free" : ""}`);
       }
     }
-    const pw = m.terms.filter((t) => t.kind === "pwr");
+    const pw = m.groups ? [] : m.terms.filter((t) => t.kind === "pwr");
     if (pw.length) {
       const xa = pw[0].x - 18;
       const xb = pw.at(-1).x + 18;
