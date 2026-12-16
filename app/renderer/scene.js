@@ -1881,9 +1881,8 @@
     if ($("scene-arrange")) $("scene-arrange").disabled = S.running;
     $("scene-rearm").disabled = !S.running || !(S.snap?.faults?.length || S.snap?.devices.some((d) => d.tripped || d.damaged.length));
     // Con una placa externa (una máquina ya armada, como la lavadora) no se
-    // edita la escena: sin Deshacer, Rehacer ni «Ordenar como tablero», y
-    // «Rearmar» solo aparece cuando hay algo que rearmar.
-    for (const id of ["scene-undo", "scene-redo", "scene-arrange"]) if ($(id)) $(id).style.display = S.boardExterno ? "none" : "";
+    // ordena como tablero, y «Rearmar» solo aparece cuando hay algo que rearmar.
+    if ($("scene-arrange")) $("scene-arrange").style.display = S.boardExterno ? "none" : "";
     $("scene-rearm").style.display = S.boardExterno && $("scene-rearm").disabled ? "none" : "";
   }
 
