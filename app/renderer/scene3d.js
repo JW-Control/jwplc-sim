@@ -1622,6 +1622,52 @@ function setupPicking(canvas) {
     return o ? ts.find((t) => t.mesh === o) : null;
   };
   const folioHit = (e) => !!pickIn(e, V.panel?.folio ?? []);
+  const rayCable = new THREE.Raycaster();
+  rayCable.layers.set(5);
+  // Gabinete mural: cable bajo el puntero (su índice en el esquema) o null.
+  // Cada cable tiene un tubo invisible más grueso para acertarle; lo tapa lo
+  // que esté delante (la puerta cerrada, un equipo).
+  const cableHit = (e) => {
+    const R = V.panel?.group.userData.rastro;
+    if (!R?.cables.size) return null;
+    if (!R.proxies) {
+      R.proxies = [];
+      const inv = new THREE.MeshBasicMaterial({ visible: false });
+      const prox = (geo, padre, i) => {
+        const m = new THREE.Mesh(geo, inv);
+        m.visible = false;
+        m.layers.set(5); // fuera de los demás rayos (caminar, mandos)
+        m.userData.__proxy = i;
+        padre.add(m);
+        m.updateMatrixWorld(true);
+        R.proxies.push(m);
+      };
+      for (const [i, r] of R.cables) {
+        for (const t of r.tubos) prox(new THREE.TubeGeometry(t.c, 24, 0.0045, 5, false), t.padre, i);
+        const ruta = r.ruta ?? [];
+        for (let k = 1; k < ruta.length; k++) prox(new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(...ruta[k - 1]), new THREE.Vector3(...ruta[k])), 1, 0.004, 5, false), V.panel.group, i);
+      }
+    }
+    const r = canvas.getBoundingClientRect();
+    ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ptr, V.camera);
+    rayCable.setFromCamera(ptr, V.camera);
+    // Primero los tubos propios de cada cable (salidas de borne, puerta), luego su camino por la canaleta.
+    const hit = rayCable.intersectObjects(R.proxies, false)[0];
+    if (!hit) return null;
+    const blockers = [];
+    V.panel.group.traverseVisible((o) => {
+      if (!o.isMesh || o.userData?.__proxy != null || o.userData?.__isHi || o.userData?.isLabel || o.material?.visible === false) return;
+      if (o.material?.transparent && (o.material.opacity ?? 1) < 0.9) return;
+      blockers.push(o);
+    });
+    const n = new THREE.Vector3();
+    const block = ray.intersectObjects(blockers, false).find((b) => !b.face || n.copy(b.face.normal).transformDirection(b.object.matrixWorld).dot(ray.ray.direction) < 0);
+    // El propio cable (horneado con el resto) queda a menos de un tubo de distancia.
+    if (block && block.distance < hit.distance - 0.008) return null;
+    return hit.object.userData.__proxy;
+  };
+  V.cableAt = (clientX, clientY) => cableHit({ clientX, clientY });
   // Laboratorio virtual: bornes banana y cables banana del tablero.
   // Borne bajo el puntero: su zona de clic o una clavija enchufada en él (la más cercana).
   const jackHit = (e) => {
@@ -1845,6 +1891,13 @@ function setupPicking(canvas) {
     }
     V.labEditUi?.();
     if (V.lastPtr) showTip(V.lastPtr, can === false ? (isUndo ? "Nada para deshacer" : "Nada para rehacer") : isUndo ? "Deshecho (Ctrl+Z)" : "Rehecho (Ctrl+Y)", can === false);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && V.cableSel != null && !document.getElementById("view3d")?.hidden && !V.lab.from && !V.lab.cord) {
+      if (e.target?.closest?.("input, textarea, select, [contenteditable], .monaco-editor")) return;
+      seguirCable(null);
+      return;
+    }
   });
   window.addEventListener("keydown", (e) => {
     if (!V.lab.from && !V.lab.cord) return;
@@ -2199,6 +2252,20 @@ function setupPicking(canvas) {
         if (e.__walk) up(e);
         return;
       }
+      // Gabinete mural: clic (sin arrastrar) en un cable lo sigue; en otro
+      // lado, lo suelta. Arrastrando sigue girando la vista. Con la simulación
+      // en marcha, los mandos tienen prioridad.
+      if (!e.__walk && (!h || !Sc?.running?.())) {
+        const wc = cableHit(e);
+        if (wc != null || V.cableSel != null) {
+          const x0 = e.clientX, y0 = e.clientY;
+          const up = (u) => {
+            window.removeEventListener("pointerup", up);
+            if (Math.hypot(u.clientX - x0, u.clientY - y0) < 6) seguirCable(wc === V.cableSel ? null : wc);
+          };
+          window.addEventListener("pointerup", up);
+        }
+      }
       if (!Sc?.running?.()) return;
       if (!h) return;
       if (h.dwin) {
@@ -2267,6 +2334,98 @@ function setupPicking(canvas) {
     },
     { capture: true },
   );
+}
+
+/**
+ * Seguimiento de un cable en el gabinete mural (como la ruta resaltada de
+ * EPLAN Pro Panel): su recorrido de borne a borne en rojo, visible a través de
+ * la tapa de las canaletas y de los equipos, el espiral de la puerta por donde
+ * pasa, y una ficha con de/a, sección, largo y canaletas. `i` es el índice del
+ * cable en el esquema; null lo suelta.
+ */
+const HI_CABLE = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false });
+const HI_MAZO = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false });
+function seguirCable(i) {
+  V.cableSel = i ?? null;
+  const g = V.panel?.group;
+  for (const m of V.cableHi ?? []) {
+    m.removeFromParent();
+    m.geometry.dispose();
+  }
+  V.cableHi = [];
+  for (const l of Object.values(g?.userData.mazos ?? {}))
+    if (l.hi) {
+      l.hi.removeFromParent();
+      l.hi.geometry.dispose();
+      l.hi = null;
+    }
+  const r = i == null ? null : g?.userData.rastro?.cables.get(i);
+  const card = cableCard();
+  if (!r) {
+    if (card) card.hidden = true;
+    return false;
+  }
+  const add = (geo, padre, mat = HI_CABLE) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.renderOrder = 990;
+    m.raycast = () => {};
+    m.userData.__isHi = true;
+    padre.add(m);
+    V.cableHi.push(m);
+    return m;
+  };
+  const RH = 0.0022;
+  for (const t of r.tubos) add(new THREE.TubeGeometry(t.c, 48, RH, 6, false), t.padre);
+  // Por las canaletas: tramos rectos con sus esquinas.
+  const ruta = r.ruta ?? [];
+  for (let k = 1; k < ruta.length; k++) {
+    const a = new THREE.Vector3(...ruta[k - 1]);
+    const b = new THREE.Vector3(...ruta[k]);
+    add(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, RH * 1.2, 6, false), g);
+  }
+  for (const q of ruta.slice(1, -1)) add(new THREE.SphereGeometry(RH * 1.2, 8, 6), g).position.set(...q);
+  const l = r.mazo && g.userData.mazos?.[r.mazo];
+  if (l) {
+    l.hi = new THREE.Mesh(new THREE.TubeGeometry(l.curva(), 32, l.radio * 1.15, 8), HI_MAZO);
+    l.hi.renderOrder = 989;
+    l.hi.raycast = () => {};
+    l.hi.userData.__isHi = true;
+    g.add(l.hi);
+  }
+  if (card) {
+    const c = g.userData.cableado?.cables.find((x) => x.i === i);
+    const w = window.JwsimScene?.specForView?.()?.wiring?.[i];
+    const coma = (v, n = 2) => Number(v).toFixed(n).replace(".", ",");
+    const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+    const por = [
+      ...(c?.canaletas ?? []).map((id) => `canaleta ${id}`),
+      ...(r.mazo ? [`espiral de ${r.mazo === "dc" ? "arriba (24 VDC, entradas)" : "abajo (salidas, 220 VAC)"}`] : []),
+      ...(c?.puerta ? ["solo por la puerta"] : []),
+    ];
+    card.innerHTML =
+      `<div class="v3c-head"><b>${esc(c?.de ?? w?.from)} → ${esc(c?.a ?? w?.to)}</b><button type="button" class="icon" data-v3c="cerrar" title="Soltar el cable (Esc)" aria-label="Soltar el cable">✕</button></div>` +
+      `<div>${c?.color ? `${esc(c.color)} · ` : ""}${c ? `${String(c.seccion).replace(".", ",")} mm²${c.auto ? " (automática)" : ""}` : ""}${c?.largo > 0 ? ` · ${coma(c.largo)} m${c.aprox ? " aprox." : ""}` : ""}</div>` +
+      (por.length ? `<div class="v3c-por">Por: ${esc(por.join(", "))}</div>` : "") +
+      (c?.avisos?.length ? `<div class="v3c-warn">⚠ ${esc(c.avisos.join("; "))}</div>` : "");
+    card.hidden = false;
+  }
+  return true;
+}
+function cableCard() {
+  const host = document.getElementById("view3d");
+  if (!host) return null;
+  let card = document.getElementById("view3d-cable");
+  if (!card) {
+    card = document.createElement("div");
+    card.id = "view3d-cable";
+    card.className = "view3d-cable";
+    card.hidden = true;
+    card.addEventListener("click", (e) => {
+      if (e.target.closest('[data-v3c="cerrar"]')) seguirCable(null);
+    });
+    host.appendChild(card);
+  }
+  return card;
 }
 
 /**
@@ -2583,6 +2742,10 @@ function rebuild(spec) {
   const huds = [];
   V.panel = null;
   queueMicrotask(() => V.labPlcUi?.());
+  // El cable que se sigue queda resaltado en el tablero rearmado.
+  queueMicrotask(() => {
+    if (V.cableSel != null) seguirCable(V.cableSel);
+  });
   V.pneuBoards = [];
   V.field = [];
   V.hits = [];
@@ -7477,6 +7640,17 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const zIn = zf + Math.min(0.045, DS * 0.6); // los cables entran a la canaleta por su ranura
     const pasoRanura = libDuct ? (Number(libDuct.medidas_mm?.ranura_ancho) + Number(libDuct.medidas_mm?.diente_ancho)) / 1000 || 0 : 0;
     const tendidos = []; // un tendido por cable: sus dos puntas en la red de canaletas
+    // Seguimiento de un cable (como la ruta resaltada de EPLAN): por cada cable
+    // del esquema (su índice), los tramos que se dibujan solo para él (salida de
+    // cada borne, recorrido por la puerta), su camino por las canaletas y el
+    // espiral de la puerta por donde pasa.
+    const rastro = new Map();
+    let wCur = null;
+    const traza = (c, padre) => {
+      if (wCur == null) return;
+      if (!rastro.has(wCur)) rastro.set(wCur, { tubos: [], ruta: null, mazo: null });
+      rastro.get(wCur).tubos.push({ c, padre });
+    };
     // Punteras: el color indica la sección (código habitual de taller).
     const PUNTERA = { 0.5: 0xf2f2f2, 0.75: 0x9aa1a9, 1: 0xd8282d, 1.5: 0x23272d, 2.5: 0x2a6fdb, 4: 0x9aa1a9, 6: 0xf2cf1d };
     const stubEpl = (p, hex, sec) => {
@@ -7494,6 +7668,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const s = salidaBorne({ pos, sale, fin, llega: [0, sg, 0], recto: Math.max(0.008, d * 2.5) });
       const c = new THREE.CatmullRomCurve3(s.puntos.map((q) => new THREE.Vector3(...q)), false, "centripetal");
       g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 16, d / 2, 6, false), wm(hex)));
+      traza(c, g);
       const n = Math.hypot(...sale) || 1;
       const pun = cyl(d * 0.62, 0.006, wm(PUNTERA[sec] ?? 0x23272d), 8);
       pun.position.set(pos[0] + (sale[0] / n) * 0.003, pos[1] + (sale[1] / n) * 0.003, pos[2] + (sale[2] / n) * 0.003);
@@ -7779,6 +7954,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         ];
         const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
         hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 64, R * 0.9, 6, false), wm(hex)));
+        traza(c, hinge);
         // Para los precintos y bases: cada canal y el tronco.
         const ch = doorBundle.canales.get(yCh) ?? { y1: yL, y2: yL, x2: x, zs: zL };
         ch.y1 = Math.min(ch.y1, yL);
@@ -7819,6 +7995,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const off = (q, k) => [q[0] + sa[0] * k, q[1] + sa[1] * k, q[2] - 0.002];
         const c = new THREE.CatmullRomCurve3([pa, off(pa, 0.004), off(pa, 0.007), off(pb, 0.007), off(pb, 0.004), pb].map((q) => new THREE.Vector3(...q)), false, "centripetal");
         hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 48, R * 0.9, 6, false), wm(hex)));
+        traza(c, hinge);
         if (EPL) tendidos.push({ w, local: c.getLength() });
         mark(eA, hinge, pa[0], pa[1], pa[2] - 0.004);
         mark(eB, hinge, pb[0], pb[1], pb[2] - 0.004);
@@ -7879,6 +8056,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const pts = [...A.pts, ...medio, ...[...B.pts].reverse()];
       const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
       hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 96, R * 0.9, 6, false), wm(hex)));
+      traza(c, hinge);
       if (EPL) tendidos.push({ w, local: c.getLength() });
       for (const [g, l, S] of [[ga, la, A], [gb, lb, B]]) {
         const ch = bun.canales.get(g.yCh) ?? { y1: l.yL, y2: l.yL, x2: S.x, zs: l.zL };
@@ -7909,6 +8087,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     }
     for (const w of spec.wiring ?? []) {
       if (!w?.from || !w?.to) continue;
+      wCur = EPL && !bench ? spec.wiring.indexOf(w) : null;
       const hex = new THREE.Color(API?.wireHex?.(w) ?? "#2a2e35").getHex();
       // Cable banana: de borne a borne, colgando por delante del tablero.
       // Cada punta en su borne (w.lab: en qué fila, la 1 o la paralela).
@@ -7954,6 +8133,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           }
         } else if (kind[i] === "door") {
           doorEnd(e, hex, esDC(w));
+          if (wCur != null) {
+            if (!rastro.has(wCur)) rastro.set(wCur, { tubos: [], ruta: null, mazo: null });
+            rastro.get(wCur).mazo = esDC(w) ? "dc" : "ac";
+          }
           // Hasta el mando: por la canaleta vertical al mazo, la bisagra y la puerta.
           const q = doorAt.get(split(e)[0]);
           puntas[i] = { x: vdX, y: y0 + loomY, extra: 0.3 + Math.abs(q.cx) + Math.abs(q.cy - loomY), aprox: true };
@@ -7965,6 +8148,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       });
       if (EPL) tendidos.push({ w, puntas });
     }
+    wCur = null;
+    g.userData.rastro = { cables: rastro, hinge };
     // Bornera de salida al pie: del lado de adentro sube a la canaleta, del
     // lado del campo baja al prensaestopa.
     // Gabinete mural: bornes de 2,5 mm² reales (6,2 mm) en el último riel, a
@@ -7997,11 +8182,12 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const red = redCanaletas([...ductRects.map((r, i) => ({ id: `H${i + 1}`, x1: r.x1, x2: r.x2, y1: mid(r), y2: mid(r) })), ...(kit ? [] : [{ id: "V1", x1: vdX, x2: vdX, y1: vdBox.y1 - DS / 2, y2: vdBox.y2 + DS / 2 }])]);
       const cables = [];
       for (const { w, puntas, local } of tendidos) {
+        const wi = spec.wiring.indexOf(w);
         // Cable que no sale de la puerta: su largo es el de su recorrido
         // (más 5 cm por punta para pelar y acomodar).
         if (local != null) {
           const rv = rvOf(w);
-          cables.push({ de: w.from, a: w.to, seccion: secOf(w), largo: +(local + 0.1).toFixed(3), canaletas: [], d: diametroCable(secOf(w)), tramos: [], color: API?.wireColorName?.(w) ?? w.color ?? "", puerta: true, ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rv?.avisos.length ? { avisos: rv.avisos.map((a) => a.texto) } : {}) });
+          cables.push({ i: wi, de: w.from, a: w.to, seccion: secOf(w), largo: +(local + 0.1).toFixed(3), canaletas: [], d: diametroCable(secOf(w)), tramos: [], color: API?.wireColorName?.(w) ?? w.color ?? "", puerta: true, ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rv?.avisos.length ? { avisos: rv.avisos.map((a) => a.texto) } : {}) });
           continue;
         }
         const pts = puntas.map((q) => (q && q.tb != null ? { x: tbX0 + q.tb * pitch, y: yTbDuct, extra: Math.abs(yTbDuct - DS / 2 - tbY) } : q));
@@ -8011,11 +8197,19 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const B = A ? entrada(red, pts[1].x, pts[1].y) : null;
         const c = camino(red, A, B);
         if (!c) {
-          cables.push({ de: w.from, a: w.to, seccion: sec, largo: null, canaletas: [], ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rvOf(w)?.avisos.length ? { avisos: rvOf(w).avisos.map((a) => a.texto) } : {}) });
+          cables.push({ i: wi, de: w.from, a: w.to, seccion: sec, largo: null, canaletas: [], ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rvOf(w)?.avisos.length ? { avisos: rvOf(w).avisos.map((a) => a.texto) } : {}) });
           continue;
         }
         const rv = rvOf(w);
-        cables.push({ de: w.from, a: w.to, seccion: sec, largo: +(c.largo + A.d + B.d + pts[0].extra + pts[1].extra).toFixed(3), canaletas: c.tramos.map((t) => t.id), d: diametroCable(sec), tramos: c.tramos, color: API?.wireColorName?.(w) ?? w.color ?? "", ...(pts.some((q) => q.aprox) ? { aprox: true } : {}), ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rv?.avisos.length ? { avisos: rv.avisos.map((a) => a.texto) } : {}) });
+        // Camino del cable por dentro de las canaletas, de punta a punta.
+        if (!rastro.has(wi)) rastro.set(wi, { tubos: [], ruta: null, mazo: null });
+        const zR = zIn - 0.006;
+        const ruta = [[pts[0].x, pts[0].y], [A.x, A.y], ...c.puntos, [B.x, B.y], [pts[1].x, pts[1].y]].map(([x, y]) => [x, y, zR]);
+        puntas.forEach((q, k) => {
+          if (q?.tb != null) (k ? ruta.push.bind(ruta) : ruta.unshift.bind(ruta))([pts[k].x, tbY, zR]);
+        });
+        rastro.get(wi).ruta = ruta.filter((q, k, a) => !k || Math.hypot(q[0] - a[k - 1][0], q[1] - a[k - 1][1]) > 1e-4);
+        cables.push({ i: wi, de: w.from, a: w.to, seccion: sec, largo: +(c.largo + A.d + B.d + pts[0].extra + pts[1].extra).toFixed(3), canaletas: c.tramos.map((t) => t.id), d: diametroCable(sec), tramos: c.tramos, color: API?.wireColorName?.(w) ?? w.color ?? "", ...(pts.some((q) => q.aprox) ? { aprox: true } : {}), ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rv?.avisos.length ? { avisos: rv.avisos.map((a) => a.texto) } : {}) });
       }
       // Sección útil de la canaleta: la de la ficha o, sin ficha, su interior.
       const util = Number(libDuct?.capacidad?.seccion_util_mm2) > 0 ? Number(libDuct.capacidad.seccion_util_mm2) / 1e6 : (DS - 0.003) * (DS - 0.004);
@@ -8161,13 +8355,19 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const curva = () => new THREE.CatmullRomCurve3(loomPts(EPL ? b.dy : 0, dz).map((p) => new THREE.Vector3(...p)), false, EPL ? "centripetal" : "catmullrom", 0.3);
         const m = new THREE.Mesh(new THREE.TubeGeometry(curva(), 32, radio, 8), spiralM);
         g.add(m);
-        return { m, curva, radio, i };
+        return { m, curva, radio, i, key: b === doorBundles.dc ? "dc" : "ac" };
       });
       loomsAll.push(...looms.map((l) => l.m));
+      // Seguimiento de un cable: el espiral por donde pasa se resalta (y sigue a la puerta).
+      g.userData.mazos = Object.fromEntries(looms.map((l) => [l.key, l]));
       reLoom = () => {
         for (const l of looms) {
           l.m.geometry.dispose();
           l.m.geometry = new THREE.TubeGeometry(l.curva(), 32, l.radio, 8);
+          if (l.hi) {
+            l.hi.geometry.dispose();
+            l.hi.geometry = new THREE.TubeGeometry(l.curva(), 32, l.radio * 1.15, 8);
+          }
         }
       };
     }
@@ -9920,6 +10120,13 @@ window.Jwsim3D = {
         // El borne o el cable elegidos siguen resaltados en el banco rearmado.
         V.paintLab?.();
       }
+      // El cable elegido en el Esquema se sigue al pasar a la Planta 3D.
+      const sel = window.JwsimScene?.selection?.();
+      const wEsq = sel?.kind === "wire" ? sel.id : null;
+      if (wEsq !== V.cableEsq) {
+        V.cableEsq = wEsq;
+        if (wEsq != null) seguirCable(wEsq);
+      }
       window.JwsimComponentTree?.refresh?.();
       resize();
     }
@@ -10166,6 +10373,12 @@ window.Jwsim3D = {
   rangoBorne: (end, spec) => rangoBorneDe(end, spec),
   /** Cableado del gabinete mural: largo de cada cable (m) por la red de canaletas y llenado de cada canaleta. */
   cableado: () => V.panel?.group.userData.cableado ?? null,
+  /** Seguir un cable (índice en el esquema) en el gabinete mural: resalta su recorrido; null lo suelta. Devuelve si se pudo. */
+  seguirCable: (i) => seguirCable(i),
+  /** Cable que se sigue (índice) o null. */
+  cableSeguido: () => V.cableSel ?? null,
+  /** Para pruebas: cable bajo un punto de la pantalla (px de la ventana) o null. */
+  cableEn: (x, y) => V.cableAt?.(x, y) ?? null,
   /** Para pruebas: punto del borne `equipo.borne` de un equipo del riel, en metros desde la esquina inferior izquierda de la placa y sobre ella. */
   bornePlaca(end) {
     const g = V.panel?.group;

@@ -9059,6 +9059,44 @@ body[data-tab="plant"] .plant-side-grip:focus-visible {
   border-bottom: 1px solid var(--border, #8884);
 }
 
+.vb-cables tr[data-seguir] {
+  cursor: pointer;
+}
+.vb-cables tr[data-seguir]:hover td {
+  background: var(--panel-2);
+}
+
+/* Planta 3D: ficha del cable que se sigue (su recorrido va en rojo). */
+.view3d-cable {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  max-width: 360px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border-left: 4px solid #ff2d2d;
+  background: var(--float-bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  z-index: 5;
+}
+.view3d-cable[hidden] {
+  display: none;
+}
+.view3d-cable .v3c-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.view3d-cable .v3c-por {
+  color: var(--muted);
+}
+.view3d-cable .v3c-warn {
+  color: var(--warn, #b26b00);
+}
+
 /* Equipo elegido en la lista de componentes: todas sus partes en el plano. */
 .iec-el.picked {
   filter: drop-shadow(0 0 2.5px var(--accent)) drop-shadow(0 0 1px var(--accent));

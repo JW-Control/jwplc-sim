@@ -626,8 +626,8 @@ export function setupArmar(ctx) {
     html += `<div class="vb-hint" data-cableado="resumen">${cab.cables.length} cables, ${coma(cab.total)} m por las canaletas: ${[...porSec].sort((a, b) => a[0] - b[0]).map(([s, l]) => `${sec(s)} mm² ${coma(l, 1)} m`).join(" · ")}.</div>`;
     if (ductos.length) html += `<div class="vb-hint" data-cableado="llenado">Llenado: ${ductos.map(([id, f]) => `<span${f.llenado > max ? ' class="vb-warn"' : ""}>${esc(id)} ${Math.round(f.llenado * 100)} %</span>`).join(" · ")} (máx. recomendado ${Math.round(max * 100)} %).</div>`;
     if (avisos.length) html += `<div class="vb-hint vb-warn" data-cableado="avisos">${avisos.slice(0, 4).map((t) => `⚠ ${esc(t)}`).join("<br>")}${avisos.length > 4 ? `<br>… y ${avisos.length - 4} más` : ""}</div>`;
-    html += `<details class="vb-cables"><summary>Ver los ${cab.cables.length} cables</summary><table><thead><tr><th>De</th><th>A</th><th>mm²</th><th>m</th></tr></thead><tbody>`;
-    for (const c of cab.cables) html += `<tr${c.avisos?.length ? ` class="vb-warn" title="${esc(c.avisos.join("; "))}"` : ""}><td>${esc(c.de)}</td><td>${esc(c.a)}</td><td>${sec(c.seccion)}${c.auto ? "*" : ""}</td><td>${c.largo > 0 ? `${coma(c.largo)}${c.aprox ? "≈" : ""}` : "—"}</td></tr>`;
+    html += `<details class="vb-cables"><summary>Ver los ${cab.cables.length} cables (clic en uno para seguirlo)</summary><table><thead><tr><th>De</th><th>A</th><th>mm²</th><th>m</th></tr></thead><tbody>`;
+    for (const c of cab.cables) html += `<tr${c.i != null ? ` data-seguir="${c.i}"` : ""}${c.avisos?.length ? ` class="vb-warn" title="${esc(c.avisos.join("; "))} · clic: seguir el cable"` : ` title="Clic: seguir el cable en el tablero"`}><td>${esc(c.de)}</td><td>${esc(c.a)}</td><td>${sec(c.seccion)}${c.auto ? "*" : ""}</td><td>${c.largo > 0 ? `${coma(c.largo)}${c.aprox ? "≈" : ""}` : "—"}</td></tr>`;
     html += `</tbody></table><div class="vb-hint">* sección automática (se cambia eligiendo el cable en el Esquema). ≈ aproximado hasta la puerta.</div></details>`;
     return html;
   }
@@ -1471,6 +1471,9 @@ export function setupArmar(ctx) {
     window.Jwsim3D?.focusComponent?.(kind, id, { edit: false });
   });
   $("vb-props").addEventListener("click", (e) => {
+    // Lista de cables: clic en una fila sigue ese cable en el tablero.
+    const sg = e.target.closest("[data-seguir]");
+    if (sg) return void window.Jwsim3D?.seguirCable?.(Number(sg.dataset.seguir));
     const a = e.target.closest("[data-act]")?.dataset.act;
     if (a === "unlock" && A.sel) {
       Sc()?.setLocked?.(A.sel.kind === "piece" ? "piece" : "device", A.sel.id, false);
