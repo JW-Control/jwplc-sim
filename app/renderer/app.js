@@ -562,6 +562,11 @@ async function placeBoard() {
   // Una tarjeta externa puede no tener pantalla de la placa (p. ej. solo la
   // pantalla DWIN): entonces el canvas de la TFT se oculta.
   $("tft").hidden = !tft;
+  // La barra de la placa muestra solo lo que esta placa tiene: sin pantalla
+  // propia no hay «Ampliar pantalla», y una tarjeta externa sin zócalo
+  // (#sd en su dibujo) no tiene microSD. Las entradas y el buzzer siguen.
+  $("tft-zoom-open").style.display = tft ? "" : "none";
+  $("sd-slot").style.display = !externa || svg.querySelector("#plcart-sd") ? "" : "none";
   if (tft) {
     // data-recorte="x y w h": solo esa parte del canvas de 320×170 cae en el
     // recuadro (el canvas se agranda y se recorta con clip-path).
