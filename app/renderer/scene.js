@@ -2393,7 +2393,7 @@
 
   async function analyze() {
     if (S.running) return;
-    const r = await api.sceneAnalyze(cleanSpec());
+    const r = await api.sceneAnalyze(cleanSpec(), window.JwsimProjectFile?.() ?? null);
     S.error = r.error ?? null;
     S.snap = r.snapshot ?? null;
     window.Jwsim3D?.onSnapshot(S.snap);

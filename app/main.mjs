@@ -1723,10 +1723,11 @@ ipcMain.handle("scene:frenteLocal", (_e, nombre) => {
 
 // Análisis de la escena sin simular (al editar): estado en t = 0, avisos del
 // cableado y fallas inmediatas (p. ej. un cortocircuito directo).
-ipcMain.handle("scene:analyze", async (_e, spec) => {
+ipcMain.handle("scene:analyze", async (_e, spec, projectFile) => {
   syncController(spec);
   try {
-    return { snapshot: wireSnapshot(new Scene(spec, { registry: await registry() }).snapshot()) };
+    const baseDir = projectFile ? dirname(projectFile) : undefined;
+    return { snapshot: wireSnapshot(new Scene(spec, { registry: await registry(), baseDir }).snapshot()) };
   } catch (err) {
     return { error: err.message };
   }
@@ -2089,14 +2090,14 @@ ipcMain.handle("espejo:stop", async () => {
 let live = null;
 let liveValues = null;
 let liveRunner = null;
-ipcMain.handle("live:start", async (_e, { exe, port, scene }) => {
+ipcMain.handle("live:start", async (_e, { exe, port, scene, projectFile }) => {
   await stopLive();
   await stopRunner();
   let sceneObj = null;
   if (scene?.devices?.length) {
     try {
       syncController(scene);
-      sceneObj = new Scene(scene, { registry: await registry() });
+      sceneObj = new Scene(scene, { registry: await registry(), baseDir: projectFile ? dirname(projectFile) : undefined });
     } catch (err) {
       return { ok: false, message: `escena: ${err.message}` };
     }

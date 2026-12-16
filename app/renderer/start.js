@@ -53,6 +53,14 @@
     list.unshift({ name: sketch.name, dir: sketch.dir, kind: sketch.openplc ? "openplc" : "arduino", at: Date.now() });
     store.set(RECENT_KEY, list.slice(0, 12));
   }
+  // Proyecto (.jwsim) abierto: su sketch en recientes recuerda el archivo, y
+  // al elegirlo se abre el proyecto completo (escena y rutas relativas).
+  function rememberProject(file, sketch) {
+    if (!file || !sketch?.dir) return;
+    const list = recents().filter((r) => r.dir !== sketch.dir);
+    list.unshift({ name: sketch.name, dir: sketch.dir, kind: sketch.openplc ? "openplc" : "arduino", project: file, at: Date.now() });
+    store.set(RECENT_KEY, list.slice(0, 12));
+  }
 
   // Cada proyecto que se abre: a recientes y, si es IEC, el botón del editor.
   const original = window.loadSketch;
@@ -677,6 +685,10 @@
     const r = recents()[i];
     if (!r) return;
     try {
+      if (r.project && (await window.openProjectFileGuarded?.(r.project))) {
+        close();
+        return;
+      }
       const sketch = r.kind === "openplc" ? await api.openPlcProject(r.dir) : await api.openDir(r.dir);
       if (!(await window.guardUnsaved?.("abrir el proyecto reciente"))) return;
       window.loadSketch(sketch);
@@ -866,6 +878,7 @@
   window.JwsimStart = {
     open,
     close,
+    rememberProject,
     /** app.js al terminar de arrancar: la pantalla Proyectos, salvo si vino un proyecto del editor. */
     async onReady({ openedFromEditor }) {
       let shown = false;

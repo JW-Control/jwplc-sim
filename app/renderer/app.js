@@ -1325,7 +1325,7 @@ async function buildAndRun({ keepScene = false, replay = null } = {}) {
   const sceneSpec = replay ? null : (window.JwsimScene?.specForRun() ?? null);
   // Falla G9 "RTC sin batería": vale para el arranque.
   const rtc = replay?.rtc ?? ($("fault-rtc").checked ? "sin-bateria" : null);
-  const started = await api.start(r.exe, replay?.file, state.project?.file ?? null, rtc, sceneSpec);
+  const started = await api.start(r.exe, replay?.file, sceneProjectFile(), rtc, sceneSpec);
   window.JwsimScene?.onStart(started);
   if (started?.error) {
     setStatus("error", "Escena inválida");
@@ -1580,7 +1580,13 @@ window.updateIoDescriptions = () => {
 };
 /** Proyecto abierto (para el modo Diagnóstico: órdenes de trabajo del .jwsim). */
 window.JwsimProject = () => state.project?.project ?? null;
-window.JwsimProjectFile = () => state.project?.file ?? null;
+// Carpeta contra la que se resuelven las rutas relativas de la escena (p. ej.
+// el paquete de una pantalla DWIN). Abrir otro código (loadSketch) cierra el
+// proyecto pero deja la escena cargada: sus rutas siguen siendo las del
+// proyecto del que vino, o al volver a ejecutar se buscarían en la carpeta
+// del Sim («PAQUETE NO ENCONTRADO»).
+const sceneProjectFile = () => state.project?.file ?? state.sceneProjectFile ?? null;
+window.JwsimProjectFile = sceneProjectFile;
 
 function renderWatch() {
   watchCells.clear();
@@ -1945,6 +1951,8 @@ function applyProject(res, { keepSketch = false, preserveView = false } = {}) {
   state.pendingInputs = scene.inputs ?? null;
   for (const [signal, v] of Object.entries(state.pendingInputs ?? {})) renderSignal(signal, !!v);
   window.JwsimScene?.load(scene, { preserveView });
+  state.sceneProjectFile = res.file ?? null;
+  window.JwsimStart?.rememberProject?.(res.file, state.sketch);
   // Laboratorio virtual: se cablea en 3D; el esquema se lee en IEC.
   if (scene.plant3d?.lab?.kind && !preserveView) window.JwsimTabs?.setSchem?.("iec");
   window.updateIoDescriptions?.();
@@ -1967,6 +1975,17 @@ async function openProject() {
   }
 }
 window.openProject = openProject;
+// Recientes (start.js): abre un .jwsim ya conocido. false si ya no existe.
+window.openProjectFileGuarded = async (file) => {
+  let res;
+  try {
+    res = await api.openProjectFile(file);
+  } catch {
+    return false;
+  }
+  if (res && (await guardUnsaved("abrir el proyecto reciente"))) applyProject(res);
+  return !!res;
+};
 
 // Botón «Simular» del OpenPLC Editor (G6 SIMULATE_BUTTON). Si ese proyecto ya
 // está abierto no se recarga: lo que se guardó ya llegó por el vigilante de
@@ -4131,6 +4150,7 @@ function wireUi() {
       if (await guardUnsaved("crear un sketch nuevo")) {
         loadSketch(await api.newSketch());
         window.JwsimScene?.load?.({});
+        state.sceneProjectFile = null;
       }
     } else if (cmd === "open") {
       const s = await api.openDialog();
@@ -4442,7 +4462,7 @@ async function liveGo() {
     state.exe = r.exe;
     setStatus("building", "Conectando…");
     $("up-note").textContent = `Conectando con el JWPLC en ${port}…`;
-    const c = await api.liveStart({ exe: r.exe, port, scene: window.JwsimScene?.specForRun() ?? null });
+    const c = await api.liveStart({ exe: r.exe, port, scene: window.JwsimScene?.specForRun() ?? null, projectFile: sceneProjectFile() });
     if (!c.ok) {
       setStatus("error", "Sin conexión en vivo");
       $("up-note").textContent = c.message;
