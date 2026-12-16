@@ -7562,12 +7562,16 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // Mazos de la puerta (gabinete mural): uno de corriente continua (24 VDC,
     // entradas, PT100, RS-485) y otro de alterna (salidas, pilotos,
     // zumbador), separados para no llevar DC junto a AC.
-    const nuevoMazo = (dy) => ({ rows: 0, n: 0, dy, canales: new Map(), tronco: { x1: 1, x2: 0, y1: 9, y2: -9, zs: 0 } });
-    const doorBundles = { ac: nuevoMazo(0.011), dc: nuevoMazo(-0.011) };
+    const nuevoMazo = (dy) => ({ rows: 0, n: 0, boca: 0, dy, canales: new Map(), tronco: { x1: 1, x2: 0, y1: 9, y2: -9, zs: 0 } });
+    const doorBundles = { ac: nuevoMazo(0.0125), dc: nuevoMazo(-0.0125) };
     // Plano del primer carril: sobre la cara interior de la puerta, apoyado
     // en bases adhesivas.
     const Z_CARA = -0.012;
     const Z_MAZO = Z_CARA - R - 0.0035;
+    // Espiral del mazo (gabinete mural): boca junto a la bisagra, eje y radio.
+    const BOCA = 0.012;
+    const RADIO_ESP = 0.0095;
+    const Z_ESP = Z_MAZO - 0.006;
     // Filas de mandos de la puerta (por altura), de arriba abajo.
     let filasCache = null;
     const filasPuerta = () => {
@@ -7727,6 +7731,14 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const r = 0.01; // radio de cada doblez
         const yLoom = loomY + doorBundle.dy;
         const vy = yLoom > yL ? 1 : -1;
+        // Lugar del cable dentro del espiral: centro y anillos alrededor.
+        const kb = doorBundle.boca++;
+        const anillo = kb === 0 ? 0 : kb <= 6 ? 1 : 2;
+        const enAnillo = kb === 0 ? 0 : kb <= 6 ? kb - 1 : kb - 7;
+        const ra = [0, 2.2 * R, 4.3 * R][anillo];
+        const ang = (enAnillo / (anillo === 1 ? 6 : 12)) * Math.PI * 2 + anillo * 0.3;
+        const oy = Math.min(ra, RADIO_ESP - R * 1.1) * Math.cos(ang);
+        const oz = Math.min(ra, RADIO_ESP - R * 1.1) * Math.sin(ang);
         // El tramo de DC que dobla hacia la bisagra pasa por encima del tronco de AC.
         const zG = dc ? Math.min(zT, Z_MAZO - (plan.ac.capas ?? 1) * d - d * 0.4) : zT;
         const pts = [
@@ -7739,8 +7751,11 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           [xv + r * 0.29, yL + vy * r * 0.29, (zL + zT) / 2],
           [xv, yL + vy * r, zT],
           [xv, yLoom - vy * 0.012, zT],
-          [Math.max(0.012, xv - 0.012), yLoom, zG],
-          [0.012, yLoom, zG],
+          [Math.max(BOCA + 0.014, xv - 0.012), yLoom + oy * 0.6, zG],
+          // Boca del espiral: todos los cables juntos, dentro de su radio,
+          // y siguen por adentro del espiral.
+          [BOCA + 0.006, yLoom + oy, Z_ESP + oz],
+          [BOCA - 0.004, yLoom + oy, Z_ESP - 0.004 + oz],
         ];
         const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
         hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 64, R * 0.9, 6, false), wm(hex)));
@@ -7961,6 +7976,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const zc = (Z_MAZO + c.zs) / 2;
         for (let x = tr.x2 + 0.04; x < c.x2 - 0.01; x += 0.07) tie(x, yc, (c.y2 - c.y1) / 2 + R + 0.002, (Z_MAZO - c.zs) / 2 + R + 0.002, zc, false);
       }
+      // Precinto en la boca del espiral: junta el mazo donde entra.
+      tie(BOCA + 0.009, loomY + doorBundle.dy, RADIO_ESP * 0.75, RADIO_ESP * 0.75, Z_ESP, false);
       const xc = (tr.x1 + tr.x2) / 2;
       const zc = (Z_MAZO + tr.zs) / 2;
       for (let y = tr.y1 + 0.03; y < tr.y2 - 0.02; y += 0.07) tie(xc, y, (tr.x2 - tr.x1) / 2 + R + 0.002, (Z_MAZO - tr.zs) / 2 + R + 0.002, zc, true);
@@ -7970,7 +7987,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // baja en U por la bisagra (sin tirar al abrir) y sube a la canaleta.
       const loomPts = (dy, dz) => {
         hinge.updateMatrix();
-        const a = new THREE.Vector3(0.012, loomY + dy, Z_MAZO + dz).applyMatrix4(hinge.matrix);
+        const a = new THREE.Vector3(EPL ? BOCA : 0.012, loomY + dy, EPL ? Z_ESP : Z_MAZO + dz).applyMatrix4(hinge.matrix);
         const a2 = new THREE.Vector3(-0.012, loomY + dy - 0.03, Z_MAZO + dz).applyMatrix4(hinge.matrix);
         // Con la puerta cerrándose, el mazo se recoge hacia adentro.
         const k = Math.max(0, Math.min(1, -hinge.rotation.y / 1.7));
@@ -7980,16 +7997,21 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         // y en la pared lateral (sujeto con un soporte), y de ahí derecho a
         // la canaleta vertical. Los dos mazos uno sobre otro, sin cruzarse.
         const yM = y0 + loomY + dy;
-        const b = new THREE.Vector3(-0.006, loomY + dy, Z_MAZO + dz - 0.012).applyMatrix4(hinge.matrix);
+        // Un arco parejo (Bézier con el control en el eje de la bisagra): sale
+        // de la puerta, rodea la bisagra y entra a la pared lateral, sin
+        // ondas; de ahí derecho a la canaleta vertical.
         const zp = Math.max(zf + 0.09, D / 2 - 0.1);
-        return [
-          [a.x, a.y, a.z],
-          [b.x, b.y, b.z],
-          [-W / 2 + 0.022 + (1 - k) * 0.02, yM - 0.012 - 0.02 * k, (b.z + zp) / 2 + 0.01],
-          [-W / 2 + 0.03, yM, zp],
-          [-W / 2 + 0.03 + Math.max(0.01, (vdX + W / 2 - 0.03) * 0.5), yM, zf + 0.075],
-          [vdX, yM, zf + 0.06],
-        ];
+        const sw = new THREE.Vector3(-W / 2 + 0.03, yM, zp);
+        const ctl = new THREE.Vector3(-W / 2 + 0.004, yM - 0.002, D / 2 - 0.004);
+        // Sale derecho de la boca, a lo largo de la puerta, antes de doblar.
+        const pa = new THREE.Vector3(BOCA - 0.012, loomY + dy, Z_ESP).applyMatrix4(hinge.matrix);
+        const arco = [];
+        for (let i = 0; i <= 10; i++) {
+          const t = i / 10;
+          const q = pa.clone().multiplyScalar((1 - t) * (1 - t)).addScaledVector(ctl, 2 * t * (1 - t)).addScaledVector(sw, t * t);
+          arco.push([q.x, q.y, q.z]);
+        }
+        return [[a.x, a.y, a.z], ...arco, [vdX, yM, zf + 0.06]];
       };
       const spiral = (() => {
         const c = document.createElement("canvas");
@@ -8014,7 +8036,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const spiralM = new THREE.MeshStandardMaterial({ map: spiral, roughness: 0.6 });
       const conMazo = Object.values(doorBundles).filter((b) => b.rows || !EPL);
       const looms = (conMazo.length ? conMazo : [doorBundles.ac]).map((b, i) => {
-        const radio = EPL ? 0.0085 : 0.011;
+        const radio = EPL ? RADIO_ESP : 0.011;
         const dz = EPL ? -0.004 : -0.053;
         const curva = () => new THREE.CatmullRomCurve3(loomPts(EPL ? b.dy : 0, dz).map((p) => new THREE.Vector3(...p)), false, EPL ? "centripetal" : "catmullrom", 0.3);
         const m = new THREE.Mesh(new THREE.TubeGeometry(curva(), 32, radio, 8), spiralM);
