@@ -142,7 +142,14 @@ try {
   const solo = Object.fromEntries((lib.tablero?.piezas ?? []).filter((q) => q.soloBornes).map((q) => [q.id, true]));
   const moviles = ["S1", "KT1"].filter((id) => usadas[id] && ficha(usadas[id]).partes_moviles?.length);
   const malM = moviles.filter((id) => solo[id]);
-  criteria.MOVILES = { pass: malM.length === 0, detail: malM.length ? `solo bornes: ${malM.join(", ")}` : `modelo de ficha con partes móviles: ${moviles.join(", ") || "ninguno (biblioteca sin partes móviles)"}` };
+  // Equipos del riel (v0.6.3+): cada parte móvil de su ficha llega como nodo.
+  const delRiel = (lib.tablero?.piezas ?? []).filter((q) => q.nodos && !q.de && ficha(q.pieza).partes_moviles?.length);
+  for (const q of delRiel) {
+    const falta = ficha(q.pieza).partes_moviles.map((pm) => pm.nodo).filter((n) => !q.nodos.includes(n));
+    if (falta.length) malM.push(`${q.id} sin ${falta.join(", ")}`);
+    else moviles.push(`${q.id} (${q.nodos.join(", ")})`);
+  }
+  criteria.MOVILES = { pass: malM.length === 0, detail: malM.length ? `solo bornes o sin nodo: ${malM.join(", ")}` : `modelo de ficha con partes móviles: ${moviles.join(", ") || "ninguno (biblioteca sin partes móviles)"}` };
   // Relé: K1 (24 VDC) con la ficha del relé de interfaz si la biblioteca la trae (v0.6.2+);
   // K2 (bobina 230 VAC) no tiene ficha y sigue con el modelo genérico.
   const hayRele = existsSync(join(LIBDIR, "piezas", "rele-interfaz-2co-24vdc.json"));

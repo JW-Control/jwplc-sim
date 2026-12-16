@@ -3809,6 +3809,40 @@ function plate(w, h, text, opts) {
   sc.paint(text);
   return sc.plane;
 }
+/**
+ * Placa con el logo de JW Control (assets/jw-control-logo.svg) sobre fondo
+ * oscuro. Mientras carga la imagen se ve el nombre en texto.
+ */
+function logoPlate(w, h) {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = Math.round((1024 * h) / w);
+  const x = c.getContext("2d");
+  const fondo = () => {
+    x.fillStyle = "#23272d";
+    x.fillRect(0, 0, c.width, c.height);
+  };
+  fondo();
+  x.fillStyle = "#ffffff";
+  x.font = `bold ${Math.round(c.height * 0.55)}px sans-serif`;
+  x.textAlign = "center";
+  x.textBaseline = "middle";
+  x.fillText("JW CONTROL", c.width / 2, c.height / 2);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const img = new Image();
+  img.onload = () => {
+    fondo();
+    // El logo ocupa el 78 % del alto, centrado.
+    const lh = c.height * 0.78;
+    const lw = (lh * (img.naturalWidth || 407)) / (img.naturalHeight || 132);
+    x.drawImage(img, (c.width - lw) / 2, (c.height - lh) / 2, lw, lh);
+    tex.needsUpdate = true;
+  };
+  img.src = "assets/jw-control-logo.svg";
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }));
+}
 /** Candado de bloqueo con su tarjeta «PELIGRO · NO OPERAR» (bloqueo y etiquetado). */
 function padlock() {
   const g = new THREE.Group();
@@ -5820,7 +5854,32 @@ function laundryFront(d, { firmware = false } = {}) {
     const body = box(w - 0.02, h - 0.02, 0.05, mat(0x22262b));
     body.position.z = -0.025;
     g.add(body);
-    return { group: g, update: () => (t.needsUpdate = true), live: true };
+    // El borde visible del vidrio (fuera del área de puntos) es del mismo
+    // tono que el fondo de la pantalla, apenas más claro (como la GLCD real).
+    const ctx = (() => {
+      try {
+        return appTft.getContext("2d", { willReadFrequently: true });
+      } catch {
+        return null;
+      }
+    })();
+    let cuadro = 0;
+    const borde = () => {
+      const px = ctx?.getImageData(286, 147, 1, 1).data; // esquina inferior derecha de la GLCD
+      if (!px || px[3] === 0) return;
+      const claro = (v) => Math.round(v + (255 - v) * 0.18);
+      glass.material.color.setRGB(claro(px[0]) / 255, claro(px[1]) / 255, claro(px[2]) / 255, THREE.SRGBColorSpace);
+    };
+    glass.material.color.set(0x2f5fe8);
+    borde();
+    return {
+      group: g,
+      update: () => {
+        t.needsUpdate = true;
+        if (++cuadro % 30 === 0) borde();
+      },
+      live: true,
+    };
   }
   let last = null;
   const paint = (o) => {
@@ -5912,7 +5971,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const rotulo = t === "breaker" ? `${d.params?.curve ?? "C"}${d.params?.In ?? 6}` : t === "motor-protector" ? String(d.params?.ajuste ?? d.params?.range ?? "").replace(/\s*A$/, "") : "";
     const m = libModel(d, ficha, tidsOf(d.id), { testigo: t !== "breaker" && t !== "power-230vac", rotulo });
     if (!m) return null;
-    libUsed.push({ id: d.id, pieza: ficha.id, pendientes: m.pendientes });
+    libUsed.push({ id: d.id, pieza: ficha.id, pendientes: m.pendientes, nodos: Object.keys(m.nodos) });
     // Contacto auxiliar lateral del guardamotor (13-14, 21-22) si se cablea:
     // la pieza de la biblioteca montada a su lado, como en el tablero real.
     const auxTids = t === "motor-protector" ? tidsOf(d.id).filter((k) => /^(13|14|21|22)$/.test(k)) : [];
@@ -5951,18 +6010,37 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           railHits.push({ mesh: ms, id: d.id, act, ...(valor != null ? { valor } : {}) });
           propias.add(ms);
         }
-        return { n, z0: n.position.z, act, valor };
+        const pm = (ficha.partes_moviles ?? []).find((q) => q.nodo === nombre);
+        const rec = (Number(pm?.recorrido_mm) || 1.5) / 1000;
+        return { n, z0: n.position.z, act, valor, rec };
       };
+      // Perilla de ajuste del guardamotor: gira con el ajuste dentro del rango.
+      const pa = t === "motor-protector" ? m.nodos.perilla_ajuste : null;
+      const pq = pa && (ficha.partes_moviles ?? []).find((q) => q.nodo === "perilla_ajuste");
+      if (pa && pq) {
+        const [lo, hi] = String(d.params?.range ?? "").replace(/,/g, ".").match(/[\d.]+/g)?.map(Number) ?? [];
+        const aj = Number(String(d.params?.ajuste ?? "").replace(",", "."));
+        const f = lo < hi && Number.isFinite(aj) ? Math.min(1, Math.max(0, (aj - lo) / (hi - lo))) : 0.5;
+        const a0 = Number(pq.angulos_deg?.minimo ?? -60), a1 = Number(pq.angulos_deg?.maximo ?? 60);
+        pa.rotation[pq.eje === "x" ? "x" : pq.eje === "y" ? "y" : "z"] = ((a0 + (a1 - a0) * f) * Math.PI) / 180;
+      }
       const botones = [boton("boton_test", "test"), boton("boton_marcha", t === "motor-protector" ? "knob" : "lever", true), boton("boton_paro", t === "motor-protector" ? "knob" : "lever", false)].filter(Boolean);
       if (botones.length) {
         const upd = m.update;
+        let cerrado = null;
+        let paroHasta = 0;
         m.update = (o) => {
           upd(o);
-          // TEST queda hundido mientras se aprieta.
+          const ahora = performance.now();
+          const c = o?.on !== false;
+          // Al abrir, el pulsador de paro se ve hundido un instante.
+          if (cerrado === true && !c) paroHasta = ahora + 250;
+          cerrado = c;
           for (const b of botones) {
-            const st = window.JwsimScene?.actionState?.(d.id, b.act);
-            const on = b.valor == null && !!st; // marcha y paro vuelven solos
-            b.n.position.z = b.z0 - (on ? 0.0015 : 0);
+            // TEST: hundido mientras se aprieta. Marcha (verde): hundido con
+            // el guardamotor cerrado (así muestra su estado). Paro: un instante.
+            const on = b.valor == null ? !!window.JwsimScene?.actionState?.(d.id, b.act) : b.valor ? c : ahora < paroHasta;
+            b.n.position.z = b.z0 - (on ? b.rec : 0);
           }
         };
       }
@@ -6905,7 +6983,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       }
     } else g.userData.overflow = [...(g.userData.overflow ?? []), "el porta-planos no tiene una franja libre en la puerta"];
   }
-  const brand = COMPACT ? plate(0.12, 0.025, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" }) : plate(0.24, 0.05, "JW CONTROL", { bg: "#23272d", fg: "#ffffff", font: "bold 60px sans-serif" });
+  const brand = COMPACT ? logoPlate(0.12, 0.03) : logoPlate(0.24, 0.06);
   brand.position.set(W / 2, H - (COMPACT ? 0.03 : 0.08), 0.012);
   if (!bench) hinge.add(brand);
   hinge.rotation.y = bench ? 0 : -1.7;
