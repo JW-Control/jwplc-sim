@@ -1660,7 +1660,7 @@ function setupPicking(canvas) {
   tip.className = "view3d-tip";
   tip.hidden = true;
   canvas.parentElement?.appendChild(tip);
-  const ACT3D = { lever: "palanca", knob: "perilla", push: "empujador manual", r1: "perilla rango T1", t1: "perilla ajuste T1", r2: "perilla rango T2", t2: "perilla ajuste T2", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
+  const ACT3D = { lever: "palanca", knob: "perilla", ajuste: "perilla de ajuste (clic: sube un paso)", push: "empujador manual", r1: "perilla rango T1", t1: "perilla ajuste T1", r2: "perilla rango T2", t2: "perilla ajuste T2", run: "RUN", stop: "STOP", enter: "ENTER", test: "TEST", reset: "RESET" };
   const showTip = (e, msg, warn = false) => {
     const r = canvas.parentElement.getBoundingClientRect();
     tip.textContent = msg;
@@ -2227,9 +2227,12 @@ function setupPicking(canvas) {
       }
       else if (a.options) {
         // Sin girar aún: parte de lo configurado en el equipo (p. ej. las perillas del temporizador).
-        const pv = cur ?? (a.param ? Sc.specForView?.()?.devices?.find((d) => d.id === h.id)?.params?.[a.param] : undefined);
+        // Con «rel», el punto de partida es esa salida del equipo (p. ej. el dial
+        // del guardamotor, fracción del rango), redondeada a la opción más cercana.
+        const pv = cur ?? (a.rel ? outOf(h.id)[a.rel] : a.param ? Sc.specForView?.()?.devices?.find((d) => d.id === h.id)?.params?.[a.param] : undefined);
         const li = a.labels && pv != null ? a.labels.map(String).indexOf(String(pv)) : -1;
-        const i = li >= 0 && typeof pv === "string" ? li : a.options.map(Number).indexOf(Number(pv ?? a.options[0]));
+        const cerca = (v) => a.options.map(Number).reduce((b, o, k, arr) => (Math.abs(o - v) < Math.abs(arr[b] - v) ? k : b), 0);
+        const i = li >= 0 && typeof pv === "string" ? li : a.rel && pv != null ? cerca(Number(pv)) : a.options.map(Number).indexOf(Number(pv ?? a.options[0]));
         Sc.act(h.id, a.id, Number(a.options[(i + 1) % a.options.length]));
       }
       const up = () => {
@@ -4762,10 +4765,17 @@ function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
     g.add(luz);
     extra.push(luz);
   }
+  // Rótulo (C16, ajuste del guardamotor…): en el recuadro que marca la ficha
+  // (rotulo_sim) o, si no lo trae, al medio del frente.
+  let rot = null;
   if (rotulo) {
-    const lb = plate(Math.min(c.w - 0.008, 0.024), 0.006, rotulo, { bg: "#eef0f2", fg: "#1e2226", font: "bold 64px sans-serif" });
-    lb.position.set(0, -0.017, zF + 0.0005);
-    g.add(lb);
+    const rs = ficha.rotulo_sim;
+    const [rw, rh] = rs?.tam_mm ? rs.tam_mm.map((v) => v / 1000) : [Math.min(c.w - 0.008, 0.024), 0.006];
+    rot = screen(rw, rh, { bg: "#eef0f2", fg: "#1e2226", font: "bold 64px sans-serif" });
+    rot.paint(rotulo);
+    if (rs?.pos_mm) rot.plane.position.copy(new THREE.Vector3(...rs.pos_mm).multiplyScalar(0.001).add(inner.position)).add(new THREE.Vector3(0, 0, 0.0002));
+    else rot.plane.position.set(0, -0.017, zF + 0.0005);
+    g.add(rot.plane);
   }
   const pm = (ficha.partes_moviles ?? []).find((p) => p.rol === "maneta");
   const rad = (k) => ((Number(pm?.angulos_deg?.[k]) || 0) * Math.PI) / 180;
@@ -4779,6 +4789,10 @@ function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
       return r;
     },
     levers: meshes, parts: meshes, keys: [], live: [...meshes, ...extra],
+    /** Cambia el texto del rótulo (p. ej. el ajuste del guardamotor). */
+    rotulo(txt) {
+      rot?.paint(txt);
+    },
     /** Palanca a «cerrado» o «abierto» según la ficha. */
     maneta(cerrado) {
       if (man && pm) man.rotation[eje] = rad(cerrado ? "cerrado" : "abierto");
@@ -5976,7 +5990,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     const ficha = piezaPara({ ...d, conTermico: mounted.has(d.id) }, LIB.piezas);
     if (!ficha || t === "timer-cyclic") return null;
     const corte = t === "power-230vac" || t === "breaker" || t === "rcd" || t === "motor-protector";
-    const rotulo = t === "breaker" ? `${d.params?.curve ?? "C"}${d.params?.In ?? 6}` : t === "motor-protector" ? String(d.params?.ajuste ?? d.params?.range ?? "").replace(/\s*A$/, "") : "";
+    const rotulo = t === "breaker" ? `${d.params?.curve ?? "C"}${d.params?.In ?? 6}` : t === "motor-protector" ? (d.params?.ajuste != null ? `${d.params.ajuste} A` : String(d.params?.range ?? "")) : "";
     const m = libModel(d, ficha, tidsOf(d.id), { testigo: t !== "breaker" && t !== "power-230vac", rotulo });
     if (!m) return null;
     libUsed.push({ id: d.id, pieza: ficha.id, pendientes: m.pendientes, nodos: Object.keys(m.nodos) });
@@ -6025,17 +6039,35 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // Perilla de ajuste del guardamotor: gira con el ajuste dentro del rango.
       const pa = t === "motor-protector" ? m.nodos.perilla_ajuste : null;
       const pq = pa && (ficha.partes_moviles ?? []).find((q) => q.nodo === "perilla_ajuste");
+      let girar = null;
       if (pa && pq) {
         const [lo, hi] = String(d.params?.range ?? "").replace(/,/g, ".").match(/[\d.]+/g)?.map(Number) ?? [];
         const aj = Number(String(d.params?.ajuste ?? "").replace(",", "."));
         const f = lo < hi && Number.isFinite(aj) ? Math.min(1, Math.max(0, (aj - lo) / (hi - lo))) : 0.5;
+        // Clic en la perilla: sube el ajuste un paso del rango (al máximo vuelve al mínimo).
+        for (const ms of m.mallasDe(pa)) {
+          railHits.push({ mesh: ms, id: d.id, act: "ajuste" });
+          propias.add(ms);
+        }
         // Como todo dial: el mínimo a la izquierda y sube en sentido horario
         // visto de frente (el giro positivo en Z es antihorario), sea cual sea
         // el signo con que la ficha nombre sus extremos.
         const ex = [Number(pq.angulos_deg?.minimo ?? -60), Number(pq.angulos_deg?.maximo ?? 60)];
         const a0 = Math.max(...ex), a1 = Math.min(...ex);
-        pa.rotation[pq.eje === "x" ? "x" : pq.eje === "y" ? "y" : "z"] = ((a0 + (a1 - a0) * f) * Math.PI) / 180;
+        const ejeP = pq.eje === "x" ? "x" : pq.eje === "y" ? "y" : "z";
+        girar = (fr) => (pa.rotation[ejeP] = ((a0 + (a1 - a0) * Math.min(1, Math.max(0, fr))) * Math.PI) / 180);
+        girar(f);
       }
+      // El dial y su rótulo siguen al ajuste de la simulación.
+      let ajVisto = null;
+      const updAj = m.update;
+      m.update = (o) => {
+        updAj(o);
+        if (o?.ajuste == null || o.ajuste === ajVisto) return;
+        ajVisto = o.ajuste;
+        girar?.(Number(o.ajusteRel));
+        m.rotulo(`${Number(Number(o.ajuste).toFixed(2))} A`);
+      };
       const botones = [boton("boton_test", "test"), boton("boton_marcha", t === "motor-protector" ? "knob" : "lever", true), boton("boton_paro", t === "motor-protector" ? "knob" : "lever", false)].filter(Boolean);
       if (botones.length) {
         const upd = m.update;

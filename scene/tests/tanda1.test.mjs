@@ -270,6 +270,21 @@ test("guardamotor: perilla I/O, falta de fase y sobrecarga lo llevan a TRIP; se 
   assert.equal(s.output("Q", "tripped"), true);
 });
 
+test("guardamotor: el dial girado en la simulación cambia el ajuste dentro del rango", () => {
+  const prot = { id: "Q", type: "jwsim/motor-protector", params: { range: "2.5-4 A", ajuste: 3.2, start: "cerrado (I)" } };
+  // La acción «ajuste» es la fracción del rango (0 = mínimo, 1 = máximo).
+  const s = motorScene(prot, { In: 3.2, carga: 150 });
+  assert.equal(s.output("Q", "ajuste"), 3.2);
+  s.act("Q", "ajuste", 1, ms(100));
+  assert.equal(s.output("Q", "ajuste"), 4);
+  assert.equal(s.output("Q", "ajusteRel"), 1);
+  s.act("Q", "ajuste", 0, ms(200));
+  assert.equal(s.output("Q", "ajuste"), 2.5);
+  assert.equal(s.output("Q", "ajusteTxt"), "2,5 A (2,5-4)");
+  s.act("Q", "ajuste", 0.5, ms(300));
+  assert.equal(s.output("Q", "ajuste"), 3.25);
+});
+
 test("guardamotor: la falta de fase dispara después del tiempo", () => {
   const s = scene(
     ["R:power-3ph", "S:pushbutton-nc", { id: "Q", type: "jwsim/motor-protector", params: { range: "17-25 A", ajuste: 25, tripMs: 2000, start: "cerrado (I)" } }, { id: "M", type: "jwsim/motor-3ph", params: { In: 3.2 } }],
