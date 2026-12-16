@@ -2379,11 +2379,12 @@ function seguirCable(i) {
   }
   V.cableHi = [];
   for (const l of Object.values(g?.userData.mazos ?? {}))
-    if (l.hi) {
-      l.hi.removeFromParent();
-      l.hi.geometry.dispose();
-      l.hi = null;
-    }
+    for (const k of ["hi", "hc"])
+      if (l[k]) {
+        l[k].removeFromParent();
+        l[k].geometry.dispose();
+        l[k] = null;
+      }
   const r = i == null ? null : g?.userData.rastro?.cables.get(i);
   const card = cableCard();
   if (!r) {
@@ -2423,6 +2424,22 @@ function seguirCable(i) {
     l.hi.raycast = () => {};
     l.hi.userData.__isHi = true;
     g.add(l.hi);
+    // El hilo del cable por dentro del espiral, de corrido desde la boca de la
+    // puerta hasta la canaleta del tablero (sigue al espiral al mover la puerta).
+    const c0 = l.curva();
+    const pe = c0.getPoint(1);
+    const fin = ruta.length ? [ruta[0], ruta.at(-1)].sort((a, b) => pe.distanceTo(new THREE.Vector3(...a)) - pe.distanceTo(new THREE.Vector3(...b)))[0] : null;
+    l.hilo = () => {
+      const pts = l.curva().getPoints(60);
+      if (fin) pts.push(new THREE.Vector3(...fin));
+      return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, "centripetal"), 120, RH, 8, false);
+    };
+    l.hc = new THREE.Mesh(l.hilo(), HI_CABLE);
+    l.hc.renderOrder = 991;
+    l.hc.raycast = () => {};
+    l.hc.userData.__isHi = true;
+    g.add(l.hc);
+    bola(c0.getPoint(0), g, RH);
   }
   if (card) {
     const c = g.userData.cableado?.cables.find((x) => x.i === i);
@@ -8443,6 +8460,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
           if (l.hi) {
             l.hi.geometry.dispose();
             l.hi.geometry = new THREE.TubeGeometry(l.curva(), 32, l.radio * 1.15, 8);
+          }
+          if (l.hc) {
+            l.hc.geometry.dispose();
+            l.hc.geometry = l.hilo();
           }
         }
       };
