@@ -35,6 +35,8 @@ const CLASES = {
   contactor: { tipo: "contactor", cabe: (d) => !d.conTermico },
   "power-24vdc": { tipo: "power-24vdc", cabe: (d, f) => String(d.params?.model ?? "") === "MDR-20" && Number(f.electrico?.salida_a) === 1 },
   "timer-cyclic": { tipo: "timer" },
+  // Relé de interfaz enchufable: solo si la bobina de la ficha es la de la escena.
+  relay: { tipo: "relay", cabe: (d, f) => String(d.params?.coil ?? "24VDC") === `${Number(f.electrico?.bobina_vdc)}VDC` },
   // Puerta (22 mm). El piloto es el mismo cuerpo en todos los colores: el
   // color de la lente lo pone la escena.
   lamp: { tipo: "pilot", mejor: (d, f) => (String(f.id).includes(String(d.params?.color ?? "verde")) ? 1 : 0) },

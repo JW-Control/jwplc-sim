@@ -2209,7 +2209,11 @@ function setupPicking(canvas) {
         window.addEventListener("pointerup", up);
         return;
       }
-      if (a.kind === "toggle") Sc.act(h.id, a.id, !cur);
+      // Marcha/paro (valor): la palanca es un flanco, solo se acciona si el
+      // equipo no está ya en ese estado.
+      if (a.kind === "toggle") {
+        if (h.valor == null || (Sc.stateOf?.(h.id)?.outputs?.on !== false) !== h.valor) Sc.act(h.id, a.id, !cur);
+      }
       else if (a.options) {
         // Sin girar aún: parte de lo configurado en el equipo (p. ej. las perillas del temporizador).
         const pv = cur ?? (a.param ? Sc.specForView?.()?.devices?.find((d) => d.id === h.id)?.params?.[a.param] : undefined);
@@ -4675,17 +4679,30 @@ function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
   g.add(inner);
   const meshes = [];
   let man = null;
+  // Partes móviles con nombre (pulsadores, armadura del contactor…), según la ficha.
+  const nodos = {};
   inner.traverse((o) => {
     if (o.isMesh) meshes.push(o);
     if (o.userData?.jwsim?.rol === "maneta") man = o;
+    const rol = o.userData?.jwsim?.rol;
+    if (rol && rol !== "borne" && o.name) nodos[o.name] = o;
   });
   const terms = libTerms(d, ficha, tids, c, AP);
   const zF = (Number(ficha.medidas_mm?.fondo_frente) || Number(ficha.medidas_mm?.fondo) || c.d * 1000) / 1000 + AP;
+  // Cara del modelo en (x, y): rayo desde el frente (el frente no es plano).
+  const caraZ = (x, y) => {
+    g.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, y, c.d + AP + 0.05), new THREE.Vector3(0, 0, -1));
+    return ray.intersectObjects(meshes, false)[0]?.point.z ?? zF;
+  };
   const extra = [];
   let luz = null;
   if (testigo) {
-    luz = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.003, 0.0008), mat(0x5b6168, { roughness: 0.5 }));
-    luz.position.set(Math.min(c.w / 2 - 0.006, 0.012), 0.017, zF + 0.0004);
+    // Testigo de simulación: arriba a la derecha, apoyado en la cara del modelo.
+    const lx = Math.min(c.w / 2 - 0.005, 0.012);
+    const ly = Math.min(c.h / 2 - 0.012, 0.03);
+    luz = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.0035, 0.0012), mat(0x5b6168, { roughness: 0.5 }));
+    luz.position.set(lx, ly, caraZ(lx, ly) + 0.0008);
     g.add(luz);
     extra.push(luz);
   }
@@ -4698,7 +4715,13 @@ function libModel(d, ficha, tids, { testigo = false, rotulo = "" } = {}) {
   const rad = (k) => ((Number(pm?.angulos_deg?.[k]) || 0) * Math.PI) / 180;
   const eje = pm?.eje === "y" ? "y" : pm?.eje === "z" ? "z" : "x";
   return {
-    group: g, w: c.w, h: c.h, up: c.h / 2, down: c.h / 2, terms, lib: ficha.id, pendientes: pendientesDe(ficha), meshes, luz,
+    group: g, w: c.w, h: c.h, up: c.h / 2, down: c.h / 2, terms, lib: ficha.id, pendientes: pendientesDe(ficha), meshes, luz, nodos,
+    /** Mallas de un nodo móvil (para su zona de clic propia). */
+    mallasDe(nodo) {
+      const r = [];
+      nodo?.traverse((o) => o.isMesh && r.push(o));
+      return r;
+    },
     levers: meshes, parts: meshes, keys: [], live: [...meshes, ...extra],
     /** Palanca a «cerrado» o «abierto» según la ficha. */
     maneta(cerrado) {
@@ -5887,13 +5910,45 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         m.testigo(k === "I" ? 0xd8282d : k === "T" ? 0xf2cf1d : 0x2fae4f);
       };
       m.update({ on: true });
+      // Pulsadores de la ficha con su propia zona de clic: TEST (diferencial y
+      // guardamotor) y marcha/paro del guardamotor de pulsadores (fijan I u O).
+      const propias = new Set();
+      const boton = (nombre, act, valor) => {
+        const n = m.nodos[nombre];
+        if (!n) return null;
+        for (const ms of m.mallasDe(n)) {
+          railHits.push({ mesh: ms, id: d.id, act, ...(valor != null ? { valor } : {}) });
+          propias.add(ms);
+        }
+        return { n, z0: n.position.z, act, valor };
+      };
+      const botones = [boton("boton_test", "test"), boton("boton_marcha", t === "motor-protector" ? "knob" : "lever", true), boton("boton_paro", t === "motor-protector" ? "knob" : "lever", false)].filter(Boolean);
+      if (botones.length) {
+        const upd = m.update;
+        m.update = (o) => {
+          upd(o);
+          // TEST queda hundido mientras se aprieta.
+          for (const b of botones) {
+            const st = window.JwsimScene?.actionState?.(d.id, b.act);
+            const on = b.valor == null && !!st; // marcha y paro vuelven solos
+            b.n.position.z = b.z0 - (on ? 0.0015 : 0);
+          }
+        };
+      }
       mods.push({ id: d.id, update: m.update, live: m.live });
-      for (const part of m.parts) railHits.push({ mesh: part, id: d.id, act: t === "motor-protector" ? "knob" : "lever" });
+      for (const part of m.parts) if (!propias.has(part)) railHits.push({ mesh: part, id: d.id, act: t === "motor-protector" ? "knob" : "lever" });
     } else if (t === "contactor") {
-      // Mismo indicador que el contactor genérico: el testigo se enciende al cerrar.
+      // Mismo indicador que el contactor genérico: el testigo se enciende al
+      // cerrar y la armadura de la ficha (nodo «armadura») se hunde.
       const nada = new THREE.Object3D();
-      contactors.push({ id: d.id, win: m.luz, sign: { paint() {}, plane: nada }, slider: new THREE.Object3D(), z0: 0, on: null });
+      const arm = m.nodos.armadura ?? null;
+      const pm = (ficha.partes_moviles ?? []).find((q) => q.nodo === "armadura");
+      const rec = (Number(pm?.recorrido_mm) || 3) / 1000;
+      contactors.push({ id: d.id, win: m.luz, sign: { paint() {}, plane: nada }, slider: arm ?? new THREE.Object3D(), z0: arm?.position.z ?? 0, on: null, lib: true, rec });
       for (const part of m.parts) railHits.push({ mesh: part, id: d.id, act: "push" });
+    } else if (t === "relay") {
+      // Relé de interfaz: el testigo se enciende con el relé atraído.
+      contactors.push({ id: d.id, win: m.luz, sign: { paint() {}, plane: new THREE.Object3D() }, slider: new THREE.Object3D(), z0: 0, on: null, lib: true, rec: 0 });
     } else if (t === "power-24vdc") {
       m.update = (o) => m.testigo(o?.on === false ? 0x3a4048 : 0x2fd05a, o?.on === false ? 0x000000 : 0x1f8a46);
       m.update({});
@@ -7189,8 +7244,18 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // el borde de la bisagra hasta el mazo.
     const loomY = H * 0.42;
     let doorWires = 0;
-    const doorBundle = { x: 0, rows: 0, cols: 0 }; // mazo de la puerta (gabinete mural)
-    const doorEnd = (end, hex) => {
+    // Mazos de la puerta (gabinete mural): uno de corriente continua (24 VDC,
+    // entradas, PT100, RS-485) y otro de alterna (salidas, pilotos,
+    // zumbador), separados para no llevar DC junto a AC.
+    const doorBundles = { ac: { x: 0, rows: 0, cols: 0, n: 0, dx: 0, dy: 0, dz: 0 }, dc: { x: 0, rows: 0, cols: 0, n: 0, dx: 0.032, dy: -0.034, dz: -0.006 } };
+    const DC_END = /\.(24VDC|M0|M1|I\d+_\d+|PT\d+_\d+|RS485_\w+|\+V\d?|-V\d?)$/;
+    const esDC = (w) => {
+      const pid = rvOf(w)?.proteccion?.id;
+      if (pid && base(devOfId.get(pid)?.type) === "power-24vdc") return true;
+      return [w.from, w.to].some((e) => DC_END.test(e) || base(devOfId.get(split(e)[0])?.type) === "power-24vdc");
+    };
+    const doorEnd = (end, hex, dc = false) => {
+      const doorBundle = doorBundles[dc ? "dc" : "ac"];
       const [id, tid] = split(end);
       const p = doorAt.get(id);
       const t = API?.terminalOf?.(end);
@@ -7202,7 +7267,8 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const lt = p.terms?.[tid] ?? null;
       const x = lt ? p.cx + lt[0] : p.cx - hw / 2 + fx * hw;
       const y = lt ? p.cy + lt[1] : p.cy + (up ? 1 : -1) * (p.h ? p.h / 2 - 0.01 : 0.026 * ks);
-      const k = doorWires++;
+      const k = EPL && !bench ? doorBundle.n++ : doorWires;
+      doorWires++;
       // Cada cable con su propio carril, a más de un diámetro del vecino (si no,
       // los tubos se cruzan y los colores parpadean): en la salida del mando,
       // uno por cable de ese lado; en la bajada por la bisagra, una grilla de
@@ -7222,10 +7288,10 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const d = R * 2 * 1.15;
         const col = k % 4;
         const row = Math.floor(k / 4);
-        if (doorBundle.yH == null) doorBundle.yH = Math.max(loomY + 0.06, Math.min(...[...doorAt.values()].filter((q) => !q.w).map((q) => q.cy)) - 0.045);
+        if (doorBundle.yH == null) doorBundle.yH = Math.max(loomY + 0.06, Math.min(...[...doorAt.values()].filter((q) => !q.w).map((q) => q.cy)) - 0.045) + doorBundle.dy;
         const yc = doorBundle.yH - row * d;
-        const zc = -0.042 - col * d;
-        const xv = 0.045 + row * d;
+        const zc = -0.042 + doorBundle.dz - col * d;
+        const xv = 0.045 + doorBundle.dx + row * d;
         const z0 = lt ? lt[2] - 0.004 : -0.05;
         const xf = Math.max(xv + 0.03, x - 0.02);
         const s = salidaBorne({ pos: [x, y, z0], sale: [0, 0, -1], fin: [xf, yc, zc], llega: [-1, 0, 0], recto: 0.008 });
@@ -7303,7 +7369,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
             mark(e, g, p.x, p.y, p.z + 0.006);
           }
         } else if (kind[i] === "door") {
-          doorEnd(e, hex);
+          doorEnd(e, hex, esDC(w));
           // Hasta el mando: por la canaleta vertical al mazo, la bisagra y la puerta.
           const q = doorAt.get(split(e)[0]);
           puntas[i] = { x: vdX, y: y0 + loomY, extra: 0.3 + Math.abs(q.cx) + Math.abs(q.cy - loomY), aprox: true };
@@ -7419,14 +7485,15 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     if ((tbs.length || !bench) && !lineal(libRiel, Math.max(0.01, tr2 - tr1), (tr1 + tr2) / 2, tbY)) g.add(tbRail);
     // Mazo de la puerta: manguera en espiral desde el borde de la bisagra
     // hasta la canaleta vertical.
-    if (EPL && doorBundle.rows) {
-      // Precintos cada 6 cm alrededor del mazo de la puerta.
+    for (const doorBundle of Object.values(doorBundles)) {
+      if (!EPL || !doorBundle.rows) continue;
+      // Precintos cada 6 cm alrededor de cada mazo de la puerta.
       const d = R * 2 * 1.15;
       const hy = (doorBundle.rows * d) / 2 + 0.002;
       const hz = (doorBundle.cols * d) / 2 + 0.002;
       const yc = doorBundle.yH - ((doorBundle.rows - 1) / 2) * d;
-      const xc = 0.045 + ((doorBundle.rows - 1) / 2) * d;
-      const zc = -0.042 - ((doorBundle.cols - 1) / 2) * d;
+      const xc = 0.045 + doorBundle.dx + ((doorBundle.rows - 1) / 2) * d;
+      const zc = -0.042 + doorBundle.dz - ((doorBundle.cols - 1) / 2) * d;
       const tie = (px, py, vertical) => {
         const t = new THREE.Mesh(new THREE.TorusGeometry(1, 0.08, 4, 16), PM.black);
         t.rotation.set(vertical ? Math.PI / 2 : 0, vertical ? 0 : Math.PI / 2, 0);
@@ -9102,6 +9169,10 @@ function frame(now) {
       k.win.material.color.setHex(on ? 0x2fd05a : 0x5b6168);
       k.win.material.emissive.setHex(on ? 0x1f8a46 : 0x000000);
       k.sign.paint(on ? "I" : "O");
+      if (k.lib) {
+        k.slider.position.z = k.z0 - (on ? k.rec : 0);
+        continue;
+      }
       k.slider.position.z = k.z0 - (on ? 0.008 : 0);
       k.slider.position.y = on ? 0.046 : 0.052;
     }

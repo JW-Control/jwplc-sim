@@ -72,6 +72,7 @@ const ESCENA = {
     { id: "PS1", type: "jwsim/power-24vdc", x: 480, y: 40, params: { model: "MDR-20" } },
     { id: "KT1", type: "jwsim/timer-cyclic", x: 480, y: 200, params: {} },
     { id: "K1", type: "jwsim/relay", x: 600, y: 200, params: {} },
+    { id: "K2", type: "jwsim/relay", x: 700, y: 200, params: { coil: "230VAC" } },
     { id: "H1", type: "jwsim/lamp", x: 700, y: 200, params: {} },
     { id: "HA1", type: "jwsim/buzzer", x: 760, y: 200, params: {} },
     { id: "S1", type: "jwsim/selector-3", x: 820, y: 200, params: {} },
@@ -142,7 +143,11 @@ try {
   const moviles = ["S1", "KT1"].filter((id) => usadas[id] && ficha(usadas[id]).partes_moviles?.length);
   const malM = moviles.filter((id) => solo[id]);
   criteria.MOVILES = { pass: malM.length === 0, detail: malM.length ? `solo bornes: ${malM.join(", ")}` : `modelo de ficha con partes móviles: ${moviles.join(", ") || "ninguno (biblioteca sin partes móviles)"}` };
-  criteria.SIN_FICHA = { pass: !("K1" in usadas) && !!(await t(() => window.Jwsim3D.boardDev("K1"))), detail: "K1 (relé) con su modelo genérico" };
+  // Relé: K1 (24 VDC) con la ficha del relé de interfaz si la biblioteca la trae (v0.6.2+);
+  // K2 (bobina 230 VAC) no tiene ficha y sigue con el modelo genérico.
+  const hayRele = existsSync(join(LIBDIR, "piezas", "rele-interfaz-2co-24vdc.json"));
+  criteria.RELE = { pass: hayRele ? usadas.K1 === "rele-interfaz-2co-24vdc" : !("K1" in usadas), detail: `K1: ${usadas.K1 ?? "genérico"}` };
+  criteria.SIN_FICHA = { pass: !("K2" in usadas) && !!(await t(() => window.Jwsim3D.boardDev("K2"))), detail: "K2 (relé de 230 VAC) con su modelo genérico" };
 
   // Bornes: el punto donde llega cada cable frente al borne de la ficha.
   const malB = [];
