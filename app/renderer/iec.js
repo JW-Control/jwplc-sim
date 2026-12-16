@@ -291,7 +291,7 @@
     if (isC && e.io) lab += T(e.x + 19, e.y + 4, e.io, "iec-io", "start");
     if (e.ref) lab += T(lx, e.y + 11, `/${e.ref}`, "iec-ref", "end", goA(e.ref, e.refPt));
     // Bornes.
-    const tt = T(e.x + 5, e.y - SYM + 7, e.tTop, "iec-term", "start") + T(e.x + 5, e.y + SYM - 1, e.tBot, "iec-term", "start");
+    const tt = T(e.x + 5, e.y - SYM + 7, e.tTop, "iec-term", "start") + (e.tBot !== e.tTop ? T(e.x + 5, e.y + SYM - 1, e.tBot, "iec-term", "start") : "");
     const flash = isFlashing(e.dev) ? " flash" : "";
     const sel = S.edit?.key === e.key && S.edit?.sheet === sh.n ? " sel" : "";
     const hit = `<rect class="iec-hitbox" x="${e.x - 26}" y="${e.y - SYM - 4}" width="52" height="${2 * SYM + 8}"/>`;

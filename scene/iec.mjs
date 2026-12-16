@@ -197,16 +197,63 @@ export function iecModel(scene, opts = {}) {
   // Puentes enchufables de las borneras (P1-2, P1-3…): unen bornes vecinos al
   // mismo potencial, así que son conductor y no un borne más. Cada borne se
   // dibuja una sola vez (su paso A→B) y el puente queda en la lista de bornes.
+  // El borne de paso entero es un conductor (su tornillo A y el B): en los
+  // caminos no se recorre como contacto, sino que se marca el borne donde
+  // aterriza cada cable (ver `conBornes`), como en EPLAN.
   for (const dev of devs) {
     if (!/feedthrough$/.test(dev.def.type)) continue;
     for (const [cid, [a, b]] of Object.entries(dev.el.contacts ?? {})) {
-      if (!/^P\d+-\d+$/.test(cid)) continue;
       uf.union(`${dev.id}.${a}`, `${dev.id}.${b}`);
       bridged.add(`${dev.id}.${cid}`);
     }
   }
   const net = (t) => uf.find(t);
   const isWired = (t) => scene.wired.has(t);
+  // Borne de paso al que va cableado directo un borne de equipo.
+  const ftIds = new Set(devs.filter((d) => /feedthrough$/.test(d.def.type)).map((d) => d.id));
+  /** @type {Map<string, string[]>} */
+  const wiredTo = new Map();
+  for (const [a, b] of scene.wires) {
+    if (!wiredTo.has(a)) wiredTo.set(a, []);
+    if (!wiredTo.has(b)) wiredTo.set(b, []);
+    wiredTo.get(a).push(b);
+    wiredTo.get(b).push(a);
+  }
+  const devOf = (t) => t.slice(0, t.lastIndexOf("."));
+  const ftDe = (t) => (wiredTo.get(t) ?? []).find((o) => ftIds.has(devOf(o)));
+  /** Paso de camino que dibuja el borne `ft` (p. ej. X7.2A) en el ramal de `hacia`. */
+  const bornePaso = (ft, hacia, desde = null) => {
+    const x = devOf(ft);
+    const lado = ft.slice(x.length + 1);
+    const n = lado.replace(/[AB]$/, "");
+    // Si el camino entra por un tornillo y sale por el otro, se ven los dos
+    // (1A / 1B); si solo aterriza (borne de reparto), el tornillo donde llega.
+    const top = desde ?? lado;
+    return { e: { key: `${x}.${n}>${hacia}`, kind: "contact", dev: x, cid: n, type: "jwsim/feedthrough", nc: false, act: null, a: top, b: lado, ta: `${x}.${top}`, tb: `${x}.${lado}` }, top, bot: lado };
+  };
+  /** Agrega a un camino los bornes de paso donde aterrizan sus cables. */
+  const conBornes = (p) => {
+    const r = [];
+    p.forEach((st, i) => {
+      const t = `${st.e.dev}.${st.top}`;
+      if (!ftIds.has(st.e.dev)) {
+        const prev = i ? p[i - 1] : null;
+        const fIn = ftDe(t);
+        const fOut = prev && !ftIds.has(prev.e.dev) ? ftDe(`${prev.e.dev}.${prev.bot}`) : null;
+        // Entre dos equipos: el cable pasa por el borne (entra por un lado, sale por el otro).
+        const num = (f) => f.slice(devOf(f).length + 1).replace(/[AB]$/, "");
+        if (fIn && fOut && devOf(fIn) === devOf(fOut) && num(fIn) === num(fOut)) r.push(bornePaso(fIn, t, fOut.slice(devOf(fOut).length + 1)));
+        else if (fIn) r.push(bornePaso(fIn, t));
+        else if (fOut) r.push(bornePaso(fOut, `${prev.e.dev}.${prev.bot}`));
+      }
+      r.push(st);
+    });
+    // Al final, el cable que vuelve al riel − por un borne (neutro, 0 V).
+    const ult = p[p.length - 1];
+    const fEnd = ult && !ftIds.has(ult.e.dev) ? ftDe(`${ult.e.dev}.${ult.bot}`) : null;
+    if (fEnd) r.push(bornePaso(fEnd, `${ult.e.dev}.${ult.bot}`));
+    return r;
+  };
   // Borne de referencia de un nodo (uno cableado, para leer sus polos).
   /** @type {Map<string, string>} */
   const repOf = new Map();
@@ -327,7 +374,7 @@ export function iecModel(scene, opts = {}) {
       const last = [...p].reverse().find((s) => s.e.kind === "load");
       // Lo que queda después de la carga final va al riel − (cables).
       const cut = p.lastIndexOf(last);
-      const q = p.slice(0, cut + 1);
+      const q = conBornes(p.slice(0, cut + 1));
       const k = last.e.key;
       if (!byTarget.has(k)) byTarget.set(k, []);
       const list = byTarget.get(k);
