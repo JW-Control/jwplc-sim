@@ -7802,7 +7802,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
     // Gabinete mural: cable entre dos mandos de la misma puerta (salida del
     // controlador a un piloto, puente entre comunes): se queda en la puerta,
     // por los canales y el tronco, sin pasar por el espiral al tablero.
-    const doorLocal = (eA, eB, hex, dc) => {
+    const doorLocal = (eA, eB, hex, dc, w) => {
       const d = d2;
       const r = 0.01;
       const ga = geoPuerta(eA);
@@ -7816,6 +7816,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
         const off = (q, k) => [q[0] + sa[0] * k, q[1] + sa[1] * k, q[2] - 0.002];
         const c = new THREE.CatmullRomCurve3([pa, off(pa, 0.004), off(pa, 0.007), off(pb, 0.007), off(pb, 0.004), pb].map((q) => new THREE.Vector3(...q)), false, "centripetal");
         hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 48, R * 0.9, 6, false), wm(hex)));
+        if (EPL) tendidos.push({ w, local: c.getLength() });
         mark(eA, hinge, pa[0], pa[1], pa[2] - 0.004);
         mark(eB, hinge, pb[0], pb[1], pb[2] - 0.004);
         return;
@@ -7875,6 +7876,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const pts = [...A.pts, ...medio, ...[...B.pts].reverse()];
       const c = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), false, "centripetal");
       hinge.add(new THREE.Mesh(new THREE.TubeGeometry(c, 96, R * 0.9, 6, false), wm(hex)));
+      if (EPL) tendidos.push({ w, local: c.getLength() });
       for (const [g, l, S] of [[ga, la, A], [gb, lb, B]]) {
         const ch = bun.canales.get(g.yCh) ?? { y1: l.yL, y2: l.yL, x2: S.x, zs: l.zL };
         ch.y1 = Math.min(ch.y1, l.yL);
@@ -7935,7 +7937,7 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       // está cableado por dentro del banco (sin bornera de salida a la planta).
       if (kit && kind.includes("field")) continue;
       if (EPL && !bench && kind[0] === "door" && kind[1] === "door") {
-        doorLocal(w.from, w.to, hex, esDC(w));
+        doorLocal(w.from, w.to, hex, esDC(w), w);
         continue;
       }
       const puntas = [null, null];
@@ -7991,7 +7993,14 @@ function buildPanel(spec, { bench = false, kit = null } = {}) {
       const mid = (r) => (r.y1 + r.y2) / 2;
       const red = redCanaletas([...ductRects.map((r, i) => ({ id: `H${i + 1}`, x1: r.x1, x2: r.x2, y1: mid(r), y2: mid(r) })), ...(kit ? [] : [{ id: "V1", x1: vdX, x2: vdX, y1: vdBox.y1 - DS / 2, y2: vdBox.y2 + DS / 2 }])]);
       const cables = [];
-      for (const { w, puntas } of tendidos) {
+      for (const { w, puntas, local } of tendidos) {
+        // Cable que no sale de la puerta: su largo es el de su recorrido
+        // (más 5 cm por punta para pelar y acomodar).
+        if (local != null) {
+          const rv = rvOf(w);
+          cables.push({ de: w.from, a: w.to, seccion: secOf(w), largo: +(local + 0.1).toFixed(3), canaletas: [], d: diametroCable(secOf(w)), tramos: [], color: API?.wireColorName?.(w) ?? w.color ?? "", puerta: true, ...(Number(w.seccion) > 0 ? {} : { auto: true }), ...(rv?.avisos.length ? { avisos: rv.avisos.map((a) => a.texto) } : {}) });
+          continue;
+        }
         const pts = puntas.map((q) => (q && q.tb != null ? { x: tbX0 + q.tb * pitch, y: yTbDuct, extra: Math.abs(yTbDuct - DS / 2 - tbY) } : q));
         const sec = secOf(w);
         // Sin lugar conocido para un borne (equipo genérico sin ese borne): queda sin largo.
