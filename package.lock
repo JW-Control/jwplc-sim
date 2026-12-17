@@ -5,5 +5,5 @@
 JWPLC_PACKAGE_REPO=https://github.com/JW-Control/platform-jwplc.git
 # 2.1.0-alpha.20 publicada el 04/12/2026 (Release v2.1.0-alpha.20 de platform-jwplc).
 JWPLC_PACKAGE_REF=v2.1.0-alpha.21/JWPLC-Sim/feature/modbus-tcp-tarea
-JWPLC_PACKAGE_COMMIT=2cb6f3f
+JWPLC_PACKAGE_COMMIT=2cb6f3f7ee22e9f0ca176102c389083c843e1770
 JWPLC_PACKAGE_TREE=JWPLC/2.1.0
